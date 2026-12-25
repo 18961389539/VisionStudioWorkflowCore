@@ -1,10 +1,11 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Col, Descriptions, Divider, Empty, Input, InputNumber,
   Progress, Row, Select, Space, Table, Tag, Timeline, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
 import { ai } from '../services/endpoints';
+import { pollUntilDone } from './aiAssistantSupport';
 import type {
   AiModificationPlan, SolutionApprovalResult, SolutionIterationRecord, SolutionProposalSession,
   SolutionRevisionEntry, SolutionSetMetrics
@@ -73,14 +74,49 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string>();
   const [session, setSession] = useState<SolutionProposalSession>();
+  const [sessions, setSessions] = useState<SolutionProposalSession[]>([]);
   const [stationId, setStationId] = useState('station-1');
   const [targetJobId, setTargetJobId] = useState('');
+  const pollAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    void apiJson<SolutionProposalSession[]>(ai.solutionSessions)
+      .then((list) => {
+        if (!active || !Array.isArray(list)) return;
+        setSessions(list.slice(0, 20));
+        setSession((prev) => prev ?? list[0]);
+      })
+      .catch(() => { /* 忽略历史会话列表加载失败 */ });
+    return () => {
+      active = false;
+      pollAbortRef.current?.abort();
+      pollAbortRef.current = null;
+    };
+  }, []);
+
+  const MAX_SAMPLE_BYTES = 10 * 1024 * 1024;
+  const MAX_SAMPLE_COUNT = 20;
 
   const handleUploadFiles = async (files: FileList | null, disposition: 'OK' | 'NG') => {
     if (!files || files.length === 0) return;
+    const remaining = MAX_SAMPLE_COUNT - uploadedSamples.length;
+    if (remaining <= 0) {
+      messageApi.warning(text(`最多上传 ${MAX_SAMPLE_COUNT} 张样本图像。`, `Maximum ${MAX_SAMPLE_COUNT} sample images allowed.`));
+      return;
+    }
     const next: UploadedSample[] = [];
-    for (let i = 0; i < files.length; i += 1) {
+    const skipped: string[] = [];
+    for (let i = 0; i < Math.min(files.length, remaining); i += 1) {
       const file = files[i];
+      if (!file.type.startsWith('image/')) {
+        skipped.push(`${file.name} (${text('非图像文件', 'not an image')})`);
+        continue;
+      }
+      if (file.size > MAX_SAMPLE_BYTES) {
+        skipped.push(`${file.name} (>10MB)`);
+        continue;
+      }
       const base64 = await readFileAsBase64(file);
       next.push({
         sampleId: `${disposition.toLowerCase()}-${Date.now()}-${i}`,
@@ -90,10 +126,25 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
         defectTypes: disposition === 'NG' ? [text('外观/结构缺陷', 'Appearance/Structure Defect')] : undefined
       });
     }
-    setUploadedSamples((prev) => [...prev, ...next]);
+    if (files.length > remaining) {
+      messageApi.warning(text(`超出上限，仅导入前 ${remaining} 张样本。`, `Limit reached; imported first ${remaining} sample(s).`));
+    }
+    if (skipped.length > 0) {
+      messageApi.warning(text(`已跳过无效文件：${skipped.join(', ')}`, `Skipped invalid files: ${skipped.join(', ')}`));
+    }
+    if (next.length > 0) {
+      setUploadedSamples((prev) => [...prev, ...next]);
+    }
+  };
+
+  const removeSample = (sampleId: string) => {
+    setUploadedSamples((prev) => prev.filter((item) => item.sampleId !== sampleId));
   };
 
   const startSession = async () => {
+    pollAbortRef.current?.abort();
+    const controller = new AbortController();
+    pollAbortRef.current = controller;
     setError(undefined);
     setRunning(true);
     try {
@@ -108,23 +159,35 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
           maxIterations,
           samples: uploadedSamples.length > 0 ? uploadedSamples : null
         }),
+        signal: controller.signal,
         errorLabel: text('启动 AI 方案生成失败', 'Failed to start AI solution generation')
       });
       setSession(current);
 
-      for (let i = 0; i < 300 && (current.status === 'Pending' || current.status === 'Running'); i += 1) {
-        await new Promise((r) => window.setTimeout(r, 800));
-        current = await apiJson<SolutionProposalSession>(ai.solutionSession(current.sessionId), {
+      current = await pollUntilDone({
+        initial: current,
+        fetchStep: (signal) => apiJson<SolutionProposalSession>(ai.solutionSession(current.sessionId), {
+          signal,
           errorLabel: text('查询方案进度失败', 'Failed to poll solution session')
-        });
-        setSession(current);
-      }
+        }),
+        isTerminal: (s) => s.status !== 'Pending' && s.status !== 'Running',
+        onProgress: setSession,
+        intervalMs: 800,
+        maxAttempts: 300,
+        signal: controller.signal,
+        timeoutMessage: text('方案生成轮询超时，请从历史会话列表查看进度。', 'Solution generation timed out; check the session history list.')
+      });
+      setSessions((prev) => [current, ...prev.filter((item) => item.sessionId !== current.sessionId)].slice(0, 20));
       if (current.status === 'Failed') {
         setError(current.error ?? text('方案生成失败', 'Solution generation failed'));
       }
     } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
       setError(err instanceof Error ? err.message : text('方案生成失败', 'Solution generation failed'));
     } finally {
+      if (pollAbortRef.current === controller) {
+        pollAbortRef.current = null;
+      }
       setRunning(false);
     }
   };
@@ -290,9 +353,43 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
           </Space>
           {uploadedSamples.length > 0 && (
             <div style={{ marginTop: 6 }}>
-              <Tag color="green">OK: {uploadedSamples.filter((s) => s.expectedDisposition === 'OK').length}</Tag>
-              <Tag color="red">NG: {uploadedSamples.filter((s) => s.expectedDisposition === 'NG').length}</Tag>
+              <div>
+                <Tag color="green">OK: {uploadedSamples.filter((s) => s.expectedDisposition === 'OK').length}</Tag>
+                <Tag color="red">NG: {uploadedSamples.filter((s) => s.expectedDisposition === 'NG').length}</Tag>
+              </div>
+              <div className="ai-sample-grid">
+                {uploadedSamples.map((sample) => (
+                  <div key={sample.sampleId} className="ai-sample-item">
+                    <img src={sample.imageBase64} alt={sample.fileName} className="ai-sample-thumb" />
+                    <div className="ai-sample-meta">
+                      <Tag color={sample.expectedDisposition === 'OK' ? 'green' : 'red'} style={{ marginInlineEnd: 0 }}>
+                        {sample.expectedDisposition}
+                      </Tag>
+                      <Button size="small" type="text" danger onClick={() => removeSample(sample.sampleId)}>
+                        ×
+                      </Button>
+                    </div>
+                    <span className="ai-sample-name" title={sample.fileName}>{sample.fileName}</span>
+                  </div>
+                ))}
+              </div>
             </div>
+          )}
+
+          {sessions.length > 0 && (
+            <Select
+              style={{ width: '100%', marginTop: 10 }}
+              value={session?.sessionId}
+              placeholder={text('恢复历史方案会话', 'Resume recent solution session')}
+              onChange={(id) => {
+                const found = sessions.find((s) => s.sessionId === id);
+                if (found) setSession(found);
+              }}
+              options={sessions.map((s) => ({
+                value: s.sessionId,
+                label: `${s.sessionId.slice(0, 16)} · ${s.status} (${s.progressPercent}%)`
+              }))}
+            />
           )}
 
           <div style={{ marginTop: 12 }}>

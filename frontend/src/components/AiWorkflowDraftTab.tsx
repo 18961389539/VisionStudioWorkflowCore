@@ -4,6 +4,7 @@ import { apiJson } from '../services/apiClient';
 import { ai } from '../services/endpoints';
 import type { AiWorkflowRefactorResult, WorkflowDraftResult } from '../domain/aiAssistant';
 import type { WorkflowPayload } from '../domain/types';
+import { computeWorkflowDiffSummary } from './aiAssistantSupport';
 
 type Props = {
   text: (zh: string, en: string) => string;
@@ -71,22 +72,37 @@ export default function AiWorkflowDraftTab({
         </Typography.Paragraph>
         {draftError && <Alert type="error" showIcon title={draftError} />}
         {refactorError && <Alert type="error" showIcon style={{ marginTop: 6 }} title={refactorError} />}
-        {refactorResult && <Card size="small" type="inner" style={{ marginTop: 8 }}
-          title={text('智能重构结果（已过编译器校验）', 'Refactor result (compiler verified)')}>
-          <Space direction="vertical" style={{ width: '100%' }} size={6}>
-            <Space wrap>
-              <Tag color={refactorResult.validation.passed ? 'green' : 'red'}>
-                {refactorResult.validation.passed ? 'Passed' : 'Failed'}
-              </Tag>
-              <Tag>{refactorResult.providerId} / {refactorResult.modelVersion}</Tag>
+        {refactorResult && (() => {
+          const diff = computeWorkflowDiffSummary(currentWorkflow, refactorResult.candidateWorkflow);
+          return <Card size="small" type="inner" style={{ marginTop: 8 }}
+            title={text('智能重构结果（已过编译器校验）', 'Refactor result (compiler verified)')}>
+            <Space direction="vertical" style={{ width: '100%' }} size={6}>
+              <Space wrap>
+                <Tag color={refactorResult.validation.passed ? 'green' : 'red'}>
+                  {refactorResult.validation.passed ? 'Passed' : 'Failed'}
+                </Tag>
+                <Tag>{refactorResult.providerId} / {refactorResult.modelVersion}</Tag>
+                {diff && <>
+                  {diff.addedNodes.length > 0 && <Tag color="green">+{diff.addedNodes.length} {text('新增', 'added')}</Tag>}
+                  {diff.modifiedNodes.length > 0 && <Tag color="blue">~{diff.modifiedNodes.length} {text('修改', 'modified')}</Tag>}
+                  {diff.removedNodes.length > 0 && <Tag color="red">-{diff.removedNodes.length} {text('移除', 'removed')}</Tag>}
+                </>}
+              </Space>
+              <ul className="ai-findings">{refactorResult.appliedOperations.map((op) => <li key={op}>{op}</li>)}</ul>
+              {diff && (diff.addedNodes.length > 0 || diff.modifiedNodes.length > 0 || diff.removedNodes.length > 0) && (
+                <div className="ai-diff-summary">
+                  {diff.addedNodes.map((n) => <div key={`add-${n}`}><Tag color="green">+</Tag>{n}</div>)}
+                  {diff.modifiedNodes.map((n) => <div key={`mod-${n}`}><Tag color="blue">~</Tag>{n}</div>)}
+                  {diff.removedNodes.map((n) => <div key={`rem-${n}`}><Tag color="red">-</Tag>{n}</div>)}
+                </div>
+              )}
+              {createPlanForDraft && <Button type="primary" size="small" disabled={!refactorResult.validation.passed}
+                onClick={() => createPlanForDraft(refactorResult.suggestionId)}>
+                {text('将重构结果生成修改计划', 'Create safety plan from refactor')}
+              </Button>}
             </Space>
-            <ul className="ai-findings">{refactorResult.appliedOperations.map((op) => <li key={op}>{op}</li>)}</ul>
-            {createPlanForDraft && <Button type="primary" size="small" disabled={!refactorResult.validation.passed}
-              onClick={() => createPlanForDraft(refactorResult.suggestionId)}>
-              {text('将重构结果生成修改计划', 'Create safety plan from refactor')}
-            </Button>}
-          </Space>
-        </Card>}
+          </Card>;
+        })()}
       </Card>
     </Col>
     <Col span={14}>

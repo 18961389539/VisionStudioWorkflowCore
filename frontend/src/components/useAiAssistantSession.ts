@@ -10,11 +10,11 @@ import type {
 import {
   isCircleDiagnosticResponse, isOptimizationSession, isWorkflowDraftResult
 } from '../domain/aiAssistant';
-import type { WorkflowPayload } from '../domain/types';
+import type { NodeRunReport, RunResult, WorkflowPayload } from '../domain/types';
 import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
 import { useAiSuggestionUndo } from './useAiSuggestionUndo';
 import {
-  circleTypes, numberValue, parseSuggestedValue, type DiagnosisForm
+  circleTypes, extractCircleTelemetry, numberValue, parseSuggestedValue, pollUntilDone, type DiagnosisForm
 } from './aiAssistantSupport';
 
 type Notify = {
@@ -28,6 +28,7 @@ export function useAiAssistantSession({
   open,
   currentWorkflow,
   initialNodeId,
+  lastRun,
   prepareWorkflowChange,
   onApplied,
   text,
@@ -36,6 +37,7 @@ export function useAiAssistantSession({
   open: boolean;
   currentWorkflow: WorkflowPayload;
   initialNodeId?: string;
+  lastRun?: RunResult;
   prepareWorkflowChange: PrepareWorkflowChange;
   onApplied: () => void;
   text: (zh: string, en: string) => string;
@@ -90,6 +92,7 @@ export function useAiAssistantSession({
   const [suggestions, setSuggestions] = useState<AiSuggestionSummary[]>([]);
   const [suggestionsError, setSuggestionsError] = useState<string>();
   const sourceChange = useRef<ReturnType<PrepareWorkflowChange> | undefined>(undefined);
+  const autoPollAbortRef = useRef<AbortController | null>(null);
 
   const circleNodes = useMemo(() => currentWorkflow.nodes.filter((node) => circleTypes.includes(node.type)), [currentWorkflow.nodes]);
   const optimizationNodes = useMemo(() => currentWorkflow.nodes.filter((node) =>
@@ -108,6 +111,10 @@ export function useAiAssistantSession({
   const isCircleDiagnosisNode = Boolean(diagnosisNode && circleTypes.includes(diagnosisNode.type)
     && (diagnosisAdvisors.length === 0 || diagnosisDescriptor));
   const optimizeNode = optimizationNodes.find((node) => node.id === optimizeNodeId);
+  const lastNodeReport: NodeRunReport | undefined = useMemo(
+    () => (diagnoseNodeId ? lastRun?.nodeReports.find((r) => r.nodeId === diagnoseNodeId) : undefined),
+    [lastRun, diagnoseNodeId]
+  );
 
   const refreshSuggestions = useCallback(async () => {
     try {
@@ -174,35 +181,50 @@ export function useAiAssistantSession({
       ? current
       : preferredNode ?? diagnosableNodes.find((node) => circleTypes.includes(node.type))?.id ?? diagnosableNodes[0]?.id ?? circleNodes[0]?.id);
     setOptimizeNodeId((current) => optimizationNodes.some((node) => node.id === current) ? current : preferred);
-    return () => { sourceChange.current?.cancel(); sourceChange.current = undefined; };
+    return () => {
+      sourceChange.current?.cancel();
+      sourceChange.current = undefined;
+      autoPollAbortRef.current?.abort();
+      autoPollAbortRef.current = null;
+    };
   }, [open, circleNodes, optimizationNodes, diagnosableNodes, initialNodeId]);
 
-  const initializeNodeForm = useEffectEvent((node?: (typeof circleNodes)[number]) => {
+  const initializeNodeForm = useEffectEvent((node?: (typeof circleNodes)[number], report?: NodeRunReport) => {
     if (!node) return;
     const parameters = (node.parameters ?? {}) as Record<string, unknown>;
+    const telemetry = extractCircleTelemetry(report, parameters);
     setDiagnoseForm({
-      caliperCount: numberValue(parameters.caliperCount, 72),
-      validCaliperCount: 0,
-      fitError: 0,
-      nominalRadius: numberValue(parameters.radius, 100),
-      fittedRadius: null,
-      minContrast: numberValue(parameters.minContrast, 8),
-      meanEdgeContrast: 0,
-      radialBand: numberValue(parameters.radialBand, 8),
-      sigma: numberValue(parameters.sigma, 1),
-      overexposedRatio: 0,
-      coverageDeg: null,
-      maxAngularGapDeg: null,
-      found: false,
-      failureReason: ''
+      caliperCount: telemetry?.caliperCount ?? numberValue(parameters.caliperCount, 72),
+      validCaliperCount: telemetry?.validCaliperCount ?? 0,
+      fitError: telemetry?.fitError ?? 0,
+      nominalRadius: telemetry?.nominalRadius ?? numberValue(parameters.radius, 100),
+      fittedRadius: telemetry?.fittedRadius ?? null,
+      minContrast: telemetry?.minContrast ?? numberValue(parameters.minContrast, 8),
+      meanEdgeContrast: telemetry?.meanEdgeContrast ?? 0,
+      radialBand: telemetry?.radialBand ?? numberValue(parameters.radialBand, 8),
+      sigma: telemetry?.sigma ?? numberValue(parameters.sigma, 1),
+      overexposedRatio: telemetry?.overexposedRatio ?? 0,
+      coverageDeg: telemetry?.coverageDeg ?? null,
+      maxAngularGapDeg: telemetry?.maxAngularGapDeg ?? null,
+      found: telemetry?.found ?? false,
+      failureReason: telemetry?.failureReason ?? ''
     });
     setDiagnosis(undefined);
   });
 
   useEffect(() => {
     if (!open) return;
-    initializeNodeForm(diagnoseNode);
-  }, [open, diagnoseNodeId, diagnoseNode]);
+    initializeNodeForm(diagnoseNode, lastNodeReport);
+  }, [open, diagnoseNodeId, diagnoseNode, lastNodeReport]);
+
+  const fillFromLastRun = useCallback(() => {
+    if (!diagnoseNode || !lastNodeReport) return;
+    const parameters = (diagnoseNode.parameters ?? {}) as Record<string, unknown>;
+    const telemetry = extractCircleTelemetry(lastNodeReport, parameters);
+    if (!telemetry) return;
+    setDiagnoseForm((current) => ({ ...current, ...telemetry }));
+    notify.info(text('已从最近一次运行回填节点观测指标。', 'Filled node observations from the latest run.'));
+  }, [diagnoseNode, lastNodeReport, notify, text]);
 
   const initializeRanges = useEffectEvent((node?: (typeof circleNodes)[number]) => {
     if (!node) return;
@@ -276,11 +298,19 @@ export function useAiAssistantSession({
     }
   };
 
-  const applyDiagnosis = async () => {
+  const applyDiagnosis = async (selectedParameters?: string[]) => {
     if (!diagnosis || !diagnoseNode) return;
     const parameters = Object.assign({}, diagnoseNode.parameters) as Record<string, unknown>;
+    const allowSet = selectedParameters ? new Set(selectedParameters) : null;
+    let appliedCount = 0;
     for (const recommendation of diagnosis.analysis.recommendations) {
+      if (allowSet && !allowSet.has(recommendation.parameter)) continue;
       parameters[recommendation.parameter] = parseSuggestedValue(recommendation.recommendedValue);
+      appliedCount += 1;
+    }
+    if (appliedCount === 0) {
+      notify.warning(text('请至少勾选一项要应用的参数建议。', 'Select at least one parameter recommendation to apply.'));
+      return;
     }
     const updated: WorkflowPayload = {
       ...currentWorkflow,
@@ -394,6 +424,9 @@ export function useAiAssistantSession({
 
   const startAutoOptimization = async () => {
     if (!optimizeNode || !datasetId || !autoRequirement.trim()) return;
+    autoPollAbortRef.current?.abort();
+    const controller = new AbortController();
+    autoPollAbortRef.current = controller;
     setAutoRunning(true);
     setAutoError(undefined);
     setAutoSession(undefined);
@@ -409,24 +442,38 @@ export function useAiAssistantSession({
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
+        signal: controller.signal,
         errorLabel: text('启动自动调参失败', 'Failed to start auto-tuning')
       });
       if (!isOptimizationSession(session)) throw new Error(text('调参会话响应格式无效', 'Invalid optimization session response'));
       setAutoSession(session);
-      for (let attempt = 0; attempt < 600 && (session.status === 'Pending' || session.status === 'Running'); attempt += 1) {
-        await new Promise((resolve) => window.setTimeout(resolve, 700));
-        session = await apiJson<OptimizationSession>(ai.optimizationSession(session.sessionId), {
-          errorLabel: text('读取自动调参进度失败', 'Failed to read auto-tuning progress')
-        });
-        if (!isOptimizationSession(session)) throw new Error(text('调参会话响应格式无效', 'Invalid optimization session response'));
-        setAutoSession(session);
-      }
+      session = await pollUntilDone({
+        initial: session,
+        fetchStep: async (signal) => {
+          const next = await apiJson<OptimizationSession>(ai.optimizationSession(session.sessionId), {
+            signal,
+            errorLabel: text('读取自动调参进度失败', 'Failed to read auto-tuning progress')
+          });
+          if (!isOptimizationSession(next)) throw new Error(text('调参会话响应格式无效', 'Invalid optimization session response'));
+          return next;
+        },
+        isTerminal: (s) => s.status !== 'Pending' && s.status !== 'Running',
+        onProgress: setAutoSession,
+        intervalMs: 700,
+        maxAttempts: 600,
+        signal: controller.signal,
+        timeoutMessage: text('自动调参轮询超时，请稍后从历史会话列表查看结果。', 'Auto-tuning polling timed out; check the session history list later.')
+      });
       setAutoSessions((previous) => [session, ...previous.filter((item) => item.sessionId !== session.sessionId)].slice(0, 20));
       await refreshSuggestions();
       if (session.status === 'Failed') setAutoError(session.error ?? text('自动调参失败', 'Auto-tuning failed'));
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'AbortError') return;
       setAutoError(error instanceof Error ? error.message : text('启动自动调参失败', 'Failed to start auto-tuning'));
     } finally {
+      if (autoPollAbortRef.current === controller) {
+        autoPollAbortRef.current = null;
+      }
       setAutoRunning(false);
     }
   };
@@ -567,6 +614,7 @@ export function useAiAssistantSession({
     status, statusError,
     diagnoseNodeId, setDiagnoseNodeId, diagnoseForm, updateDiagnosis, diagnosing, diagnosis,
     diagnosableNodes, diagnoseNode, diagnosisNode, diagnosisDescriptor, isCircleDiagnosisNode,
+    lastNodeReport, fillFromLastRun,
     runDiagnosis, applyDiagnosis,
     requirement, setRequirement, holeCount, setHoleCount, cameraId, setCameraId, drafting, draft, draftError,
     runDraft, applyDraft,

@@ -8,14 +8,15 @@ import type {
   NodeDiagnosisAdvisorDescriptor, NodeDiagnosisRecommendation, NodeDiagnosisResponse
 } from '../domain/aiAssistant';
 import { isNodeDiagnosisResponse } from '../domain/aiAssistant';
-import type { WorkflowPayload } from '../domain/types';
+import type { NodeRunReport, WorkflowPayload } from '../domain/types';
 import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
-import { parseSuggestedValue, severityColor } from './aiAssistantSupport';
+import { extractGenericNodeMetrics, parseSuggestedValue, severityColor } from './aiAssistantSupport';
 
 type Props = {
   workflow: WorkflowPayload;
   node: WorkflowPayload['nodes'][number];
   descriptor: NodeDiagnosisAdvisorDescriptor;
+  lastNodeReport?: NodeRunReport;
   prepareWorkflowChange: PrepareWorkflowChange;
   onApplied: () => void;
 };
@@ -23,7 +24,7 @@ type Props = {
 const isScalarApplyable = (parameter: string): boolean => !/roi$/i.test(parameter);
 
 /** 通用节点诊断卡片：按 INodeTuningAdvisor 描述动态生成指标输入，规则结果全部由后端确定性引擎给出。 */
-export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor, prepareWorkflowChange, onApplied }: Props) {
+export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor, lastNodeReport, prepareWorkflowChange, onApplied }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, holder] = message.useMessage();
@@ -31,11 +32,17 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
   const [diagnosing, setDiagnosing] = useState(false);
   const [error, setError] = useState<string>();
   const [diagnosis, setDiagnosis] = useState<NodeDiagnosisResponse>();
+  const [selectedParams, setSelectedParams] = useState<string[]>([]);
 
   useEffect(() => {
     const parameters = (node.parameters ?? {}) as Record<string, unknown>;
+    const telemetry = extractGenericNodeMetrics(lastNodeReport, descriptor.metrics);
     const next: Record<string, number | undefined> = {};
     for (const metric of descriptor.metrics) {
+      if (metric in telemetry) {
+        next[metric] = telemetry[metric];
+        continue;
+      }
       const raw = parameters[metric];
       const parsed = typeof raw === 'number' ? raw : typeof raw === 'string' ? Number(raw) : NaN;
       if (Number.isFinite(parsed)) next[metric] = parsed;
@@ -43,7 +50,26 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
     setValues(next);
     setError(undefined);
     setDiagnosis(undefined);
-  }, [node.id, node.type, descriptor.advisorId, descriptor.metrics, node.parameters]);
+    setSelectedParams([]);
+  }, [node.id, node.type, descriptor.advisorId, descriptor.metrics, node.parameters, lastNodeReport]);
+
+  useEffect(() => {
+    setSelectedParams(
+      diagnosis?.result.recommendations
+        .filter((r) => isScalarApplyable(r.parameter))
+        .map((r) => r.parameter) ?? []
+    );
+  }, [diagnosis]);
+
+  const fillTelemetry = () => {
+    const telemetry = extractGenericNodeMetrics(lastNodeReport, descriptor.metrics);
+    if (Object.keys(telemetry).length === 0) {
+      messageApi.info(text('最近一次运行中未包含该节点的匹配观测指标。', 'No matching observation metrics in the latest run.'));
+      return;
+    }
+    setValues((current) => ({ ...current, ...telemetry }));
+    messageApi.info(text('已从最近一次运行回填节点观测指标。', 'Filled observations from the latest run.'));
+  };
 
   const run = async () => {
     setDiagnosing(true);
@@ -78,9 +104,10 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
   const apply = async () => {
     if (!diagnosis) return;
     const parameters = { ...((node.parameters ?? {}) as Record<string, unknown>) };
+    const allowSet = new Set(selectedParams);
     let appliedCount = 0;
     for (const recommendation of diagnosis.result.recommendations) {
-      if (!isScalarApplyable(recommendation.parameter)) continue;
+      if (!isScalarApplyable(recommendation.parameter) || !allowSet.has(recommendation.parameter)) continue;
       parameters[recommendation.parameter] = parseSuggestedValue(recommendation.recommendedValue);
       appliedCount += 1;
     }
@@ -132,7 +159,13 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
     {holder}
     <Row gutter={10}>
       <Col span={9}>
-        <Card size="small" title={text(`2 · 观测指标（${descriptor.title}）`, `2 · Observations (${descriptor.title})`)}>
+        <Card size="small" title={text(`2 · 观测指标（${descriptor.title}）`, `2 · Observations (${descriptor.title})`)}
+          extra={lastNodeReport && <Space size={4}>
+            <Tag color={lastNodeReport.success ? 'green' : 'red'}>
+              {lastNodeReport.success ? text('最近运行成功', 'Last run OK') : text('最近运行失败', 'Last run Failed')}
+            </Tag>
+            <Button size="small" onClick={fillTelemetry}>{text('回填遥测', 'Fill telemetry')}</Button>
+          </Space>}>
           <Typography.Paragraph type="secondary">
             {text('只填写已有观测指标；未填写的指标不参与规则判断，诊断值全部来自本地确定性规则。',
               'Fill the observed metrics you have; missing metrics are ignored by the deterministic rules.')}
@@ -147,7 +180,10 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
           {error && <Alert type="error" showIcon style={{ marginTop: 8 }} title={error} />}
           <Space style={{ marginTop: 10 }}>
             <Button type="primary" loading={diagnosing} onClick={() => void run()}>{text('开始诊断', 'Diagnose')}</Button>
-            {diagnosis && <Button onClick={() => void apply()}>{text('应用建议到设计器', 'Apply advice to designer')}</Button>}
+          {diagnosis && <Button disabled={diagnosis.result.recommendations.some((r) => isScalarApplyable(r.parameter)) && selectedParams.length === 0}
+            onClick={() => void apply()}>
+            {text(`应用选中建议 (${selectedParams.length})`, `Apply selected (${selectedParams.length})`)}
+          </Button>}
           </Space>
           <Divider style={{ margin: '10px 0' }} />
           <Space wrap>
@@ -173,6 +209,11 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
             </ul>
             <Typography.Text strong>{text('参数建议（当前值 → 建议值）', 'Parameter advice (current → suggested)')}</Typography.Text>
             <Table size="small" rowKey="parameter" pagination={false} style={{ marginTop: 6 }}
+              rowSelection={{
+                selectedRowKeys: selectedParams,
+                onChange: (keys) => setSelectedParams(keys.map(String)),
+                getCheckboxProps: (record) => ({ disabled: !isScalarApplyable(record.parameter) })
+              }}
               dataSource={diagnosis.result.recommendations} columns={columns} />
             {diagnosis.result.evidence.length > 0 && <>
               <Divider style={{ margin: '10px 0' }} />

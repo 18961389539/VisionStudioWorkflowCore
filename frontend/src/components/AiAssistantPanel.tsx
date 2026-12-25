@@ -1,7 +1,7 @@
-import { useCallback, useMemo } from 'react';
-import { Alert, Modal, Tabs, Tag, message } from 'antd';
+import { useCallback, useMemo, useState } from 'react';
+import { Alert, Modal, Switch, Tabs, Tag, message } from 'antd';
 import { useI18n } from '../i18n/provider';
-import type { NodeCatalogItem, WorkflowPayload } from '../domain/types';
+import type { NodeCatalogItem, RunResult, WorkflowPayload } from '../domain/types';
 import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
 import AiCircleDiagnosisTab from './AiCircleDiagnosisTab';
 import { AiOptimizationTab, AiSuggestionsTab } from './AiOptimizationAndSuggestionsTabs';
@@ -19,16 +19,19 @@ type Props = {
   currentWorkflow: WorkflowPayload;
   catalog: NodeCatalogItem[];
   initialNodeId?: string;
+  lastRun?: RunResult;
   prepareWorkflowChange: PrepareWorkflowChange;
-  onApplied: () => void;
+  onApplied: (keepOpen?: boolean) => void;
 };
 
 export default function AiAssistantPanel({
-  open, onClose, currentWorkflow, initialNodeId, prepareWorkflowChange, onApplied
+  open, onClose, currentWorkflow, initialNodeId, lastRun, prepareWorkflowChange, onApplied
 }: Props) {
   const { lang } = useI18n();
   const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const [messageApi, holder] = message.useMessage();
+  const [keepOpenOnApply, setKeepOpenOnApply] = useState(true);
+  const handleApplied = useCallback(() => onApplied(keepOpenOnApply), [onApplied, keepOpenOnApply]);
   const notify = useMemo(() => ({
     success: (msg: string) => messageApi.success(msg),
     error: (msg: string) => messageApi.error(msg),
@@ -37,11 +40,11 @@ export default function AiAssistantPanel({
   }), [messageApi]);
 
   const session = useAiAssistantSession({
-    open, currentWorkflow, initialNodeId, prepareWorkflowChange, onApplied, text, notify
+    open, currentWorkflow, initialNodeId, lastRun, prepareWorkflowChange, onApplied: handleApplied, text, notify
   });
 
-  return <><Modal open={open} width="min(1520px, calc(100vw - 32px))" mask={false}
-    title={text('AI 视觉调试助手', 'AI vision debug assistant')} footer={null} onCancel={onClose} destroyOnHidden>
+  return <><Modal open={open} width="min(1440px, calc(100vw - 32px))" mask={false}
+    title={text('AI 视觉调试助手', 'AI vision debug assistant')} footer={null} onCancel={onClose}>
     {holder}
     <Alert type="info" showIcon style={{ marginBottom: 10 }}
       title={text('AI 只生成建议和候选文档：不发布配方、不写 PLC、不触设备运动。所有建议保存前后快照并可追溯、撤销。',
@@ -56,6 +59,10 @@ export default function AiAssistantPanel({
         {text('隐私：', 'Privacy: ')}{session.status.privacy.dataResidency}
       </Tag>
       <Tag color={session.status.imageLeavesHost ? 'red' : 'green'}>{text('图像不上传', 'Images stay local')}</Tag>
+      <label className="ai-keep-open-toggle">
+        <Switch size="small" checked={keepOpenOnApply} onChange={setKeepOpenOnApply} />
+        <span>{text('应用后保持打开', 'Keep open after apply')}</span>
+      </label>
       <span className="ai-suggestion-count">{text('建议记录', 'Suggestions')} {session.status.suggestionCount}</span>
     </div>}
 
@@ -76,11 +83,13 @@ export default function AiAssistantPanel({
           updateDiagnosis={session.updateDiagnosis}
           diagnosing={session.diagnosing}
           diagnosis={session.diagnosis}
+          lastNodeReport={session.lastNodeReport}
+          fillFromLastRun={session.fillFromLastRun}
           runDiagnosis={() => void session.runDiagnosis()}
-          applyDiagnosis={() => void session.applyDiagnosis()}
+          applyDiagnosis={(selectedParameters) => void session.applyDiagnosis(selectedParameters)}
           createPlanForDiagnosis={(suggestionId) => void session.createPlanFromSuggestion(suggestionId)}
           prepareWorkflowChange={prepareWorkflowChange}
-          onApplied={onApplied}
+          onApplied={handleApplied}
         />
       },
       {
@@ -89,7 +98,7 @@ export default function AiAssistantPanel({
           text={text}
           datasets={session.datasets}
           prepareWorkflowChange={prepareWorkflowChange}
-          onApplied={onApplied}
+          onApplied={handleApplied}
           currentWorkflow={currentWorkflow}
           onPlanCreated={session.openPlanReview} />
       },
@@ -161,7 +170,7 @@ export default function AiAssistantPanel({
       },
       {
         key: 'plans', label: text('修改计划与安全边界', 'Plans & Safety'),
-        children: <AiModificationPlanPanel text={text} onApplied={onApplied} refreshKey={session.planRefreshKey} />
+        children: <AiModificationPlanPanel text={text} onApplied={handleApplied} refreshKey={session.planRefreshKey} />
       },
       {
         key: 'investigate', label: text('智能排查（只读 Agent）', 'Investigate (Read-Only)'),

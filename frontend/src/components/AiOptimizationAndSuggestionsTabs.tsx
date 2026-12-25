@@ -1,4 +1,5 @@
-import { Alert, Button, Card, Col, Input, InputNumber, Row, Select, Space, Spin, Table, Tag, Typography } from 'antd';
+import { useMemo, useState } from 'react';
+import { Alert, Button, Card, Descriptions, Input, InputNumber, Row, Col, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type {
   AiSuggestionSummary, OptimizationPlan, OptimizationRanking, OptimizationSession, ParameterRange
@@ -147,6 +148,24 @@ export function AiSuggestionsTab({
   startUndo: (record: AiSuggestionSummary) => void;
   changeSuggestionStatus: (suggestionId: string, action: 'apply' | 'undo' | 'reject') => void;
 }) {
+  const [kindFilter, setKindFilter] = useState<string>();
+  const [statusFilter, setStatusFilter] = useState<string>();
+
+  const filteredSuggestions = useMemo(() => suggestions.filter((item) => {
+    if (kindFilter && item.kind !== kindFilter) return false;
+    if (statusFilter && item.status !== statusFilter) return false;
+    return true;
+  }), [suggestions, kindFilter, statusFilter]);
+
+  const kindOptions = useMemo(
+    () => Array.from(new Set(suggestions.map((s) => s.kind))).map((k) => ({ value: k, label: k })),
+    [suggestions]
+  );
+  const statusOptions = useMemo(
+    () => Array.from(new Set(suggestions.map((s) => s.status))).map((s) => ({ value: s, label: s })),
+    [suggestions]
+  );
+
   const suggestionColumns: ColumnsType<AiSuggestionSummary> = [
     { title: text('建议', 'Suggestion'), dataIndex: 'title', ellipsis: true },
     { title: text('类型', 'Kind'), dataIndex: 'kind', width: 130 },
@@ -172,9 +191,27 @@ export function AiSuggestionsTab({
   ];
 
   return (
-    <Card size="small" title={text('AI 建议存证（可追溯 / 可撤销）', 'AI suggestion ledger (traceable / undoable)')}>
+    <Card size="small" title={text('AI 建议存证（可追溯 / 可撤销）', 'AI suggestion ledger (traceable / undoable)')}
+      extra={<Space size={6}>
+        <Select allowClear size="small" style={{ width: 150 }} value={kindFilter} onChange={setKindFilter}
+          placeholder={text('按类型筛选', 'Filter kind')} options={kindOptions} />
+        <Select allowClear size="small" style={{ width: 130 }} value={statusFilter} onChange={setStatusFilter}
+          placeholder={text('按状态筛选', 'Filter status')} options={statusOptions} />
+      </Space>}>
       {suggestionsError && <Alert type="warning" showIcon title={suggestionsError} style={{ marginBottom: 8 }} />}
-      <Table size="small" rowKey="suggestionId" dataSource={suggestions} columns={suggestionColumns} pagination={{ pageSize: 10 }} />
+      <Table size="small" rowKey="suggestionId" dataSource={filteredSuggestions} columns={suggestionColumns}
+        pagination={{ pageSize: 10 }}
+        expandable={{
+          expandedRowRender: (record) => (
+            <Descriptions size="small" column={2} bordered>
+              <Descriptions.Item label={text('建议编号', 'ID')}>{record.suggestionId}</Descriptions.Item>
+              <Descriptions.Item label={text('节点 / 流程', 'Node / Workflow')}>
+                {record.nodeId ?? '—'} / {record.workflowId ?? '—'}
+              </Descriptions.Item>
+              <Descriptions.Item label={text('摘要', 'Summary')} span={2}>{record.summary}</Descriptions.Item>
+            </Descriptions>
+          )
+        }} />
       <Typography.Paragraph type="secondary" style={{ marginTop: 8 }}>
         {text('“标记已应用 / 标记已撤销”只记录建议处置状态，不会修改参数；通过诊断“应用建议到设计器”会记录参数变更事务，“撤销并恢复参数”将检查节点与人工修改、展示差异、恢复原始参数并重新编译。没有事务的旧记录只能“标记已撤销”。',
           '“Mark applied / Mark undone” only record disposition status and never change parameters. Applying diagnosis advice to the designer records a parameter change transaction; “Undo & restore” checks the node and manual edits, shows the diff, restores original parameters and recompiles. Legacy records without a transaction can only be marked undone.')}

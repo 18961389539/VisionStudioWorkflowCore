@@ -1,7 +1,8 @@
+import { useEffect, useState } from 'react';
 import { Button, Card, Col, Divider, Empty, InputNumber, Row, Select, Space, Table, Tag, Typography } from 'antd';
 import type { ColumnsType } from 'antd/es/table';
 import type { CircleDiagnosticResponse, NodeDiagnosisAdvisorDescriptor } from '../domain/aiAssistant';
-import type { WorkflowPayload } from '../domain/types';
+import type { NodeRunReport, WorkflowPayload } from '../domain/types';
 
 type WorkflowNodePayload = WorkflowPayload['nodes'][number];
 import type { PrepareWorkflowChange } from '../hooks/useWorkflowChanges';
@@ -22,8 +23,10 @@ type Props = {
   updateDiagnosis: (patch: Partial<DiagnosisForm>) => void;
   diagnosing: boolean;
   diagnosis?: CircleDiagnosticResponse;
+  lastNodeReport?: NodeRunReport;
+  fillFromLastRun?: () => void;
   runDiagnosis: () => void;
-  applyDiagnosis: () => void;
+  applyDiagnosis: (selectedParameters?: string[]) => void;
   createPlanForDiagnosis?: (suggestionId: string) => void;
   prepareWorkflowChange: PrepareWorkflowChange;
   onApplied: () => void;
@@ -32,9 +35,14 @@ type Props = {
 export default function AiCircleDiagnosisTab({
   text, currentWorkflow, diagnosableNodes, diagnoseNodeId, setDiagnoseNodeId,
   diagnosisDescriptor, diagnosisNode, diagnoseNode, isCircleDiagnosisNode,
-  diagnoseForm, updateDiagnosis, diagnosing, diagnosis, runDiagnosis, applyDiagnosis,
-  createPlanForDiagnosis, prepareWorkflowChange, onApplied
+  diagnoseForm, updateDiagnosis, diagnosing, diagnosis, lastNodeReport, fillFromLastRun,
+  runDiagnosis, applyDiagnosis, createPlanForDiagnosis, prepareWorkflowChange, onApplied
 }: Props) {
+  const [selectedParams, setSelectedParams] = useState<string[]>([]);
+
+  useEffect(() => {
+    setSelectedParams(diagnosis?.analysis.recommendations.map((r) => r.parameter) ?? []);
+  }, [diagnosis]);
   const recommendationColumns: ColumnsType<CircleDiagnosticResponse['analysis']['recommendations'][number]> = [
     { title: text('参数', 'Parameter'), dataIndex: 'parameter', width: 150 },
     { title: text('当前值', 'Current'), dataIndex: 'currentValue', width: 100 },
@@ -61,10 +69,16 @@ export default function AiCircleDiagnosisTab({
     </Card>
     {diagnosisNode && diagnosisDescriptor && !isCircleDiagnosisNode
       ? <AiNodeDiagnosisGenericPanel workflow={currentWorkflow} node={diagnosisNode} descriptor={diagnosisDescriptor}
-          prepareWorkflowChange={prepareWorkflowChange} onApplied={onApplied} />
+          lastNodeReport={lastNodeReport} prepareWorkflowChange={prepareWorkflowChange} onApplied={onApplied} />
       : <Row gutter={10}>
         <Col span={9}>
-          <Card size="small" title={text('2 · 本次观测', '2 · Observation')}>
+          <Card size="small" title={text('2 · 本次观测', '2 · Observation')}
+            extra={lastNodeReport && fillFromLastRun && <Space size={4}>
+              <Tag color={lastNodeReport.success ? 'green' : 'red'}>
+                {lastNodeReport.success ? text('最近运行成功', 'Last run OK') : text('最近运行失败', 'Last run Failed')}
+              </Tag>
+              <Button size="small" onClick={fillFromLastRun}>{text('回填遥测', 'Fill telemetry')}</Button>
+            </Space>}>
             <div className="ai-field-grid">
               <label>{text('有效卡尺', 'Valid calipers')}<InputNumber min={0} max={361} value={diagnoseForm.validCaliperCount} onChange={(value) => updateDiagnosis({ validCaliperCount: value ?? 0 })} /></label>
               <label>{text('卡尺总数', 'Caliper count')}<InputNumber min={3} max={361} value={diagnoseForm.caliperCount} onChange={(value) => updateDiagnosis({ caliperCount: value ?? 72 })} /></label>
@@ -88,7 +102,10 @@ export default function AiCircleDiagnosisTab({
             </div>
             <Space style={{ marginTop: 10 }} wrap>
               <Button type="primary" loading={diagnosing} disabled={!diagnoseNode} onClick={runDiagnosis}>{text('开始诊断', 'Diagnose')}</Button>
-              {diagnosis && <Button onClick={applyDiagnosis}>{text('应用建议到设计器', 'Apply advice to designer')}</Button>}
+              {diagnosis && <Button disabled={diagnosis.analysis.recommendations.length > 0 && selectedParams.length === 0}
+                onClick={() => applyDiagnosis(selectedParams)}>
+                {text(`应用选中建议 (${selectedParams.length})`, `Apply selected (${selectedParams.length})`)}
+              </Button>}
               {diagnosis && createPlanForDiagnosis && <Button onClick={() => createPlanForDiagnosis(diagnosis.suggestionId)}>
                 {text('生成修改计划（安全审查）', 'Create safety plan')}
               </Button>}
@@ -110,6 +127,10 @@ export default function AiCircleDiagnosisTab({
               </ul>
               <Typography.Text strong>{text('参数建议（当前值 → 建议值）', 'Parameter advice (current → suggested)')}</Typography.Text>
               <Table size="small" rowKey="parameter" pagination={false} style={{ marginTop: 6 }}
+                rowSelection={{
+                  selectedRowKeys: selectedParams,
+                  onChange: (keys) => setSelectedParams(keys.map(String))
+                }}
                 dataSource={diagnosis.analysis.recommendations} columns={recommendationColumns} />
               <Divider style={{ margin: '10px 0' }} />
               <Typography.Text strong>{text('诊断叙述', 'Narrative')}
