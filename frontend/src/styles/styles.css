@@ -488,6 +488,7 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
 .validation-flow { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 12px; }
 .validation-flow-step { display: inline-flex; align-items: center; gap: 5px; padding: 3px 8px; border-radius: 999px; background: var(--vs-accent-soft); color: var(--vs-text-3); font-size: 11px; }
 .validation-flow-step b { display: inline-grid; place-items: center; width: 16px; height: 16px; border-radius: 8px; background: var(--vs-accent); color: var(--vs-bg-card); font-size: 10px; }
+.validation-run-selected > td { background: var(--vs-accent-soft) !important; }
 .workflow-change-summary { display: grid; gap: 3px; margin-top: 8px; padding: 8px 10px; border-radius: 6px; background: var(--vs-bg-subtle); font-size: 12px; line-height: 1.55; color: var(--vs-text-3); }
 .workflow-change-summary > strong { color: var(--vs-text-1); }
 .version-notice { display: flex; align-items: center; gap: 8px; padding: 4px 12px; background: var(--vs-accent-soft); color: var(--vs-text-2); font-size: 12px; border-bottom: 1px solid var(--vs-border-subtle); }
@@ -916,6 +917,18 @@ body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSyst
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 18px;
+}
+.runtime-only-kiosk-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 6px 10px;
+  border: 1px solid var(--vs-border-frame);
+  border-radius: 8px;
+  background: var(--vs-bg-card);
+  font-size: 13px;
 }
 .runtime-only-title {
   font-size: 18px;

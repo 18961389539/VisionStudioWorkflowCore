@@ -148,7 +148,10 @@ export default memo(function EditorPanels({
         onOpenValidation={(candidate, target) => onOpenValidation?.(candidate, target)}
         onOpenProduction={onOpenProduction} /></LazyPanel>
       <LazyPanel open={tracesOpen} label={text('追溯', 'Traces')} onClose={() => { setTracesOpen(false); setTraceRunId(undefined); }}>
-        <TracePanel open initialRunId={traceRunId} onSelectNode={onSelectNode} onClose={() => { setTracesOpen(false); setTraceRunId(undefined); }} />
+        <TracePanel open initialRunId={traceRunId} onSelectNode={onSelectNode}
+          onOpenFailureAnalysis={setFailureAnalysisOpen ? () => setFailureAnalysisOpen(true) : undefined}
+          onOpenValidation={() => setValidationOpen(true)}
+          onClose={() => { setTracesOpen(false); setTraceRunId(undefined); }} />
       </LazyPanel>
       <LazyPanel open={modelPackagesOpen} label={text('模型包', 'Model packages')} onClose={() => setModelPackagesOpen(false)}><ModelPackagePanel open onClose={() => setModelPackagesOpen(false)} /></LazyPanel>
       <LazyPanel open={modelAssetsOpen} label={text('模型资产', 'Model assets')} onClose={() => setModelAssetsOpen(false)}><ModelAssetPanel open onClose={() => setModelAssetsOpen(false)} /></LazyPanel>

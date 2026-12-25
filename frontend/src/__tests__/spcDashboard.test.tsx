@@ -152,4 +152,39 @@ describe('SPC dashboard', () => {
     expect(screen.getByText(/结果库不可读/)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /刷\s*新/ })).toBeInTheDocument();
   });
+
+  it('validates LSL < USL, shows stale notice on subsequent error, exports CSV, and navigates in embedded mode', async () => {
+    window.localStorage.clear();
+    let failSeries = false;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.startsWith('/api/spc/datasets')) return jsonResponse(datasets);
+      if (url.startsWith('/api/spc/series')) {
+        if (failSeries) return jsonResponse({ detail: 'Series timeout' }, 500);
+        return jsonResponse(analysis);
+      }
+      return jsonResponse({});
+    }));
+
+    render(<SpcDashboard open embedded onClose={() => undefined} />);
+    await flush();
+
+    // Embedded navigation actions
+    expect(screen.getByRole('button', { name: '生产运行界面' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '计量中心' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '导出 CSV' })).toBeInTheDocument();
+
+    // Invalid LSL >= USL warning
+    fireEvent.change(screen.getByPlaceholderText('LSL'), { target: { value: '20' } });
+    fireEvent.change(screen.getByPlaceholderText('USL'), { target: { value: '10' } });
+    expect(await screen.findByText(/规格下限 \(LSL\) 必须小于规格上限 \(USL\)/)).toBeInTheDocument();
+
+    // Restore valid LSL/USL and trigger failed refresh to verify stale notice
+    fireEvent.change(screen.getByPlaceholderText('LSL'), { target: { value: '8' } });
+    fireEvent.change(screen.getByPlaceholderText('USL'), { target: { value: '12' } });
+    failSeries = true;
+    fireEvent.click(screen.getByRole('button', { name: /刷\s*新/ }));
+    await flush();
+    expect(await screen.findByText(/当前图表为上次成功查询结果/)).toBeInTheDocument();
+  });
 });

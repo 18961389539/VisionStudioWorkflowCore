@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { responseErrorMessage } from '../services/apiErrors';
-import { Alert, Button, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Segmented, Space, Statistic, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Checkbox, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Segmented, Space, Statistic, Table, Tag, Typography, message } from 'antd';
 import type { NodeRunReport, RunTraceRecord } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
@@ -27,6 +27,8 @@ type Props = {
   initialRunId?: string;
   /** 点击节点报告定位回画布（非阻塞 Drawer 打开时画布保持可见） */
   onSelectNode?: (nodeId: string) => void;
+  onOpenFailureAnalysis?: () => void;
+  onOpenValidation?: () => void;
 };
 
 const dispositionColor: Record<string, string> = { OK: 'green', NG: 'red', REVIEW: 'orange', ERROR: 'volcano' };
@@ -37,8 +39,8 @@ const executionColor: Record<string, string> = {
 const DEFAULT_FILTER: TraceFilterState = { preset: 'today' };
 const DEFAULT_PAGE = { current: 1, pageSize: 50 };
 
-export default function TracePanel({ open, onClose, initialRunId, onSelectNode }: Props) {
-  const { lang } = useI18n();
+export default function TracePanel({ open, onClose, initialRunId, onSelectNode, onOpenFailureAnalysis, onOpenValidation }: Props) {
+  const { lang, dateLocale } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   // applied 是真正发请求的筛选（离散控件即时生效；文本输入点“查询”或回车生效）。
   const [filter, setFilter] = useState<TraceFilterState>(DEFAULT_FILTER);
@@ -49,11 +51,15 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
   const [storageOpen, setStorageOpen] = useState(false);
   const [replayOpen, setReplayOpen] = useState(false);
   const [replayNodeId, setReplayNodeId] = useState<string>();
+  const [previewVersion, setPreviewVersion] = useState(0);
+  const [onlyReplayable, setOnlyReplayable] = useState(false);
   const [messageApi, contextHolder] = message.useMessage();
   // 列表默认不携带逐节点报告（见 traceQuery.buildTraceParams），选中后再取详情；
   // 缓存按 runId 保存，翻页来回切换不会重复请求（2026-10-26 性能）。
   const [reportCache, setReportCache] = useState<Record<string, NodeRunReport[]>>({});
   const [reportLoading, setReportLoading] = useState(false);
+  const [reportError, setReportError] = useState<string>();
+  const [reportReloadTick, setReportReloadTick] = useState(0);
 
   const { data, stats, storage, error, warnings, loading, stale, rangeDescription, loadedAt, reload } = useTraceQuery(open, appliedFilter, page);
   const filterError = validateTraceFilter(filter);
@@ -96,15 +102,22 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
     let active = true;
     const controller = new AbortController();
     setReportLoading(true);
-    void apiJson<RunTraceRecord>(traces.detail(selectedRunId), { signal: controller.signal, errorLabel: '运行详情加载失败' })
+    setReportError(undefined);
+    void apiJson<RunTraceRecord>(traces.detail(selectedRunId), {
+      signal: controller.signal,
+      errorLabel: lang === 'en' ? 'Failed to load run details' : '运行详情加载失败',
+    })
       .then((detail) => {
         if (!active) return;
         setReportCache((current) => ({ ...current, [selectedRunId]: detail.nodeReports ?? [] }));
       })
-      .catch(() => { /* 详情失败：报告表保持空态，错误由统计/列表区已有提示覆盖 */ })
+      .catch((reason: unknown) => {
+        if (!active || controller.signal.aborted) return;
+        setReportError(reason instanceof Error ? reason.message : (lang === 'en' ? 'Failed to load run details' : '运行详情加载失败'));
+      })
       .finally(() => { if (active) setReportLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [open, selectedRunId, selectedReportCount, reportCache]);
+  }, [open, selectedRunId, selectedReportCount, reportCache, reportReloadTick, lang]);
   const selectedReports = selected
     ? (selected.nodeReports.length > 0 ? selected.nodeReports : reportCache[selected.runId] ?? [])
     : [];
@@ -151,12 +164,57 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
 
   const disposition = async (value: 'OK' | 'NG' | 'REVIEW') => {
     if (!selected) return;
+    const prevDisposition = selected.disposition;
     const response = await apiFetch(traces.disposition(selected.runId), {
       method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ disposition: value })
     });
     if (!response.ok) return messageApi.error(await responseErrorMessage(response, text('更新失败', 'Update failed')));
-    messageApi.success(text(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`, `Run ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`));
+    setPreviewVersion((v) => v + 1);
+    if (prevDisposition === 'NG' && value === 'OK' && onOpenFailureAnalysis) {
+      messageApi.success(<span>
+        {text(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)} · 已触发根因分析 `, `Run ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)} · Root-cause analysis triggered `)}
+        <Button size="small" type="link" style={{ padding: 0 }} onClick={() => { onClose(); onOpenFailureAnalysis(); }}>
+          {text('前往失败分析中心', 'Open Failure Analysis')}
+        </Button>
+      </span>);
+    } else {
+      messageApi.success(text(`运行记录 ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`, `Run ${selected.runId.slice(0, 8)} → ${localizeStatus(value, lang)}`));
+    }
     reload();
+  };
+
+  const visibleItems = useMemo(() => {
+    const items = data?.items ?? [];
+    return onlyReplayable ? items.filter((item) => item.hasReplayInput || item.hasReplayFrameSet) : items;
+  }, [data?.items, onlyReplayable]);
+
+  const exportCsv = () => {
+    if (!visibleItems.length) return;
+    const escape = (val: string) => (/[",\n\r]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val);
+    const header = ['runId', 'startedAt', 'source', 'jobId', 'jobVersion', 'executionStatus', 'disposition', 'errorCode', 'totalDurationMs'];
+    const lines = [
+      header.join(','),
+      ...visibleItems.map((row) => [
+        row.runId,
+        row.startedAt,
+        row.source,
+        row.jobId ?? '',
+        row.jobVersion ?? '',
+        row.executionStatus,
+        row.disposition,
+        row.errorCode ?? '',
+        row.totalDurationMs.toFixed(2),
+      ].map((cell) => escape(String(cell))).join(',')),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `traces-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -164,7 +222,7 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
       {contextHolder}
       <div className="trace-stats-caption">
         <span>{text('结果范围：', 'Range: ')}{rangeDescription ?? text('等待查询', 'Waiting for query')}</span>
-        <span>{text(' · 更新于 ', ' · updated at ')}{loadedAt ? loadedAt.toLocaleTimeString('zh-CN', { hour12: false }) : '—'}</span>
+        <span>{text(' · 更新于 ', ' · updated at ')}{loadedAt ? loadedAt.toLocaleTimeString(dateLocale, { hour12: false }) : '—'}</span>
       </div>
       <div className="trace-stats">
         <Statistic title={text('运行数', 'Runs')} value={stats?.total ?? '—'} />
@@ -237,6 +295,11 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
                onPressEnter={() => applyFilters(filter)} aria-label={text('按错误码筛选', 'Filter by error code')} />
         <Button type="primary" disabled={Boolean(filterError)} onClick={() => applyFilters(filter)}>{text('查询', 'Search')}</Button>
         <Button onClick={resetFilters}>{text('重置', 'Reset')}</Button>
+        <Button size="small" onClick={() => applyDiscrete({ disposition: filter.disposition === 'NG' ? undefined : 'NG' })} type={filter.disposition === 'NG' ? 'primary' : 'default'}>{text('仅看 NG', 'NG only')}</Button>
+        <Checkbox checked={onlyReplayable} onChange={(e) => setOnlyReplayable(e.target.checked)}>{text('仅看可回放', 'Replayable only')}</Checkbox>
+        <Button size="small" disabled={!visibleItems.length} onClick={exportCsv}>{text('导出 CSV', 'Export CSV')}</Button>
+        {onOpenFailureAnalysis && <Button size="small" onClick={() => { onClose(); onOpenFailureAnalysis(); }}>{text('失败分析中心', 'Failure analysis')}</Button>}
+        {onOpenValidation && <Button size="small" onClick={() => { onClose(); onOpenValidation(); }}>{text('数据集验证', 'Dataset validation')}</Button>}
       </Space>
 
       {filterError && <Alert type="warning" showIcon style={{ marginBottom: 12 }}
@@ -252,17 +315,17 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
         <Table
           size="small" rowKey="runId" loading={loading}
           virtual scroll={{ x: 'max-content', y: 420 }}
-          dataSource={data?.items ?? []}
+          dataSource={visibleItems}
           pagination={{
             current: page.current, pageSize: page.pageSize, total: data?.total ?? 0,
             showSizeChanger: true, pageSizeOptions: [20, 50, 100, 500],
-            showTotal: (total) => text(`共 ${total.toLocaleString('zh-CN')} 条历史记录`, `${total.toLocaleString('en-US')} runs in history`),
+            showTotal: (total) => text(`共 ${total.toLocaleString(dateLocale)} 条历史记录`, `${total.toLocaleString(dateLocale)} runs in history`),
             onChange: (current, pageSize) => setPage({ current, pageSize }),
           }}
           onRow={(row) => ({ onClick: () => { setSelectedId(row.runId); setSelectedRecord(row); } })}
           rowClassName={(row) => row.runId === selectedId ? 'trace-selected-row' : ''}
           columns={[
-            { title: text('时间', 'Time'), dataIndex: 'startedAt', width: 150, render: (v: string) => new Date(v).toLocaleString('zh-CN') },
+            { title: text('时间', 'Time'), dataIndex: 'startedAt', width: 150, render: (v: string) => new Date(v).toLocaleString(dateLocale) },
             { title: text('来源', 'Source'), dataIndex: 'source', width: 90, render: (v: string) => localizeStatus(v, lang) },
             { title: text('作业', 'Job'), width: 110, render: (_: unknown, row) => row.jobId ? `${row.jobId} V${row.jobVersion}` : text('临时运行', 'Ad-hoc run') },
             {
@@ -292,7 +355,7 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
             </div>
             {selected.error && <Alert type="error" showIcon title={selected.error} />}
             {selected.hasPreview
-              ? <img className="trace-preview" src={traces.preview(selected.runId, `t=${Date.now()}`)} />
+              ? <img className="trace-preview" src={traces.preview(selected.runId, `v=${loadedAt?.getTime() ?? 0}-${previewVersion}`)} alt={selected.workflowName} />
               : <div className="trace-no-preview">{text('没有预览图像（未按保留策略采样、已过期清理，或本次执行没有产出预览）', 'No preview image (not sampled by the retention policy, already cleaned up, or not produced by this run)')}</div>}
             <div className="trace-meta">
               <span>{text('工作流：', 'Workflow: ')}{selected.workflowId}</span>
@@ -301,6 +364,8 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
               <span>{text('覆盖层：', 'Overlays: ')}{selected.overlayCount}</span>
               <span>{text('回放输入：', 'Replay input: ')}{selected.hasReplayInput ? text(`有 · ${selected.replaySourceNodeId ?? '图像'}`, `Yes · ${selected.replaySourceNodeId ?? 'image'}`) : text('无 / 不需要', 'No / not needed')}</span>
             </div>
+            {reportError && <Alert type="warning" showIcon title={reportError} style={{ marginBottom: 8 }}
+              action={<Button size="small" onClick={() => setReportReloadTick((v) => v + 1)}>{text('重试', 'Retry')}</Button>} />}
             <Table
               size="small" pagination={false} rowKey={(row) => row.nodeId} dataSource={selectedReports}
               virtual scroll={{ x: 'max-content', y: 300 }}
@@ -311,13 +376,21 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode }
                   title: text('节点', 'Node'),
                   dataIndex: 'nodeType',
                   width: 170,
-                  render: (v: string, row: NodeRunReport) => onSelectNode
-                    ? <Space size={4}><span>{v}</span><Button size="small" type="link" style={{ padding: 0 }} title={text(`在画布中定位节点 ${row.nodeId}`, `Locate node ${row.nodeId} on the canvas`)} onClick={() => onSelectNode(row.nodeId)}>{text('定位', 'Locate')}</Button></Space>
-                    : v
+                  render: (v: string, row: NodeRunReport) => <Space size={4}>
+                    <span>{v}</span>
+                    {onSelectNode && <Button size="small" type="link" style={{ padding: 0 }} title={text(`在画布中定位节点 ${row.nodeId}`, `Locate node ${row.nodeId} on the canvas`)} onClick={() => onSelectNode(row.nodeId)}>{text('定位', 'Locate')}</Button>}
+                    <Button size="small" type="link" style={{ padding: 0 }} title={text(`从节点 ${row.nodeId} 开始回放调试`, `Replay from node ${row.nodeId}`)} onClick={() => openReplay(row.nodeId)}>{text('回放', 'Replay')}</Button>
+                  </Space>
+                },
+                {
+                  title: text('结果', 'Result'),
+                  dataIndex: 'success',
+                  width: 72,
+                  render: (v: boolean) => <Tag color={v ? 'green' : 'red'}>{v ? text('成功', 'OK') : text('失败', 'Fail')}</Tag>,
                 },
                 { title: text('阶段', 'Phase'), dataIndex: 'phase', width: 80, render: (v: string) => v === 'Warmup' ? text('预热', 'Warmup') : text('运行', 'Run') },
                 { title: text('耗时（毫秒）', 'Duration (ms)'), dataIndex: 'durationMs', width: 90, render: (v: number) => v.toFixed(2) },
-                { title: text('摘要', 'Summary'), dataIndex: 'summary', width: 320, render: (v: unknown) => <Typography.Text code>{JSON.stringify(v)}</Typography.Text> }
+                { title: text('摘要', 'Summary'), dataIndex: 'summary', width: 320, render: (v: unknown, row: NodeRunReport) => row.error ? <Typography.Text type="danger">{row.error}</Typography.Text> : <Typography.Text code>{JSON.stringify(v)}</Typography.Text> }
               ]}
             />
             <TraceAnalysisPanel runId={selected.runId} onReplay={openReplay} />

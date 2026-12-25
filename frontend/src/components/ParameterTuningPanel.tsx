@@ -1,6 +1,6 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Divider, Input, InputNumber, Modal, Progress, Row, Select, Space, Statistic, Switch,
+  Alert, Button, Card, Checkbox, Col, Divider, Input, InputNumber, Modal, Popconfirm, Progress, Row, Select, Slider, Space, Statistic, Switch,
   Table, Tag, Tooltip, Typography, message
 } from 'antd';
 import ImageViewer from './ImageViewer';
@@ -25,6 +25,7 @@ import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/stora
 
 type WorkflowBaselineSnapshot = {
   id: string;
+  workflowScope?: string;
   label: string;
   savedAt: number;
   workflow: WorkflowPayload;
@@ -53,7 +54,27 @@ function ParameterEditor({ descriptor, value, onChange, nodeType }: { descriptor
   const effective = value ?? descriptor.defaultValue;
   if (nodeType === 'jlvision.matrixOp' && ['matrixA', 'matrixB'].includes(descriptor.name))
     return <MatrixEditor label={descriptor.label} value={String(effective ?? '')} onChange={onChange} />;
-  if (descriptor.type === 'number') return <InputNumber aria-label={descriptor.label} style={{ width: '100%' }} value={descriptor.optional && effective == null ? null : Number(effective ?? 0)} min={descriptor.min ?? undefined} max={descriptor.max ?? undefined} step={descriptor.step ?? undefined} onChange={onChange} />;
+  if (descriptor.type === 'number') {
+    const numValue = descriptor.optional && effective == null ? null : Number(effective ?? 0);
+    const hasBounds = typeof descriptor.min === 'number' && typeof descriptor.max === 'number'
+      && Number.isFinite(descriptor.min) && Number.isFinite(descriptor.max) && descriptor.max > descriptor.min;
+    const input = <InputNumber aria-label={descriptor.label} style={{ width: '100%' }} value={numValue} min={descriptor.min ?? undefined} max={descriptor.max ?? undefined} step={descriptor.step ?? undefined} onChange={onChange} />;
+    if (!hasBounds) return input;
+    return (
+      <Row gutter={8} align="middle">
+        <Col flex="1 1 0">
+          <Slider
+            min={descriptor.min ?? 0}
+            max={descriptor.max ?? 100}
+            step={descriptor.step ?? undefined}
+            value={typeof numValue === 'number' && Number.isFinite(numValue) ? numValue : descriptor.min ?? 0}
+            onChange={(next) => onChange(next)}
+          />
+        </Col>
+        <Col flex="0 0 88px">{input}</Col>
+      </Row>
+    );
+  }
   if (descriptor.type === 'boolean') return <Switch aria-label={descriptor.label} checked={Boolean(effective)} onChange={onChange} />;
   if (descriptor.type === 'select') return <Select aria-label={descriptor.label} style={{ width: '100%' }} value={String(effective ?? '')} options={descriptor.options ?? undefined} onChange={onChange} />;
   if (descriptor.type === 'textarea') return <Input.TextArea aria-label={descriptor.label} autoSize={{ minRows: 3, maxRows: 8 }} value={String(effective ?? '')} onChange={(e) => onChange(e.target.value)} />;
@@ -84,14 +105,40 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     ));
   const [selectedBaselineId, setSelectedBaselineId] = useState<string>('designer');
   const [diffOpen, setDiffOpen] = useState(false);
+  const [ngOnly, setNgOnly] = useState(false);
+  const [candidatesCollapsed, setCandidatesCollapsed] = useState(false);
+  const [compareBaselineImage, setCompareBaselineImage] = useState(false);
+  const [modalApi, modalHolder] = Modal.useModal();
+  const workflowScope = useMemo(
+    () => currentWorkflow.nodes.map((node) => `${node.id}:${node.type}`).sort().join('|'),
+    [currentWorkflow.nodes]
+  );
+  const scopedHistory = useMemo(
+    () => history.filter((entry) => !entry.workflowScope || entry.workflowScope === workflowScope),
+    [history, workflowScope]
+  );
+  const scopedBaselines = useMemo(
+    () => baselines.filter((item) => !item.workflowScope || item.workflowScope === workflowScope),
+    [baselines, workflowScope]
+  );
   const activeBaseline = useMemo(
-    () => baselines.find((b) => b.id === selectedBaselineId),
-    [baselines, selectedBaselineId]
+    () => scopedBaselines.find((b) => b.id === selectedBaselineId),
+    [scopedBaselines, selectedBaselineId]
   );
   const workflowDiff = useMemo(
     () => diffWorkflowPayloads(activeBaseline?.workflow ?? currentWorkflow, workflow),
     [activeBaseline, currentWorkflow, workflow]
   );
+  const designerDiff = useMemo(
+    () => diffWorkflowPayloads(currentWorkflow, workflow),
+    [currentWorkflow, workflow]
+  );
+  const modifiedNodeIds = useMemo(
+    () => new Set(designerDiff.nodes.filter((item) => item.change !== 'unchanged').map((item) => item.id)),
+    [designerDiff]
+  );
+  const unappliedChangeCount = designerDiff.summary.added + designerDiff.summary.removed + designerDiff.summary.changed
+    + designerDiff.summary.edgeAdded + designerDiff.summary.edgeRemoved + designerDiff.summary.edgeChanged;
   useEffect(() => {
     writeStoredJson(STORAGE_KEYS.debugParameterHistory, history.slice(0, 12));
   }, [history]);
@@ -182,7 +229,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
 
   const nodeReport = preview?.selectedNodeReport;
   const previewMetrics = extractPreviewMetrics(nodeReport);
-  const progressRun = runs.find((x) => x.status === 'Running');
+  const progressRun = runs.find((x) => x.status === 'Running' || x.status === 'Queued');
 
   // 每次完成的预览都进入参数历史：保留当时的节点参数、改动差异、质量/耗时，可一键恢复。
   useEffect(() => {
@@ -191,24 +238,28 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     if (lastRecordedPreview.current === recordId) return;
     lastRecordedPreview.current = recordId;
     const parameters = clone((selectedNode.parameters ?? {}) as ParamMap);
-    const previous = historyRef.current.find((entry) => entry.nodeId === nodeId)?.parameters
+    const previous = historyRef.current.find((entry) => entry.nodeId === nodeId && (!entry.workflowScope || entry.workflowScope === workflowScope))?.parameters
       ?? (currentWorkflow.nodes.find((node) => node.id === nodeId)?.parameters as ParamMap | undefined);
-    const entry = createPreviewHistoryEntry({
-      runId: preview.replay.runId, at: Date.now(), nodeId, nodeLabel: selectedNode.name ?? selectedNode.id,
-      parameters, previousParameters: previous, preview, roundTripMs: previewControl.roundTripMs
-    });
+    const entry = {
+      ...createPreviewHistoryEntry({
+        runId: preview.replay.runId, at: Date.now(), nodeId, nodeLabel: selectedNode.name ?? selectedNode.id,
+        parameters, previousParameters: previous, preview, roundTripMs: previewControl.roundTripMs
+      }),
+      workflowScope,
+    };
     setHistory((current) => {
       const next = appendPreviewHistory(current, entry);
       historyRef.current = next;
       return next;
     });
-  }, [preview, nodeId, selectedNode, currentWorkflow.nodes, previewControl.roundTripMs]);
+  }, [preview, nodeId, selectedNode, currentWorkflow.nodes, previewControl.roundTripMs, workflowScope]);
 
   const saveCurrentBaseline = () => {
     const id = `baseline-${Date.now()}`;
-    const label = `V${baselines.length + 1} · ${new Date().toLocaleTimeString()}`;
+    const label = `V${scopedBaselines.length + 1} · ${new Date().toLocaleTimeString()}`;
     const snap: WorkflowBaselineSnapshot = {
       id,
+      workflowScope,
       label,
       savedAt: Date.now(),
       workflow: clone(workflow),
@@ -223,6 +274,34 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     void messageApi.success(text(`已保存版本基线：${label}`, `Saved version baseline: ${label}`));
   };
 
+  const clearScopedHistory = () => {
+    setHistory((current) => {
+      const next = current.filter((entry) => entry.workflowScope && entry.workflowScope !== workflowScope);
+      historyRef.current = next;
+      return next;
+    });
+  };
+
+  const removeBaseline = (id: string) => {
+    setBaselines((current) => current.filter((item) => item.id !== id));
+    if (selectedBaselineId === id) setSelectedBaselineId('designer');
+  };
+
+  const handleClose = () => {
+    if (unappliedChangeCount === 0) {
+      onClose();
+      return;
+    }
+    modalApi.confirm({
+      title: text('存在未应用的调优修改', 'Unapplied tuning changes'),
+      content: text(`当前有 ${unappliedChangeCount} 处节点修改尚未应用到设计器，关闭将丢弃这些临时调优。`, `There are ${unappliedChangeCount} unapplied change(s). Closing will discard them.`),
+      okText: text('仍要关闭', 'Discard & close'),
+      cancelText: text('继续调优', 'Keep editing'),
+      okButtonProps: { danger: true },
+      onOk: onClose,
+    });
+  };
+
   const restoreHistory = (entry: PreviewHistoryEntry) => {
     const nodes = restoreHistoryParameters(workflow.nodes, entry);
     if (!nodes) return;
@@ -231,11 +310,26 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     setRevision((value) => value + 1);
   };
 
+  const visibleSamples = useMemo(
+    () => (dataset?.items ?? []).filter((item) => !ngOnly || item.expectedDisposition === 'NG'),
+    [dataset?.items, ngOnly]
+  );
+  const readySamples = useMemo(() => visibleSamples.filter((item) => item.replayReady), [visibleSamples]);
+  const currentSampleIndex = readySamples.findIndex((item) => item.itemId === itemId);
+  const stepSample = (delta: -1 | 1) => {
+    if (readySamples.length === 0) return;
+    const baseIndex = currentSampleIndex >= 0 ? currentSampleIndex : 0;
+    const nextIndex = (baseIndex + delta + readySamples.length) % readySamples.length;
+    data.chooseItem(readySamples[nextIndex].itemId);
+  };
+  const showingBaselineImage = Boolean(compareBaselineImage && activeBaseline?.previewUrl);
+
   // 非模态（2026-10-25）：调参天生要"边看画布边改"。撤掉遮罩后画布仍可平移/缩放/选中，
   // 但弹窗宽度保持原值——面板内部是像素下限栅格，压窄会直接破版。
   return <>
-    <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title={text('参数调优工作区', 'Parameter tuning workspace')} footer={null} onCancel={onClose} destroyOnHidden>
+    <Modal open={open} width="min(1680px, calc(100vw - 32px))" mask={false} title={text('参数调优工作区', 'Parameter tuning workspace')} footer={null} onCancel={handleClose} destroyOnHidden>
     {holder}
+    {modalHolder}
     <Alert type="info" showIcon style={{ marginBottom: 10 }} title={text('快速参数 / ROI 预览为临时运行，不会写入运行追踪历史。使用“验证数据集”可生成可持久保存的回归证据和 A/B 指标。', 'Quick parameter / ROI previews are temporary runs and do not enter run trace history. Use “Validate dataset” to produce persistent regression evidence and A/B metrics.')} />
     {Object.entries(data.errors).map(([resource, content]) => <Alert key={resource} type="warning" showIcon style={{ marginBottom: 8 }}
       title={text(`${({ list: '数据集列表', detail: '数据集详情', runs: '验证记录' })[resource]}暂不可用`, `${({ list: 'Dataset list', detail: 'Dataset details', runs: 'Validation records' })[resource]} unavailable`)} description={content}
@@ -247,17 +341,25 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         <Button disabled={!actions.canAcknowledge} onClick={actions.acknowledge}>{text('已核对记录，允许重新提交', 'Records checked; allow resubmission')}</Button></Space>} />}
     {actions.submittedStale && <Alert type="info" showIcon title={text('当前参数与已提交验证的快照不同', 'Current parameters differ from the submitted validation snapshot')} description={text('验证记录对应提交时的候选工作流；当前修改需另行验证。', 'The validation record refers to the candidate workflow at submission time; current changes need separate validation.')} style={{ marginBottom: 8 }} />}
     <Row gutter={10}>
-      <Col span={5}>
+      <Col xs={24} lg={5}>
         <Card size="small" title={text('1 · 数据集 / 样本', '1 · Dataset / sample')}>
           <Typography.Text type="secondary">{text('数据集', 'Dataset')}</Typography.Text>
           <Select style={{ width: '100%', margin: '4px 0 8px' }} aria-label={text('调优数据集', 'Tuning dataset')} loading={data.loading.list} value={datasetId} onChange={data.chooseDataset} options={datasets.map((x) => ({ value: x.id, label: `${x.name} (${x.itemCount})` }))} />
-          <Typography.Text type="secondary">{text('样本', 'Sample')}</Typography.Text>
-          <Select style={{ width: '100%', marginTop: 4 }} aria-label={text('调优样本', 'Tuning sample')} loading={data.loading.detail} disabled={!data.ready} value={itemId} onChange={data.chooseItem} options={(dataset?.items ?? []).map((x) => ({ value: x.itemId, disabled: !x.replayReady, label: `${x.expectedDisposition} · ${x.displayName} · ${x.sourceKind}` }))} />
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 4 }}>
+            <Typography.Text type="secondary">{text('样本', 'Sample')}</Typography.Text>
+            <Checkbox checked={ngOnly} onChange={(e) => setNgOnly(e.target.checked)}>{text('仅看 NG', 'NG only')}</Checkbox>
+          </div>
+          <Select style={{ width: '100%' }} aria-label={text('调优样本', 'Tuning sample')} loading={data.loading.detail} disabled={!data.ready} value={itemId} onChange={data.chooseItem} options={visibleSamples.map((x) => ({ value: x.itemId, disabled: !x.replayReady, label: `${x.expectedDisposition} · ${x.displayName} · ${x.sourceKind}` }))} />
+          <Space style={{ width: '100%', justifyContent: 'space-between', marginTop: 6 }}>
+            <Button size="small" disabled={!data.ready || readySamples.length <= 1} onClick={() => stepSample(-1)}>{text('上一张', 'Prev')}</Button>
+            <Typography.Text type="secondary">{readySamples.length ? `${currentSampleIndex >= 0 ? currentSampleIndex + 1 : 0}/${readySamples.length}` : '0/0'}</Typography.Text>
+            <Button size="small" disabled={!data.ready || readySamples.length <= 1} onClick={() => stepSample(1)}>{text('下一张', 'Next')}</Button>
+          </Space>
           {dataset && !data.sample && <Typography.Text type="warning">{text('当前数据集没有可离线重放的样本。', 'The current dataset has no samples available for offline replay.')}</Typography.Text>}
           {dataset && <div style={{ marginTop: 8 }}><Tag>{text(`${dataset.items.length} 个样本`, `${dataset.items.length} samples`)}</Tag><Tag color={dataset.dataset.topologyHash ? 'blue' : 'gold'}>{dataset.dataset.topologyHash ? text('拓扑已锁定', 'Topology locked') : text('等待拓扑', 'Awaiting topology')}</Tag></div>}
         </Card>
         <Card size="small" title={text('2 · 调优节点', '2 · Tuning node')} style={{ marginTop: 10 }}>
-          <Select style={{ width: '100%' }} aria-label={text('调优节点', 'Tuning node')} value={nodeId} onChange={setNodeId} options={tunableNodes.map((x) => ({ value: x.id, label: `${x.name ?? x.id} · ${x.type}` }))} />
+          <Select style={{ width: '100%' }} aria-label={text('调优节点', 'Tuning node')} value={nodeId} onChange={setNodeId} options={tunableNodes.map((x) => ({ value: x.id, label: `${modifiedNodeIds.has(x.id) ? '● ' : ''}${x.name ?? x.id} · ${x.type}` }))} />
           {/* 节点说明常有 200+ 字，全文铺开会把参数区挤到折叠线以下；默认三行、按需展开 */}
           {selectedCatalog && <><Typography.Title level={5} style={{ margin: '10px 0 2px' }}>{selectedCatalog.displayName}</Typography.Title>
             <Typography.Paragraph type="secondary" style={{ marginBottom: 0 }} ellipsis={{ rows: 3, expandable: true, symbol: text('展开', 'Expand') }}>
@@ -285,11 +387,12 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         </Card>
       </Col>
 
-      <Col span={12}>
-        <Card size="small" title={<Space size={6}><span>{text('3 · 实时离线预览', '3 · Live offline preview')}</span><Tag>{text('目标 ≤100ms · 80ms 合并', 'target ≤100ms · 80ms merge')}</Tag></Space>} extra={<Space><span>{text('自动预览', 'Auto preview')}</span><Switch aria-label={text('自动预览', 'Auto preview')} size="small" checked={autoPreview} onChange={setAutoPreview} />{previewBusy && <Button size="small" danger onClick={previewControl.cancel}>{text('取消', 'Cancel')}</Button>}<Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>{text('运行当前节点', 'Run current node')}</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>{text('运行完整工作流', 'Run full workflow')}</Button></Space>}>
-          {previewControl.backgroundStale && <Alert type="info" showIcon title={text('背景为上次预览，当前参数的结果尚未更新', 'The background shows the last preview; results for the current parameters are not updated yet')} style={{ marginBottom: 8 }} />}
+      <Col xs={24} lg={candidatesCollapsed ? 19 : 12}>
+        <Card size="small" title={<Space size={6}><span>{text('3 · 实时离线预览', '3 · Live offline preview')}</span><Tag>{text('目标 ≤100ms · 80ms 合并', 'target ≤100ms · 80ms merge')}</Tag></Space>} extra={<Space wrap><span>{text('自动预览', 'Auto preview')}</span><Switch aria-label={text('自动预览', 'Auto preview')} size="small" checked={autoPreview} onChange={setAutoPreview} />{activeBaseline?.previewUrl && <Space size={4}><span>{text('对比基线图', 'Baseline image')}</span><Switch aria-label={text('对比基线图', 'Baseline image')} size="small" checked={compareBaselineImage} onChange={setCompareBaselineImage} /></Space>}{previewBusy && <Button size="small" danger onClick={previewControl.cancel}>{text('取消', 'Cancel')}</Button>}<Button size="small" disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && !previewControl.fullWorkflow} onClick={() => void previewControl.run(false)}>{text('运行当前节点', 'Run current node')}</Button><Button size="small" type="primary" ghost disabled={!data.ready || !nodeId} loading={previewBusy && !previewControl.automatic && Boolean(previewControl.fullWorkflow)} onClick={() => void previewControl.run(true)}>{text('运行完整工作流', 'Run full workflow')}</Button><Button size="small" onClick={() => setCandidatesCollapsed((prev) => !prev)}>{candidatesCollapsed ? text('展开候选区', 'Show candidates') : text('收起候选区', 'Hide candidates')}</Button></Space>}>
+          {showingBaselineImage && <Alert type="warning" showIcon title={text(`正在查看基线图像：${activeBaseline?.label}`, `Viewing baseline image: ${activeBaseline?.label}`)} style={{ marginBottom: 8 }} />}
+          {!showingBaselineImage && previewControl.backgroundStale && <Alert type="info" showIcon title={text('背景为上次预览，当前参数的结果尚未更新', 'The background shows the last preview; results for the current parameters are not updated yet')} style={{ marginBottom: 8 }} />}
           <div style={{ height: 510 }}>
-            <ImageViewer previewUrl={previewUrl} imageWidth={previewControl.imageWidth} imageHeight={previewControl.imageHeight} overlays={preview?.replay.overlays ?? []} roi={roi} roiEnabled={roiEnabled && data.ready} roiTargetLabel={selectedNode?.name ?? selectedNode?.id} loading={previewBusy} onRoiChange={updateRoi} />
+            <ImageViewer previewUrl={showingBaselineImage ? activeBaseline?.previewUrl : previewUrl} imageWidth={previewControl.imageWidth} imageHeight={previewControl.imageHeight} overlays={showingBaselineImage ? [] : (preview?.replay.overlays ?? [])} roi={roi} roiEnabled={!showingBaselineImage && roiEnabled && data.ready} roiTargetLabel={selectedNode?.name ?? selectedNode?.id} loading={previewBusy} onRoiChange={updateRoi} />
           </div>
           <Space wrap style={{ marginTop: 8 }}>
             {preview && <Tag>{preview.fullWorkflow ? text('完整流程离线预览', 'Full workflow offline preview') : text('当前节点离线预览', 'Current node offline preview')}</Tag>}
@@ -321,23 +424,29 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         </Card>}
       </Col>
 
-      <Col span={7}>
+      <Col xs={24} lg={candidatesCollapsed ? 0 : 7} style={candidatesCollapsed ? { display: 'none' } : undefined}>
         <Card size="small" title={text('4 · 候选工作流操作', '4 · Candidate workflow actions')}>
           <Space wrap>
             <Button onClick={resetCandidate}>{text('还原为设计器版本', 'Restore designer version')}</Button>
-            <Button type="primary" onClick={() => {
+            <Button type="primary" disabled={unappliedChangeCount === 0} onClick={() => {
               const change = sourceChange.current;
               if (change) void change.apply(clone(workflow)).then((applied) => { if (applied && sourceChange.current === change) onApplied(); });
-            }}>{text('应用到设计器', 'Apply to designer')}</Button>
+            }}>{unappliedChangeCount > 0 ? text(`应用到设计器 (${unappliedChangeCount})`, `Apply to designer (${unappliedChangeCount})`) : text('应用到设计器', 'Apply to designer')}</Button>
             <Button type="primary" ghost loading={validationBusy} disabled={!dataset || Boolean(data.errors.detail) || Boolean(data.loading.detail) || !dataset.items.length || actions.validatingCurrent || actions.uncertain} onClick={() => void actions.startValidation()}>{text('验证数据集', 'Validate dataset')}</Button>
             <Button onClick={saveCurrentBaseline}>{text('保存为基线', 'Save baseline')}</Button>
             <Button onClick={() => setDiffOpen(true)}>{text('版本差异对比', 'Version diff')}</Button>
           </Space>
-          {progressRun && <div style={{ marginTop: 10 }}><Typography.Text>{text(`验证进度 ${progressRun.completedCount}/${progressRun.requestedCount}`, `Validation progress ${progressRun.completedCount}/${progressRun.requestedCount}`)}</Typography.Text><Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} /></div>}
+          {progressRun && <div style={{ marginTop: 10 }}>
+            <Space style={{ width: '100%', justifyContent: 'space-between' }}>
+              <Typography.Text>{text(`验证进度 ${progressRun.completedCount}/${progressRun.requestedCount}`, `Validation progress ${progressRun.completedCount}/${progressRun.requestedCount}`)}</Typography.Text>
+              <Button size="small" danger onClick={() => void actions.cancelValidation(progressRun.runId)}>{text('取消', 'Cancel')}</Button>
+            </Space>
+            <Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} />
+          </div>}
         </Card>
-        <Card size="small" title={text('参数历史（查看每次修改效果）', 'Parameter history (effect of each edit)')} style={{ marginTop: 10, maxHeight: 300, overflow: 'auto' }}>
-          {history.length === 0 ? <Typography.Text type="secondary">{text('每次预览完成后记录参数、改动、质量评分与耗时，可恢复历史参数。', 'Each completed preview records parameters, edits, quality score and latency; restore any saved parameters.')}</Typography.Text>
-            : history.map((entry) => <div key={entry.id} data-testid="tuning-history-item" style={{ padding: '6px 0', borderBottom: '1px solid var(--vs-border-subtle)' }}>
+        <Card size="small" title={text('参数历史（查看每次修改效果）', 'Parameter history (effect of each edit)')} extra={scopedHistory.length > 0 && <Popconfirm title={text('清空当前流程的调优历史？', 'Clear tuning history for this workflow?')} okText={text('清空', 'Clear')} cancelText={text('取消', 'Cancel')} onConfirm={clearScopedHistory}><Button size="small" danger type="text">{text('清空', 'Clear')}</Button></Popconfirm>} style={{ marginTop: 10, maxHeight: 300, overflow: 'auto' }}>
+          {scopedHistory.length === 0 ? <Typography.Text type="secondary">{text('每次预览完成后记录参数、改动、质量评分与耗时，可恢复历史参数。', 'Each completed preview records parameters, edits, quality score and latency; restore any saved parameters.')}</Typography.Text>
+            : scopedHistory.map((entry) => <div key={entry.id} data-testid="tuning-history-item" style={{ padding: '6px 0', borderBottom: '1px solid var(--vs-border-subtle)' }}>
               <Space wrap size={4}>
                 <Typography.Text strong>{entry.nodeLabel ?? entry.nodeId}</Typography.Text>
                 <Typography.Text type="secondary">{new Date(entry.at).toLocaleTimeString()}</Typography.Text>
@@ -356,12 +465,12 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         </Card>
         <Card size="small" title={text('已保存的验证候选项', 'Saved validation candidates')} style={{ marginTop: 10 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="runId" dataSource={runs} columns={[
-            { title: text('状态', 'Status'), dataIndex: 'status', width: 88, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : 'red'}>{localizeStatus(v)}</Tag> },
+            { title: text('状态', 'Status'), dataIndex: 'status', width: 88, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : v === 'Queued' ? 'gold' : 'red'}>{localizeStatus(v)}</Tag> },
             { title: text('准确率', 'Accuracy'), render: (_: unknown, r: ValidationRunRecord) => typeof r.summary?.accuracy === 'number' ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-' },
             { title: text('误判 OK', 'False OK'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseOk ?? '-' },
             { title: text('误判 NG', 'False NG'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseNg ?? '-' },
             { title: text('P95 耗时', 'P95 duration'), render: (_: unknown, r: ValidationRunRecord) => r.summary ? text(`${r.summary.p95DurationMs.toFixed(1)} 毫秒`, `${r.summary.p95DurationMs.toFixed(1)} ms`) : '-' },
-            { title: '', width: 60, render: (_: unknown, r: ValidationRunRecord) => <Button size="small" loading={actions.candidateBusy} disabled={r.status === 'Running'} onClick={() => void actions.loadCandidate(r.runId)}>{text('加载', 'Load')}</Button> }
+            { title: '', width: 60, render: (_: unknown, r: ValidationRunRecord) => <Button size="small" loading={actions.candidateBusy} disabled={r.status === 'Running' || r.status === 'Queued'} onClick={() => void actions.loadCandidate(r.runId)}>{text('加载', 'Load')}</Button> }
           ]} />
         </Card>
         <Card size="small" title={text('5 · A/B 回归对比', '5 · A/B regression comparison')} style={{ marginTop: 10 }}>
@@ -387,12 +496,9 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
           <Select style={{ minWidth: 260 }} aria-label={text('选择对比基线', 'Select baseline')} value={selectedBaselineId} onChange={setSelectedBaselineId}
             options={[
               { value: 'designer', label: text('当前设计器版本', 'Current designer version') },
-              ...baselines.map((b) => ({ value: b.id, label: `${b.label}${b.qualityScore !== undefined ? ` · 质量 ${formatQualityScore(b.qualityScore)}` : ''}` }))
+              ...scopedBaselines.map((b) => ({ value: b.id, label: `${b.label}${b.qualityScore !== undefined ? ` · 质量 ${formatQualityScore(b.qualityScore)}` : ''}` }))
             ]} />
-          {activeBaseline && <Button size="small" danger onClick={() => {
-            setBaselines((cur) => cur.filter((b) => b.id !== activeBaseline.id));
-            setSelectedBaselineId('designer');
-          }}>{text('删除基线', 'Delete baseline')}</Button>}
+          {activeBaseline && <Button size="small" danger onClick={() => removeBaseline(activeBaseline.id)}>{text('删除基线', 'Delete baseline')}</Button>}
         </Space>
       </Space>
       {activeBaseline && <Card size="small" title={text('测量与图像结果对比（基线 vs 当前）', 'Measurement & image comparison (baseline vs current)')} style={{ marginBottom: 12 }}>

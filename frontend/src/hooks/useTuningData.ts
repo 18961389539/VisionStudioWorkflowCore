@@ -88,7 +88,7 @@ export function useTuningData(open: boolean) {
   const datasetId = selection.datasetId;
   const dataset = detail?.dataset.id === datasetId ? detail : undefined;
   const runs = records && records.id === datasetId ? records.runs : [];
-  const hasRunning = runs.some((run) => run.status === 'Running');
+  const hasRunning = runs.some((run) => run.status === 'Running' || run.status === 'Queued');
   useEffect(() => {
     if (!open || !datasetId || !hasRunning) return;
     const timer = setInterval(() => void read('runs'), 1000);

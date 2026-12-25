@@ -50,7 +50,7 @@ export function useTuningCandidates(params: Params) {
     if (!pending || !params.open || !params.datasetId) return;
     const found = params.runs.find((run) => run.datasetId === params.datasetId && run.sourceWorkflowRunId === pending.marker);
     if (!found) return;
-    const value = { datasetId: found.datasetId, runId: found.runId, snapshot: pending.snapshot, running: found.status === 'Running' };
+    const value = { datasetId: found.datasetId, runId: found.runId, snapshot: pending.snapshot, running: found.status === 'Running' || found.status === 'Queued' };
     submittedRef.current = value; setSubmitted(value);
     uncertainRef.current = undefined; setUncertain(undefined);
     setErrors((previous) => ({ ...previous, validation: undefined }));
@@ -61,13 +61,13 @@ export function useTuningCandidates(params: Params) {
     const context = latest.current; const previous = submittedRef.current;
     if (!previous || previous.datasetId !== context.datasetId || previous.snapshot !== context.snapshot) return false;
     const run = context.runs.find((item) => item.runId === previous.runId);
-    return run ? run.status === 'Running' : previous.running;
+    return run ? (run.status === 'Running' || run.status === 'Queued') : previous.running;
   };
   const execute = async (action: Action, runId?: string): Promise<boolean> => {
     const context = latest.current;
     if (!active.current || !context.datasetId || requests.current.has(action)) return false;
     if (action === 'validation' && (validatingCurrent() || uncertainRef.current)) return false;
-    if (action === 'candidate' && !context.runs.some((run) => run.runId === runId && run.datasetId === context.datasetId && run.status !== 'Running')) return false;
+    if (action === 'candidate' && !context.runs.some((run) => run.runId === runId && run.datasetId === context.datasetId && run.status !== 'Running' && run.status !== 'Queued')) return false;
     const controller = new AbortController(); requests.current.set(action, controller);
     setBusy(new Set(requests.current.keys())); setErrors((previous) => ({ ...previous, [action]: undefined }));
     const owns = () => active.current && requests.current.get(action) === controller && latest.current.datasetId === context.datasetId;
@@ -87,7 +87,7 @@ export function useTuningCandidates(params: Params) {
       if (!owns() || controller.signal.aborted) return false;
       if (action === 'validation') {
         if (!isValidationRun(data, context.datasetId) || data.sourceWorkflowRunId !== marker) throw new Error('验证启动响应与当前数据集或提交对象不匹配');
-        const value = { datasetId: context.datasetId, runId: data.runId, snapshot: context.snapshot, running: data.status === 'Running' };
+        const value = { datasetId: context.datasetId, runId: data.runId, snapshot: context.snapshot, running: data.status === 'Running' || data.status === 'Queued' };
         submittedRef.current = value; setSubmitted(value);
         latest.current.onStarted(data);
         latest.current.success('提交时的候选工作流已创建数据集验证任务');
@@ -124,5 +124,18 @@ export function useTuningCandidates(params: Params) {
         uncertainRef.current = undefined; setUncertain(undefined); setErrors((previous) => ({ ...previous, validation: undefined }));
       }
     },
-    validatingCurrent: validatingCurrent(), startValidation: () => execute('validation'), loadCandidate: (runId: string) => execute('candidate', runId) };
+    validatingCurrent: validatingCurrent(), startValidation: () => execute('validation'), loadCandidate: (runId: string) => execute('candidate', runId),
+    cancelValidation: async (runId: string): Promise<boolean> => {
+      try {
+        const response = await apiFetch(validation.runCancel(runId), { method: 'POST' });
+        if (!response.ok) throw new Error(await responseErrorMessage(response, `HTTP ${response.status}`));
+        latest.current.refreshRuns();
+        latest.current.success('已请求取消验证');
+        return true;
+      } catch (reason) {
+        const reasonText = reason instanceof Error ? reason.message : '网络不可达';
+        setErrors((previous) => ({ ...previous, validation: `取消验证失败：${reasonText}` }));
+        return false;
+      }
+    } };
 }

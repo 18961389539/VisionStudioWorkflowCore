@@ -361,6 +361,13 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         <Button loading={busy.has('recover')} disabled={state !== 'Faulted' || busy.size > 0}
           onClick={recoverProduction}>{text('复位', 'Recover')}</Button>
         <Button href={scopedId ? `?view=metrology&stationId=${encodeURIComponent(scopedId)}` : '?view=metrology'} target="_blank">{text('计量中心', 'Metrology')}</Button>
+        <Button onClick={() => {
+          const params = new URLSearchParams();
+          params.set('view', 'operator');
+          if (scopedId) params.set('stationId', scopedId);
+          window.history.pushState(null, '', `${window.location.pathname}?${params.toString()}`);
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }}>{text('多工位 / 运维', 'Operator shell')}</Button>
         <Button onClick={() => setRecipeOpen(true)}>{text('换型', 'Switch recipe')}</Button>
         <Button onClick={() => setHistoryOpen(true)}>{text('历史查询', 'History')}</Button>
         <Button type="text" onClick={() => setGuideOpen(true)}>{text('操作指引', 'Operator guide')}</Button>

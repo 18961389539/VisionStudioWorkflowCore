@@ -10,6 +10,7 @@ export interface PreviewKeyMetric {
 
 export interface PreviewMetrics {
   success: boolean;
+  disposition?: string;
   qualityScore?: number;
   qualityText?: string;
   nodeDurationMs?: number;
@@ -81,6 +82,8 @@ export function extractPreviewMetrics(report: NodeRunReport | null | undefined):
     if (value !== undefined) { qualityScore = value; break; }
   }
   const qualityLabel = readReportField(report, 'qualityGrade') ?? readReportField(report, 'qualityLevel');
+  const rawDisposition = readReportField(report, 'disposition');
+  const disposition = typeof rawDisposition === 'string' && rawDisposition.trim() ? rawDisposition.trim() : undefined;
   const edgePointCount = ['edgePointCount', 'edgePoints', 'validPointCount', 'inlierCount', 'foundCount', 'sampleCount']
     .map((key) => finiteNumber(readReportField(report, key)))
     .find((value) => value !== undefined);
@@ -93,6 +96,7 @@ export function extractPreviewMetrics(report: NodeRunReport | null | undefined):
   }
   return {
     success: Boolean(report.success),
+    disposition,
     qualityScore,
     qualityText: typeof qualityLabel === 'string' && qualityLabel.trim() ? qualityLabel.trim() : undefined,
     nodeDurationMs: Number.isFinite(report.durationMs) ? report.durationMs : undefined,
@@ -127,6 +131,7 @@ export function diffParameterValues(before: Record<string, unknown> | undefined,
 export interface PreviewHistoryEntry {
   id: string;
   at: number;
+  workflowScope?: string;
   nodeId: string;
   nodeLabel?: string;
   parameters: Record<string, unknown>;

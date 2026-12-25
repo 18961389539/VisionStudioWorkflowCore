@@ -16,7 +16,7 @@ export function isDatasetDetail(value: unknown, id: string): value is Validation
 }
 export function isValidationRun(value: unknown, id: string): value is ValidationRunRecord {
   if (!object(value) || value.datasetId !== id || typeof value.runId !== 'string' || value.runId.length === 0
-    || !['Running', 'Completed', 'Cancelled', 'Failed'].includes(String(value.status)) || typeof value.workflowHash !== 'string'
+    || !['Queued', 'Running', 'Completed', 'Cancelled', 'Failed'].includes(String(value.status)) || typeof value.workflowHash !== 'string'
     || !finite(value.requestedCount) || !finite(value.completedCount)) return false;
   const summary = value.summary;
   return summary == null || (object(summary) && ['total', 'completed', 'trueOk', 'trueNg', 'falseOk', 'falseNg', 'errors',

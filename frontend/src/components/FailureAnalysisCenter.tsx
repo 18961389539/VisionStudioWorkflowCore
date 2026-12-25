@@ -1,10 +1,13 @@
-import { useCallback, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Card, Col, Descriptions, Modal, Row, Select, Space, Table, Tag, Typography, message
+  Alert, Button, Card, Col, Descriptions, Input, Modal, Row, Select, Space, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
-import { failureAnalysis as faApi, validation as validationApi } from '../services/endpoints';
+import { failureAnalysis as faApi, traces as tracesApi, validation as validationApi } from '../services/endpoints';
+import type { ValidationRunSummary } from '../domain/types';
 import { useI18n } from '../i18n/provider';
+
+const ReplayDebuggerPanel = lazy(() => import('./ReplayDebuggerPanel'));
 
 type FailureAnalysisRecommendation = {
   suspectNodeId: string;
@@ -55,7 +58,7 @@ type Props = {
 };
 
 export default function FailureAnalysisCenter({ open = true, onClose, embedded = false }: Props) {
-  const { lang } = useI18n();
+  const { lang, dateLocale } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
 
@@ -63,11 +66,19 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
   const [selectedId, setSelectedId] = useState<string>();
   const [datasets, setDatasets] = useState<{ id: string; name: string }[]>([]);
   const [datasetId, setDatasetId] = useState<string>();
-  const [runs, setRuns] = useState<{ runId: string; status: string }[]>([]);
+  const [runs, setRuns] = useState<{ runId: string; status: string; summary?: ValidationRunSummary | null }[]>([]);
   const [candidateRunId, setCandidateRunId] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const [loading, setLoading] = useState(false);
+  const [loadError, setLoadError] = useState<string>();
+  const [searchQuery, setSearchQuery] = useState('');
+  const [directionFilter, setDirectionFilter] = useState<string>('ALL');
+  const [replayOpen, setReplayOpen] = useState(false);
+  const [previewBroken, setPreviewBroken] = useState(false);
 
   const load = useCallback(async () => {
+    setLoading(true);
+    setLoadError(undefined);
     try {
       const [list, ds] = await Promise.all([
         apiJson<FailureAnalysisRecord[]>(faApi.list()),
@@ -75,12 +86,14 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
       ]);
       setRecords(list);
       setDatasets(ds);
-      if (!selectedId && list.length > 0) setSelectedId(list[0].report.analysisId);
-      if (!datasetId && ds.length > 0) setDatasetId(ds[0].id);
-    } catch {
-      // Ignore transient load error
+      setSelectedId((prev) => prev ?? list[0]?.report.analysisId);
+      setDatasetId((prev) => prev ?? ds[0]?.id);
+    } catch (err) {
+      setLoadError(err instanceof Error ? err.message : (lang === 'en' ? 'Failed to load failure analysis records' : '加载失败分析记录失败'));
+    } finally {
+      setLoading(false);
     }
-  }, [selectedId, datasetId]);
+  }, [lang]);
 
   useEffect(() => {
     if (open) void load();
@@ -88,7 +101,7 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
 
   useEffect(() => {
     if (!open || !datasetId) return;
-    apiJson<{ runId: string; status: string }[]>(validationApi.datasetRuns(datasetId))
+    apiJson<{ runId: string; status: string; summary?: ValidationRunSummary | null }[]>(validationApi.datasetRuns(datasetId))
       .then((list) => {
         const completed = list.filter(r => r.status === 'Completed');
         setRuns(completed);
@@ -97,7 +110,22 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
       .catch(() => setRuns([]));
   }, [open, datasetId]);
 
-  const selected = records.find(r => r.report.analysisId === selectedId) ?? records[0];
+  const filteredRecords = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return records.filter((item) => {
+      if (directionFilter !== 'ALL' && item.report.direction !== directionFilter) return false;
+      if (!q) return true;
+      return item.report.runId.toLowerCase().includes(q)
+        || item.report.analysisId.toLowerCase().includes(q)
+        || (item.report.firstFailingNode?.nodeName ?? '').toLowerCase().includes(q);
+    });
+  }, [records, searchQuery, directionFilter]);
+
+  const selected = filteredRecords.find(r => r.report.analysisId === selectedId) ?? filteredRecords[0] ?? records.find(r => r.report.analysisId === selectedId) ?? records[0];
+  const selectedRunId = selected?.report.runId;
+  useEffect(() => {
+    setPreviewBroken(false);
+  }, [selectedRunId]);
   const rec = selected?.report.recommendation;
 
   const verifyOnDataset = async () => {
@@ -164,14 +192,50 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
         title={text('当人工将图像从 NG 改判为 OK 时，系统自动追踪首错节点、判定参数、阈值边界、定位偏移、亮度漂移与新正常外观；所有调参建议必须经独立验证集验证（新增漏检 = 0）后才可进入候选配方。',
           'When an operator overrides NG to OK, the center automatically diagnoses the first failing node, causing parameter, threshold proximity, alignment shift, brightness anomaly, and new normal appearance. All suggestions require independent dataset verification before entering a candidate recipe.')}
       />
+      {loadError && (
+        <Alert
+          type="error"
+          showIcon
+          style={{ marginBottom: 12 }}
+          title={text('失败分析记录加载失败', 'Failed to load failure analysis records')}
+          description={loadError}
+          action={<Button size="small" onClick={() => void load()}>{text('重试', 'Retry')}</Button>}
+        />
+      )}
 
       <Row gutter={12}>
         <Col xs={24} lg={9}>
-          <Card size="small" title={text('误检 / 漏检自动分析记录', 'Failure Analysis Cases')}>
+          <Card
+            size="small"
+            title={text('误检 / 漏检自动分析记录', 'Failure Analysis Cases')}
+            extra={<Button size="small" loading={loading} onClick={() => void load()}>{text('刷新', 'Refresh')}</Button>}
+          >
+            <Space style={{ width: '100%', marginBottom: 8 }} wrap>
+              <Input
+                size="small"
+                allowClear
+                style={{ width: 170 }}
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={text('搜索 Run / 节点', 'Search Run / node')}
+              />
+              <Select
+                size="small"
+                style={{ width: 120 }}
+                value={directionFilter}
+                onChange={setDirectionFilter}
+                options={[
+                  { value: 'ALL', label: text('全部方向', 'All directions') },
+                  { value: 'NG_TO_OK', label: 'NG_TO_OK' },
+                  { value: 'OK_TO_NG', label: 'OK_TO_NG' },
+                ]}
+              />
+            </Space>
             <Table<FailureAnalysisRecord>
               size="small"
+              loading={loading}
               rowKey={(r) => r.report.analysisId}
-              dataSource={records}
+              dataSource={filteredRecords}
               pagination={{ pageSize: 8 }}
               onRow={(record) => ({
                 onClick: () => setSelectedId(record.report.analysisId),
@@ -180,7 +244,17 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
               columns={[
                 { title: 'Run', dataIndex: ['report', 'runId'], ellipsis: true, width: 100 },
                 { title: text('方向', 'Direction'), dataIndex: ['report', 'direction'], width: 95, render: (d: string) => <Tag color={d === 'NG_TO_OK' ? 'orange' : 'red'}>{d}</Tag> },
-                { title: text('状态', 'Status'), dataIndex: 'status', ellipsis: true },
+                {
+                  title: text('状态', 'Status'),
+                  dataIndex: 'status',
+                  ellipsis: true,
+                  render: (s: string, row: FailureAnalysisRecord) => (
+                    <Space size={4}>
+                      <span>{s}</span>
+                      {row.promotedJobVersion != null && <Tag color="green">{`v${row.promotedJobVersion}`}</Tag>}
+                    </Space>
+                  ),
+                },
               ]}
             />
           </Card>
@@ -189,7 +263,26 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
         <Col xs={24} lg={15}>
           {selected ? (
             <Space orientation="vertical" style={{ width: '100%' }} size={12}>
-              <Card size="small" title={text('7 项自动根因诊断', '7-Point Automated Diagnostics')}>
+              <Card
+                size="small"
+                title={text('7 项自动根因诊断', '7-Point Automated Diagnostics')}
+                extra={<Space size={8}>
+                  <Typography.Text type="secondary">{new Date(selected.report.analyzedAt).toLocaleString(dateLocale)}</Typography.Text>
+                  <Button size="small" type="primary" ghost onClick={() => setReplayOpen(true)}>
+                    {text('回放调试', 'Replay & debug')}
+                  </Button>
+                </Space>}
+              >
+                {!previewBroken && (
+                  <div style={{ marginBottom: 10 }}>
+                    <img
+                      src={tracesApi.preview(selected.report.runId)}
+                      alt={selected.report.runId}
+                      onError={() => setPreviewBroken(true)}
+                      style={{ maxWidth: '100%', maxHeight: 180, objectFit: 'contain', borderRadius: 6, border: '1px solid var(--vs-border-frame)' }}
+                    />
+                  </div>
+                )}
                 <Descriptions size="small" column={1} bordered>
                   <Descriptions.Item label={text('1. 首错节点', '1. First Failing Node')}>
                     {selected.report.firstFailingNode
@@ -265,10 +358,15 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
                         onChange={setDatasetId}
                       />
                       <Select
-                        style={{ width: 220 }}
+                        style={{ width: 280 }}
                         placeholder={text('选择验证运行', 'Select validation run')}
                         value={candidateRunId}
-                        options={runs.map(r => ({ value: r.runId, label: r.runId }))}
+                        options={runs.map(r => ({
+                          value: r.runId,
+                          label: r.summary
+                            ? `${r.runId.slice(0, 10)} · ${typeof r.summary.accuracy === 'number' ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-'} · FP ${r.summary.falseOk} · FN ${r.summary.falseNg}`
+                            : r.runId,
+                        }))}
                         onChange={setCandidateRunId}
                       />
                       <Button
@@ -305,6 +403,16 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
           )}
         </Col>
       </Row>
+      {replayOpen && selected && (
+        <Suspense fallback={null}>
+          <ReplayDebuggerPanel
+            open={replayOpen}
+            runId={selected.report.runId}
+            initialNodeId={selected.report.firstFailingNode?.nodeId}
+            onClose={() => setReplayOpen(false)}
+          />
+        </Suspense>
+      )}
     </div>
   );
 

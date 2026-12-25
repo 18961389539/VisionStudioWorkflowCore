@@ -51,11 +51,14 @@ function HostView({ view, stationId, kiosk }: { view: string | null; stationId?:
   if (!host) return <LoadingView />;
   if (host.error !== undefined) return <Alert type="error" showIcon title={t('app.hostModeUnavailable')}
     description={host.error} action={<Button onClick={() => setAttempt((value) => value + 1)}>{t('app.retryHostMode')}</Button>} />;
-  const production = host.runtimeOnly || (enabled && user?.role === 'Operator') || view === 'operator' || view === 'stations';
+  const productionViews = new Set(['operator', 'stations', 'deliveries', 'monitor', 'alarms', 'parallel']);
+  const production = host.runtimeOnly || (enabled && user?.role === 'Operator') || (view !== null && productionViews.has(view));
+  const initialView = (view !== null && productionViews.has(view) ? view : 'operator') as
+    'operator' | 'stations' | 'deliveries' | 'monitor' | 'alarms' | 'parallel';
   return <ErrorBoundary key={production ? 'production' : 'editor'}>
     <Suspense fallback={<LoadingView />}>
       {production
-        ? <ProductionShell runtimeOnly={host.runtimeOnly} initialView={view === 'stations' ? 'stations' : 'operator'}
+        ? <ProductionShell runtimeOnly={host.runtimeOnly} initialView={initialView}
           stationId={stationId} kiosk={kiosk} />
         : <EditorShell />}
     </Suspense>
@@ -65,12 +68,19 @@ function HostView({ view, stationId, kiosk }: { view: string | null; stationId?:
 export default function App() {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-  const query = new URLSearchParams(window.location.search);
+  const [search, setSearch] = useState(() => window.location.search);
+  useEffect(() => {
+    const onPopState = () => setSearch(window.location.search);
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+  const query = new URLSearchParams(search);
   const view = query.get('view');
+  const stationId = query.get('stationId') ?? undefined;
+  const kiosk = ['1', 'true'].includes(query.get('kiosk') ?? '');
   if (view === 'production') return <ErrorBoundary variant="panel" scope="Production">
     <Suspense fallback={<LoadingView />}>
-      <ProductionPage stationId={query.get('stationId') ?? undefined}
-        kiosk={['1', 'true'].includes(query.get('kiosk') ?? '')} />
+      <ProductionPage stationId={stationId} kiosk={kiosk} />
     </Suspense>
   </ErrorBoundary>;
   if (view === 'spc') return <ErrorBoundary variant="panel" scope={text('SPC 看板', 'SPC dashboard')}>
@@ -88,6 +98,5 @@ export default function App() {
   if (view === 'acceptance-report') return <ErrorBoundary variant="panel" scope={text('客户验收报告', 'Acceptance report')}>
     <Suspense fallback={<LoadingView />}><AcceptanceReportPanel open embedded /></Suspense>
   </ErrorBoundary>;
-  return <HostView view={view} stationId={view === 'operator' ? query.get('stationId') ?? undefined : undefined}
-    kiosk={view === 'operator' && ['1', 'true'].includes(query.get('kiosk') ?? '')} />;
+  return <HostView view={view} stationId={stationId} kiosk={kiosk} />;
 }

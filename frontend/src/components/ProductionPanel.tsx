@@ -31,16 +31,18 @@ type Props = {
   onClose: () => void;
   embedded?: boolean;
   runtimeOnly?: boolean;
-  initialView?: 'operator' | 'stations' | 'deliveries';
+  initialView?: 'operator' | 'stations' | 'deliveries' | 'monitor' | 'alarms' | 'parallel';
   initialJobId?: string;
   stationId?: string;
   /** 嵌入式生产页顶栏右侧操作区（账号徽标、诊断、管理按钮等），纳入文档流避免固定定位遮挡 */
   headerActions?: ReactNode;
+  /** Kiosk 大屏模式下的只读状态条（不影响 `.runtime-only-header` 隐藏约定） */
+  kioskStatus?: ReactNode;
   /** 车间大屏形态：只渲染操作员工作台，隐藏标签栏与工程师入口（`?view=operator&kiosk=1`）。 */
   kiosk?: boolean;
 };
 
-export default function ProductionPanel({ open, onClose, embedded = false, runtimeOnly = false, initialView, initialJobId, kiosk = false, stationId, headerActions }: Props) {
+export default function ProductionPanel({ open, onClose, embedded = false, runtimeOnly = false, initialView, initialJobId, kiosk = false, stationId, headerActions, kioskStatus }: Props) {
   const [messageApi, contextHolder] = message.useMessage();
   const { t, lang, dateLocale: locale } = useI18n();
   const alarmCopy = alarmText(lang);
@@ -54,7 +56,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
     pending: pendingActions, errors, lastUpdatedAt, statusFresh, configReady } = monitor;
   const { config, dirty, conflict, merge, changeConfig, beginSave, acceptSaved, discard, readCurrent } = useProductionConfigDraft(monitor.config, open);
   const { busy, error: operationError, call } = useProductionActions(open, messageApi, monitor.refresh);
-  const [activeTab, setActiveTab] = useState(kiosk ? 'operator' : initialView ?? 'monitor');
+  const [activeTab, setActiveTab] = useState<string>(kiosk ? 'operator' : initialView ?? 'monitor');
   const [tabGroup, setTabGroup] = useState<'run' | 'configure'>('run');
   const [layoutEditorOpen, setLayoutEditorOpen] = useState(false);
   const [layoutRevision, setLayoutRevision] = useState(0);
@@ -215,15 +217,37 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
       onEdit={canConfigure && !kiosk && jobs.length > 0 ? () => setLayoutEditorOpen(true) : undefined} />
   </div>;
 
-  const runTabKeys = ['operator', 'monitor', 'parallel', 'alarms', 'stations', ...(canEngineer ? ['deliveries'] : [])];
+  const runTabKeys = ['operator', 'monitor', 'parallel', 'alarms', 'stations', ...(canConfigure ? ['deliveries'] : [])];
   const configTabKeys = canConfigure ? ['config', 'ptp', 'sync'] : [];
   const runFallbackTab = canConfigure ? 'monitor' : 'operator';
   const shownTab = (tabGroup === 'run' ? runTabKeys : configTabKeys).includes(activeTab)
     ? activeTab : (tabGroup === 'run' ? runFallbackTab : 'config');
+  const syncUrlParams = (nextTab?: string, nextStationId?: string) => {
+    if (!embedded || kiosk || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (nextTab) {
+      if (['operator', 'stations', 'deliveries', 'monitor', 'alarms', 'parallel'].includes(nextTab)) {
+        params.set('view', nextTab);
+      }
+    }
+    if (nextStationId !== undefined) {
+      if (nextStationId && nextStationId !== 'default') params.set('stationId', nextStationId);
+      else params.delete('stationId');
+    }
+    const query = params.toString();
+    const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
+    if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  };
+  const handleTabChange = (nextTab: string) => {
+    setActiveTab(nextTab);
+    syncUrlParams(nextTab);
+  };
   const switchTabGroup = (next: 'run' | 'configure') => {
     setTabGroup(next);
     const keys = next === 'run' ? runTabKeys : configTabKeys;
-    if (!keys.includes(activeTab)) setActiveTab(next === 'run' ? runFallbackTab : 'config');
+    if (!keys.includes(activeTab)) handleTabChange(next === 'run' ? runFallbackTab : 'config');
   };
   const runTabItems = [
     { key: 'operator', label: t('production.tab.operator'), children: shownTab === 'operator' && operatorTab },
@@ -242,7 +266,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
       <Suspense fallback={<span role="status">{t('production.loading.stations')}</span>}>
         <ProductionStations canSend={canConfigure} canControl />
       </Suspense> },
-    ...(canEngineer ? [{ key: 'deliveries', label: t('production.tab.deliveries'), children: open && shownTab === 'deliveries' &&
+    ...(canConfigure ? [{ key: 'deliveries', label: t('production.tab.deliveries'), children: open && shownTab === 'deliveries' &&
       <Suspense fallback={<span role="status">{t('production.loading.deliveries')}</span>}>
         <RecipeDeliveryInbox onPublished={monitor.refresh} />
       </Suspense> }] : []),
@@ -256,6 +280,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
   const body = kiosk ? (
     <Space orientation="vertical" style={{ width: '100%' }} size="middle">
       {contextHolder}
+      {kioskStatus && <div className="runtime-only-kiosk-strip">{kioskStatus}</div>}
       {localDetails}
       {operatorTab}
     </Space>
@@ -266,7 +291,7 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
       {canConfigure && <Segmented size="small" value={tabGroup}
         onChange={(value) => switchTabGroup(value as 'run' | 'configure')}
         options={[{ label: t('production.group.run'), value: 'run' }, { label: t('production.group.configure'), value: 'configure' }]} />}
-      <Tabs activeKey={shownTab} onChange={setActiveTab} items={tabGroup === 'run' ? runTabItems : configTabItems} />
+      <Tabs activeKey={shownTab} onChange={handleTabChange} items={tabGroup === 'run' ? runTabItems : configTabItems} />
       {open && canConfigure && layoutEditorOpen && <Suspense fallback={<span role="status">{t('production.loading.layout')}</span>}>
         <OperatorLayoutDialog jobs={jobs} initialJobId={selectedJobId}
           onClose={() => setLayoutEditorOpen(false)} onSaved={() => setLayoutRevision((revision) => revision + 1)} />

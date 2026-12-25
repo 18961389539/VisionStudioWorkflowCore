@@ -5,11 +5,12 @@
  * 控制限、Western Electric 规则与过程能力计算；这里只负责选数据、呈现与刷新。
  * 同一个组件既作为编辑器抽屉面板，也作为 `?view=spc` 独立页面（embedded）。
  */
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Alert, Button, Drawer, Empty, InputNumber, Select, Space, Spin, Statistic, Table, Tag, Typography } from 'antd';
 import type { SpcAnalysis, SpcDatasetSummary } from '../domain/types';
 import { apiJson, isAbortError } from '../services/apiClient';
 import { spc } from '../services/endpoints';
+import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { useI18n } from '../i18n/provider';
 import type { MessageKey } from '../i18n';
 import SpcChart from './SpcChart';
@@ -19,6 +20,15 @@ type Props = { open: boolean; onClose: () => void; embedded?: boolean };
 type ChartType = 'auto' | 'individuals' | 'xbarR' | 'xbarS';
 type Grouping = 'sequential' | 'record';
 type WindowKey = '1d' | '7d' | '30d' | 'all';
+
+type DatasetSpcPref = {
+  chartType: ChartType;
+  subgroupSize: number;
+  grouping: Grouping;
+  windowKey: WindowKey;
+  lsl: number | null;
+  usl: number | null;
+};
 
 const WINDOW_HOURS: Record<WindowKey, number | null> = { '1d': 24, '7d': 24 * 7, '30d': 24 * 30, all: null };
 const RULE_KEYS: Record<string, MessageKey> = {
@@ -35,22 +45,104 @@ function formatNumber(value: number | null | undefined, digits = 3): string {
   return value.toFixed(digits);
 }
 
+function capabilityColor(value: number | null | undefined): string | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
+  if (value >= 1.33) return '#16a34a';
+  if (value >= 1.0) return '#d97706';
+  return '#dc2626';
+}
+
 export default function SpcDashboard({ open, onClose, embedded = false }: Props) {
-  const { t, dateLocale } = useI18n();
+  const { lang, t, dateLocale } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const initialQuery = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : undefined;
+  const initialDatasetParam = embedded ? initialQuery?.get('dataset') ?? undefined : undefined;
+  const initialWindowParam = embedded ? initialQuery?.get('window') : null;
+  const initialChartParam = embedded ? initialQuery?.get('chartType') : null;
+
+  const [prefsMap, setPrefsMap] = useState<Record<string, DatasetSpcPref>>(() =>
+    readStoredJson<Record<string, DatasetSpcPref>>(
+      STORAGE_KEYS.spcPreferences,
+      (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, DatasetSpcPref> : undefined),
+      {}
+    )
+  );
   const [datasets, setDatasets] = useState<SpcDatasetSummary[]>([]);
   const [datasetsLoading, setDatasetsLoading] = useState(false);
   const [datasetsError, setDatasetsError] = useState<string>();
-  const [dataset, setDataset] = useState<string>();
-  const [chartType, setChartType] = useState<ChartType>('auto');
+  const [dataset, setDataset] = useState<string | undefined>(initialDatasetParam);
+  const [chartType, setChartType] = useState<ChartType>(
+    initialChartParam && ['auto', 'individuals', 'xbarR', 'xbarS'].includes(initialChartParam) ? initialChartParam as ChartType : 'auto'
+  );
   const [subgroupSize, setSubgroupSize] = useState(5);
   const [grouping, setGrouping] = useState<Grouping>('sequential');
-  const [windowKey, setWindowKey] = useState<WindowKey>('7d');
+  const [windowKey, setWindowKey] = useState<WindowKey>(
+    initialWindowParam && ['1d', '7d', '30d', 'all'].includes(initialWindowParam) ? initialWindowParam as WindowKey : '7d'
+  );
   const [lsl, setLsl] = useState<number | null>(null);
   const [usl, setUsl] = useState<number | null>(null);
+  const [appliedSpecs, setAppliedSpecs] = useState<{ lsl: number | null; usl: number | null }>({ lsl: null, usl: null });
+  const [autoRefreshMs, setAutoRefreshMs] = useState<number>(0);
+  const [ruleFilter, setRuleFilter] = useState<string>('all');
   const [analysis, setAnalysis] = useState<SpcAnalysis>();
   const [analysisLoading, setAnalysisLoading] = useState(false);
   const [analysisError, setAnalysisError] = useState<string>();
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<Date>();
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const loadedPrefDatasetRef = useRef<string | undefined>(undefined);
+
+  const specRangeInvalid = lsl !== null && usl !== null && lsl >= usl;
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSpecs({ lsl, usl });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [lsl, usl]);
+
+  useEffect(() => {
+    if (!open || !dataset || loadedPrefDatasetRef.current === dataset) return;
+    loadedPrefDatasetRef.current = dataset;
+    const saved = prefsMap[dataset];
+    if (!saved) return;
+    setChartType(saved.chartType ?? 'auto');
+    setSubgroupSize(typeof saved.subgroupSize === 'number' ? saved.subgroupSize : 5);
+    setGrouping(saved.grouping ?? 'sequential');
+    setWindowKey(saved.windowKey ?? '7d');
+    setLsl(saved.lsl ?? null);
+    setUsl(saved.usl ?? null);
+    setAppliedSpecs({ lsl: saved.lsl ?? null, usl: saved.usl ?? null });
+  }, [open, dataset, prefsMap]);
+
+  useEffect(() => {
+    if (!dataset) return;
+    setPrefsMap((prev) => {
+      const next: Record<string, DatasetSpcPref> = {
+        ...prev,
+        [dataset]: { chartType, subgroupSize, grouping, windowKey, lsl, usl },
+      };
+      writeStoredJson(STORAGE_KEYS.spcPreferences, next);
+      return next;
+    });
+  }, [dataset, chartType, subgroupSize, grouping, windowKey, lsl, usl]);
+
+  useEffect(() => {
+    if (!embedded || !open || typeof window === 'undefined') return;
+    const params = new URLSearchParams(window.location.search);
+    if (dataset) params.set('dataset', dataset);
+    params.set('window', windowKey);
+    params.set('chartType', chartType);
+    const nextUrl = `${window.location.pathname}?${params.toString()}${window.location.hash}`;
+    if (`${window.location.pathname}${window.location.search}${window.location.hash}` !== nextUrl) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [embedded, open, dataset, windowKey, chartType]);
+
+  useEffect(() => {
+    if (!open || autoRefreshMs <= 0) return;
+    const timer = window.setInterval(() => setRefreshNonce((value) => value + 1), autoRefreshMs);
+    return () => window.clearInterval(timer);
+  }, [open, autoRefreshMs]);
 
   useEffect(() => {
     if (!open) return;
@@ -72,23 +164,31 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
 
   useEffect(() => {
     if (!open || !dataset) { setAnalysis(undefined); setAnalysisError(undefined); return; }
+    if (appliedSpecs.lsl !== null && appliedSpecs.usl !== null && appliedSpecs.lsl >= appliedSpecs.usl) {
+      return;
+    }
     const controller = new AbortController();
     const query = new URLSearchParams({ dataset, grouping, subgroupSize: String(subgroupSize), limit: '5000' });
     if (chartType !== 'auto') query.set('chartType', chartType);
     const hours = WINDOW_HOURS[windowKey];
     if (hours !== null) query.set('from', new Date(Date.now() - hours * 3_600_000).toISOString());
-    if (lsl !== null) query.set('lsl', String(lsl));
-    if (usl !== null) query.set('usl', String(usl));
+    if (appliedSpecs.lsl !== null) query.set('lsl', String(appliedSpecs.lsl));
+    if (appliedSpecs.usl !== null) query.set('usl', String(appliedSpecs.usl));
     setAnalysisLoading(true);
     setAnalysisError(undefined);
     apiJson<SpcAnalysis>(spc.series(query.toString()), { signal: controller.signal, errorLabel: t('spc.error.analysis') })
-      .then((result) => { if (!controller.signal.aborted) setAnalysis(result); })
+      .then((result) => {
+        if (!controller.signal.aborted) {
+          setAnalysis(result);
+          setLastUpdatedAt(new Date());
+        }
+      })
       .catch((error: unknown) => {
         if (!isAbortError(error)) setAnalysisError(error instanceof Error ? error.message : t('spc.error.analysis'));
       })
       .finally(() => { if (!controller.signal.aborted) setAnalysisLoading(false); });
     return () => controller.abort();
-  }, [open, dataset, chartType, subgroupSize, grouping, windowKey, lsl, usl, refreshNonce, t]);
+  }, [open, dataset, chartType, subgroupSize, grouping, windowKey, appliedSpecs, refreshNonce, t]);
 
   const changeChartType = (value: ChartType) => {
     setChartType(value);
@@ -108,6 +208,46 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
       description: violation.description
     })));
   }, [analysis]);
+  const filteredViolations = useMemo(
+    () => (ruleFilter === 'all' ? violations : violations.filter((v) => v.rule === ruleFilter)),
+    [violations, ruleFilter]
+  );
+
+  const exportCsv = () => {
+    if (!analysis) return;
+    const escape = (val: string) => (/[",\n\r]/.test(val) ? `"${val.replace(/"/g, '""')}"` : val);
+    const lines = [
+      ['dataset', 'chartType', 'samplesUsed', 'subgroupCount', 'mean', 'withinSigma', 'cp', 'cpk'].join(','),
+      [
+        analysis.dataset,
+        analysis.chartType,
+        analysis.samplesUsed,
+        analysis.subgroupCount,
+        formatNumber(analysis.mean),
+        formatNumber(analysis.capability?.withinSigma),
+        formatNumber(analysis.capability?.cp),
+        formatNumber(analysis.capability?.cpk),
+      ].map((cell) => escape(String(cell))).join(','),
+      '',
+      ['pointIndex', 'timestamp', 'value', 'beyondLimits'].join(','),
+      ...analysis.primaryChart.points.map((pt) => [pt.index + 1, pt.timestamp ?? '', pt.value, pt.beyondLimits ? 'true' : 'false'].map((c) => escape(String(c))).join(',')),
+    ];
+    const blob = new Blob([`\uFEFF${lines.join('\r\n')}`], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `spc-${analysis.dataset}-${new Date().toISOString().slice(0, 10)}.csv`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const navigateView = (viewName: string) => {
+    const nextUrl = `${window.location.pathname}?view=${encodeURIComponent(viewName)}`;
+    window.history.pushState(null, '', nextUrl);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  };
 
   const datasetOptions = datasets.map((item) => ({
     value: item.dataset,
@@ -155,13 +295,26 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
     </label>
     <label className="spc-control">
       <span>{t('spc.lsl')}</span>
-      <InputNumber style={{ width: 140 }} value={lsl} placeholder="LSL" onChange={(value) => setLsl(typeof value === 'number' ? value : null)} />
+      <InputNumber style={{ width: 140 }} value={lsl} status={specRangeInvalid ? 'error' : undefined} placeholder="LSL" onChange={(value) => setLsl(typeof value === 'number' ? value : null)} />
     </label>
     <label className="spc-control">
       <span>{t('spc.usl')}</span>
-      <InputNumber style={{ width: 140 }} value={usl} placeholder="USL" onChange={(value) => setUsl(typeof value === 'number' ? value : null)} />
+      <InputNumber style={{ width: 140 }} value={usl} status={specRangeInvalid ? 'error' : undefined} placeholder="USL" onChange={(value) => setUsl(typeof value === 'number' ? value : null)} />
+    </label>
+    <label className="spc-control">
+      <span>{text('自动刷新', 'Auto refresh')}</span>
+      <Select<number> style={{ width: 110 }} value={autoRefreshMs} onChange={setAutoRefreshMs} options={[
+        { value: 0, label: text('关闭', 'Off') },
+        { value: 30_000, label: '30 s' },
+        { value: 60_000, label: '1 min' },
+        { value: 300_000, label: '5 min' },
+      ]} />
     </label>
     <Button onClick={refresh} loading={datasetsLoading || analysisLoading}>{t('spc.refresh')}</Button>
+    <Button disabled={!analysis} onClick={exportCsv}>{text('导出 CSV', 'Export CSV')}</Button>
+    {lastUpdatedAt && <Typography.Text type="secondary" style={{ alignSelf: 'center', fontSize: 12 }}>
+      {text(`更新于 ${lastUpdatedAt.toLocaleTimeString(dateLocale)}`, `Updated ${lastUpdatedAt.toLocaleTimeString(dateLocale)}`)}
+    </Typography.Text>}
   </div>;
 
   const notes = analysis?.warnings.length
@@ -175,8 +328,8 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
       <Statistic title={t('spc.stat.subgroups')} value={analysis.subgroupCount} />
       <Statistic title={t('spc.stat.mean')} value={formatNumber(analysis.mean)} />
       <Statistic title={t('spc.stat.sigmaWithin')} value={formatNumber(analysis.capability?.withinSigma)} />
-      <Statistic title={t('spc.stat.cp')} value={formatNumber(analysis.capability?.cp)} />
-      <Statistic title={t('spc.stat.cpk')} value={formatNumber(analysis.capability?.cpk)} />
+      <Statistic title={t('spc.stat.cp')} value={formatNumber(analysis.capability?.cp)} styles={{ content: { color: capabilityColor(analysis.capability?.cp) } }} />
+      <Statistic title={t('spc.stat.cpk')} value={formatNumber(analysis.capability?.cpk)} styles={{ content: { color: capabilityColor(analysis.capability?.cpk) } }} />
       <Statistic title={t('spc.stat.violations')} value={violations.length} />
     </div>
     {analysis.truncated && <Alert type="info" showIcon title={t('spc.truncated')} />}
@@ -207,10 +360,18 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
       </section>}
     </div>
     <div>
-      <Typography.Title level={5} style={{ margin: '4px 0 8px' }}>{t('spc.violations.title')}</Typography.Title>
+      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, margin: '4px 0 8px' }}>
+        <Typography.Title level={5} style={{ margin: 0 }}>{t('spc.violations.title')}</Typography.Title>
+        {violations.length > 0 && (
+          <Select size="small" style={{ width: 180 }} value={ruleFilter} onChange={setRuleFilter} options={[
+            { value: 'all', label: text(`全部规则 (${violations.length})`, `All rules (${violations.length})`) },
+            ...Object.keys(RULE_KEYS).map((key) => ({ value: key, label: t(RULE_KEYS[key]) })),
+          ]} />
+        )}
+      </div>
       {violations.length === 0
         ? <Typography.Text type="secondary">{t('spc.violations.none')}</Typography.Text>
-        : <Table size="small" rowKey="key" dataSource={violations} pagination={false} columns={[
+        : <Table size="small" rowKey="key" dataSource={filteredViolations} pagination={{ pageSize: 10, hideOnSinglePage: true }} columns={[
             { title: t('spc.violations.chart'), dataIndex: 'chart', width: 170 },
             { title: t('spc.violations.rule'), dataIndex: 'rule', width: 230, render: (rule: string) =>
               <Tag color={RULE_COLORS[rule] ?? 'default'}>{RULE_KEYS[rule] ? t(RULE_KEYS[rule]) : rule}</Tag> },
@@ -234,7 +395,9 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
       action={<Button size="small" onClick={refresh}>{t('spc.refresh')}</Button>} />}
     {datasetOptions.length === 0 && !datasetsLoading && !datasetsError && <Empty description={t('spc.dataset.empty')} />}
     {datasetOptions.length > 0 && controls}
+    {specRangeInvalid && <Alert type="warning" showIcon title={text('规格下限 (LSL) 必须小于规格上限 (USL)', 'Lower spec limit (LSL) must be less than upper spec limit (USL)')} />}
     {analysisError && <Alert type="error" showIcon title={t('spc.error.analysis')} description={analysisError} />}
+    {analysisError && analysis && <Alert type="warning" showIcon title={text('当前图表为上次成功查询结果，尚未反映最新筛选条件。', 'Showing the last successful query; latest filter changes failed to load.')} />}
     {analysisLoading && !analysis && <div className="spc-loading"><Spin size="small" /> {t('spc.loading')}</div>}
     {notes}
     {analysis && (analysis.primaryChart.points.length === 0 ? <Empty description={t('spc.empty')} /> : result)}
@@ -247,6 +410,10 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
         <Typography.Title level={4} style={{ margin: 0 }}>{t('spc.title')}</Typography.Title>
         <div className="spc-page-subtitle">{t('spc.subtitle')}</div>
       </div>
+      <Space>
+        <Button onClick={() => navigateView('production')}>{text('生产运行界面', 'Production console')}</Button>
+        <Button onClick={() => navigateView('metrology')}>{text('计量中心', 'Metrology')}</Button>
+      </Space>
     </div>
     {body}
   </section>;
