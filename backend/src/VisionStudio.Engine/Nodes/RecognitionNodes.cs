@@ -2,6 +2,7 @@ using VisionStudio.Algorithms;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using OpenCvSharp;
 using VisionStudio.Abstractions;
 using ZXing;
@@ -471,8 +472,44 @@ var source = context.RequireImage("image").Mat;
         var binarize = node.GetString("binarize", "none").Trim().ToLowerInvariant();
         if (binarize is not ("none" or "otsu" or "adaptive")) throw new InvalidOperationException("OCR binarize must be none, otsu, or adaptive.");
         var invert = node.GetBool("invert", false);
+        var preprocessPreset = node.GetString("preprocessPreset", "none").Trim().ToLowerInvariant();
+        if (preprocessPreset is not ("none" or "lowcontrast" or "dotmatrix" or "lasermarked"))
+            throw new InvalidOperationException("OCR preprocessPreset must be none, lowContrast, dotMatrix, or laserMarked.");
+        var claheClipLimit = node.GetDouble("claheClipLimit", 2.5);
+        if (!double.IsFinite(claheClipLimit) || claheClipLimit is < 0.5 or > 20)
+            throw new InvalidOperationException("OCR claheClipLimit must be between 0.5 and 20.");
         var minConfidence = node.GetDouble("minConfidence", 0);
         if (!double.IsFinite(minConfidence) || minConfidence is < 0 or > 1) throw new InvalidOperationException("OCR minConfidence must be between 0 and 1.");
+
+        var templateVersion = node.GetString("templateVersion", string.Empty).Trim();
+        var expectedText = node.GetString("expectedText", string.Empty);
+        var expectedLength = node.GetInt("expectedLength", 0);
+        if (expectedLength is < 0 or > 256) throw new InvalidOperationException("OCR expectedLength must be between 0 and 256.");
+        var expectedPositionsRaw = node.GetString("expectedPositions", string.Empty).Trim();
+        var expectedPositions = ParseExpectedPositions(expectedPositionsRaw);
+        var allowedCharset = node.GetString("allowedCharset", string.Empty);
+        var regexPattern = node.GetString("regexPattern", string.Empty);
+        if (regexPattern.Length > 0)
+        {
+            try { _ = new Regex(regexPattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)); }
+            catch (ArgumentException ex) { throw new InvalidOperationException($"OCR regexPattern is invalid: {ex.Message}", ex); }
+        }
+        var positionalPattern = node.GetString("positionalPattern", string.Empty);
+        var uncertainCharThreshold = node.GetDouble("uncertainCharThreshold", 0.75);
+        if (!double.IsFinite(uncertainCharThreshold) || uncertainCharThreshold is < 0 or > 1)
+            throw new InvalidOperationException("OCR uncertainCharThreshold must be between 0 and 1.");
+        var minCharQuality = node.GetDouble("minCharQuality", 0);
+        if (!double.IsFinite(minCharQuality) || minCharQuality is < 0 or > 1)
+            throw new InvalidOperationException("OCR minCharQuality must be between 0 and 1.");
+        var maxPositionDeviationPx = node.GetDouble("maxPositionDeviationPx", 0);
+        if (!double.IsFinite(maxPositionDeviationPx) || maxPositionDeviationPx is < 0 or > 1000)
+            throw new InvalidOperationException("OCR maxPositionDeviationPx must be between 0 and 1000.");
+        var reviewConfidenceThreshold = node.GetDouble("reviewConfidenceThreshold", 0.75);
+        if (!double.IsFinite(reviewConfidenceThreshold) || reviewConfidenceThreshold is < 0 or > 1)
+            throw new InvalidOperationException("OCR reviewConfidenceThreshold must be between 0 and 1.");
+        var ngConfidenceThreshold = node.GetDouble("ngConfidenceThreshold", 0);
+        if (!double.IsFinite(ngConfidenceThreshold) || ngConfidenceThreshold is < 0 or > 1)
+            throw new InvalidOperationException("OCR ngConfidenceThreshold must be between 0 and 1.");
 
         var resolvedDataPath = Path.GetFullPath(dataPath);
         if (!Directory.Exists(resolvedDataPath))
@@ -507,7 +544,7 @@ var source = context.RequireImage("image").Mat;
         try
         {
             using var gray = RecognitionImageHelpers.ToGray8(workSource);
-            using var processed = Preprocess(gray, scale, binarize, invert);
+            using var processed = Preprocess(gray, scale, preprocessPreset, claheClipLimit, binarize, invert);
             Cv2.ImEncode(".png", processed, out var encoded);
             try
             {
@@ -532,39 +569,213 @@ var source = context.RequireImage("image").Mat;
                 var filteredChars = minConfidence > 0 ? chars.Where(ch => ch.Confidence >= minConfidence).ToArray() : chars;
                 var text = minConfidence > 0 ? string.Join(" ", words.Select(w => w.Text)) : ocrResult.RawText.Trim();
                 var found = text.Length > 0;
-                var reason = found ? "recognized" : minConfidence > 0 ? "all-below-min-confidence" : "empty-result";
                 var confidence = words.Length > 0
                     ? Math.Clamp(words.Average(w => w.Confidence), 0, 1)
                     : Math.Clamp(double.IsFinite(ocrResult.MeanConfidence) ? ocrResult.MeanConfidence : 0, 0, 1);
+
+                var analysis = OcrTextParsing.AnalyzeChars(
+                    filteredChars,
+                    text,
+                    new OcrTextParsing.OcrValidationOptions(
+                        AllowedCharset: allowedCharset,
+                        RegexPattern: regexPattern,
+                        PositionalPattern: positionalPattern,
+                        ExpectedLength: expectedLength,
+                        ExpectedText: expectedText,
+                        ExpectedPositions: expectedPositions,
+                        UncertainCharThreshold: uncertainCharThreshold,
+                        MinCharQuality: minCharQuality,
+                        MaxPositionDeviationPx: maxPositionDeviationPx));
+
+                var hasPositionViolation = maxPositionDeviationPx > 0 && analysis.MaxPositionDeviationPx > maxPositionDeviationPx;
+                var hasMissingChars = analysis.MissingCount > 0;
+                var hasConstraintFailure = !analysis.ConstraintPassed;
+                var belowNgThreshold = ngConfidenceThreshold > 0 && confidence < ngConfidenceThreshold;
+                var belowReviewThreshold = reviewConfidenceThreshold > 0 && confidence < reviewConfidenceThreshold;
+                var belowCharQuality = minCharQuality > 0 && analysis.Chars.Length > 0 && analysis.MinCharQualityScore < minCharQuality;
+                var hasUncertainChars = analysis.UncertainChars.Length > 0;
+
+                string decision;
+                AlgorithmOutcome verdict;
+                bool releaseBlocked;
+                bool requiresManualReview;
+                string reason;
+                if (!found)
+                {
+                    decision = MeasurementResultContract.DecisionNg;
+                    verdict = AlgorithmOutcome.Fail;
+                    releaseBlocked = true;
+                    requiresManualReview = false;
+                    reason = minConfidence > 0 ? "all-below-min-confidence" : "empty-result";
+                }
+                else if (belowNgThreshold || hasMissingChars || hasConstraintFailure || hasPositionViolation)
+                {
+                    decision = MeasurementResultContract.DecisionNg;
+                    verdict = AlgorithmOutcome.Fail;
+                    releaseBlocked = true;
+                    requiresManualReview = false;
+                    reason = hasMissingChars
+                        ? "missing-characters"
+                        : hasConstraintFailure
+                            ? "constraint-violation"
+                            : hasPositionViolation
+                                ? "position-deviation-exceeded"
+                                : "below-ng-confidence";
+                }
+                else if (belowReviewThreshold || hasUncertainChars || belowCharQuality)
+                {
+                    decision = MeasurementResultContract.DecisionReview;
+                    verdict = AlgorithmOutcome.Uncertain;
+                    releaseBlocked = true;
+                    requiresManualReview = true;
+                    reason = belowReviewThreshold
+                        ? "below-review-confidence"
+                        : belowCharQuality
+                            ? "low-char-quality"
+                            : "uncertain-characters";
+                }
+                else
+                {
+                    decision = MeasurementResultContract.DecisionOk;
+                    verdict = AlgorithmOutcome.Pass;
+                    releaseBlocked = false;
+                    requiresManualReview = false;
+                    reason = "recognized";
+                }
+
                 var wordPayload = words.Select(w => new { text = w.Text, confidence = w.Confidence, x = w.X, y = w.Y, width = w.Width, height = w.Height }).ToArray();
                 var wordsJson = JsonSerializer.Serialize(wordPayload);
+                var charsPayload = analysis.Chars.Select(ch => new
+                {
+                    index = ch.Index,
+                    text = ch.Text,
+                    confidence = ch.Confidence,
+                    charQualityScore = ch.CharQualityScore,
+                    x = ch.X,
+                    y = ch.Y,
+                    width = ch.Width,
+                    height = ch.Height,
+                    dx = ch.Dx,
+                    dy = ch.Dy,
+                    positionDeviationPx = ch.PositionDeviationPx,
+                    uncertain = ch.Uncertain,
+                    uncertainReasons = ch.UncertainReasons
+                }).ToArray();
+                var charsJson = JsonSerializer.Serialize(charsPayload);
+                var uncertainCharsJson = JsonSerializer.Serialize(analysis.UncertainChars.Select(ch => new
+                {
+                    index = ch.Index,
+                    text = ch.Text,
+                    confidence = ch.Confidence,
+                    charQualityScore = ch.CharQualityScore,
+                    reasons = ch.UncertainReasons
+                }).ToArray());
+                var missingCharIndicesJson = JsonSerializer.Serialize(analysis.MissingCharIndices);
                 var textLines = OcrTextParsing.GroupIntoLines(words)
                     .Select(line => OcrTextLineContract.FromAxisAligned(line.Text, line.Confidence, line.X, line.Y, line.Width, line.Height))
                     .ToArray();
                 var linesJson = OcrTextLineContract.Serialize(textLines);
                 var ocrDiag = CoordinateValidation.Diagnostics(Type,
-                    ("language", language), ("psm", psmName), ("oem", oemName), ("confidence", confidence),
-                    ("found", found), ("reason", reason), ("minConfidence", minConfidence),
+                    ("language", language), ("psm", psmName), ("oem", oemName), ("preprocessPreset", preprocessPreset),
+                    ("confidence", confidence), ("charQualityScore", analysis.MeanCharQualityScore),
+                    ("found", found), ("decision", decision), ("verdict", verdict.ToString()),
+                    ("releaseBlocked", releaseBlocked), ("requiresManualReview", requiresManualReview),
+                    ("reason", reason), ("minConfidence", minConfidence),
+                    ("uncertainCount", analysis.UncertainChars.Length), ("missingCount", analysis.MissingCount),
+                    ("constraintPassed", analysis.ConstraintPassed), ("maxPositionDeviationPx", analysis.MaxPositionDeviationPx),
+                    ("templateVersion", templateVersion.Length > 0 ? templateVersion : null),
                     ("rawWordCount", allWords.Length), ("filteredCharCount", chars.Length - filteredChars.Length),
-                    ("wordCount", words.Length), ("lineCount", textLines.Length), ("charCount", filteredChars.Length), ("textLength", text.Length),
+                    ("wordCount", words.Length), ("lineCount", textLines.Length), ("charCount", analysis.Chars.Length), ("textLength", text.Length),
                     ("engineReused", ocrResult.EngineReused), ("warningCount", warnings.Count),
                     ("warnings", JsonSerializer.Serialize(warnings)));
-                return ValueTask.FromResult(new NodeExecutorResult(
-                    new Dictionary<string, VisionValue>
+
+                var outputs = new Dictionary<string, VisionValue>
+                {
+                    ["text"] = VisionValue.String(text),
+                    ["found"] = VisionValue.Boolean(found),
+                    ["reason"] = VisionValue.String(reason),
+                    ["confidence"] = VisionValue.Double(confidence),
+                    ["decision"] = VisionValue.String(decision),
+                    ["requiresManualReview"] = VisionValue.Boolean(requiresManualReview),
+                    ["releaseBlocked"] = VisionValue.Boolean(releaseBlocked),
+                    ["charQualityScore"] = VisionValue.Double(analysis.MeanCharQualityScore),
+                    ["uncertainChars"] = VisionValue.String(uncertainCharsJson),
+                    ["uncertainCount"] = VisionValue.Integer(analysis.UncertainChars.Length),
+                    ["missingCharIndices"] = VisionValue.String(missingCharIndicesJson),
+                    ["missingCount"] = VisionValue.Integer(analysis.MissingCount),
+                    ["constraintPassed"] = VisionValue.Boolean(analysis.ConstraintPassed),
+                    [OcrTextLineContract.CountPort] = VisionValue.Integer(textLines.Length),
+                    [OcrTextLineContract.LinesPort] = VisionValue.String(linesJson),
+                    ["wordCount"] = VisionValue.Integer(words.Length),
+                    ["words"] = VisionValue.String(wordsJson),
+                    ["chars"] = VisionValue.String(charsJson),
+                    ["result"] = VisionValue.String(JsonSerializer.Serialize(new
                     {
-                        ["text"] = VisionValue.String(text),
-                        ["found"] = VisionValue.Boolean(found),
-                        ["reason"] = VisionValue.String(reason),
-                        ["confidence"] = VisionValue.Double(confidence),
-                        [OcrTextLineContract.CountPort] = VisionValue.Integer(textLines.Length),
-                        [OcrTextLineContract.LinesPort] = VisionValue.String(linesJson),
-                        ["wordCount"] = VisionValue.Integer(words.Length),
-                        ["words"] = VisionValue.String(wordsJson),
-                        ["chars"] = VisionValue.String(JsonSerializer.Serialize(filteredChars.Select(ch => new { text = ch.Text, confidence = ch.Confidence, x = ch.X, y = ch.Y, width = ch.Width, height = ch.Height }))),
-                        ["result"] = VisionValue.String(JsonSerializer.Serialize(new { text, found, confidence, language, psm = psmName, oem = oemName, wordCount = words.Length, lineCount = textLines.Length, words = wordPayload })),
-                        ["diagnostics"] = VisionValue.String(ocrDiag)
-                    },
-                    new Dictionary<string, object?> { ["language"] = language, ["psm"] = psmName, ["oem"] = oemName, ["confidence"] = confidence, ["found"] = found, ["reason"] = reason, ["characters"] = text.Length, ["wordCount"] = words.Length, ["lineCount"] = textLines.Length, ["charCount"] = filteredChars.Length, ["lowConfidenceWordCount"] = allWords.Length - words.Length, ["blacklist"] = blacklist.Length > 0, ["engineReused"] = ocrResult.EngineReused, ["warnings"] = warnings, ["diagnostics"] = ocrDiag, ["recognitionBackend"] = "tesseract", ["algorithmBackend"] = "tesseract" }));
+                        text,
+                        found,
+                        decision,
+                        verdict = verdict.ToString(),
+                        releaseBlocked,
+                        requiresManualReview,
+                        reason,
+                        confidence,
+                        charQualityScore = analysis.MeanCharQualityScore,
+                        minCharQualityScore = analysis.MinCharQualityScore,
+                        maxPositionDeviationPx = analysis.MaxPositionDeviationPx,
+                        uncertainCount = analysis.UncertainChars.Length,
+                        uncertainChars = analysis.UncertainChars,
+                        missingCount = analysis.MissingCount,
+                        missingCharIndices = analysis.MissingCharIndices,
+                        constraintPassed = analysis.ConstraintPassed,
+                        constraintViolations = analysis.ConstraintViolations,
+                        templateVersion = templateVersion.Length > 0 ? templateVersion : null,
+                        preprocessPreset,
+                        language,
+                        psm = psmName,
+                        oem = oemName,
+                        wordCount = words.Length,
+                        lineCount = textLines.Length,
+                        words = wordPayload
+                    })),
+                    ["diagnostics"] = VisionValue.String(ocrDiag)
+                };
+                if (templateVersion.Length > 0)
+                    outputs["templateVersion"] = VisionValue.String(templateVersion);
+
+                return ValueTask.FromResult(new NodeExecutorResult(
+                    outputs,
+                    new Dictionary<string, object?>
+                    {
+                        ["language"] = language,
+                        ["psm"] = psmName,
+                        ["oem"] = oemName,
+                        ["preprocessPreset"] = preprocessPreset,
+                        ["confidence"] = confidence,
+                        ["charQualityScore"] = analysis.MeanCharQualityScore,
+                        ["minCharQualityScore"] = analysis.MinCharQualityScore,
+                        ["maxPositionDeviationPx"] = analysis.MaxPositionDeviationPx,
+                        ["found"] = found,
+                        ["decision"] = decision,
+                        ["verdict"] = verdict.ToString(),
+                        ["releaseBlocked"] = releaseBlocked,
+                        ["requiresManualReview"] = requiresManualReview,
+                        ["reason"] = reason,
+                        ["characters"] = text.Length,
+                        ["wordCount"] = words.Length,
+                        ["lineCount"] = textLines.Length,
+                        ["charCount"] = analysis.Chars.Length,
+                        ["uncertainCount"] = analysis.UncertainChars.Length,
+                        ["missingCount"] = analysis.MissingCount,
+                        ["constraintPassed"] = analysis.ConstraintPassed,
+                        ["templateVersion"] = templateVersion.Length > 0 ? templateVersion : null,
+                        ["lowConfidenceWordCount"] = allWords.Length - words.Length,
+                        ["blacklist"] = blacklist.Length > 0,
+                        ["engineReused"] = ocrResult.EngineReused,
+                        ["warnings"] = warnings,
+                        ["diagnostics"] = ocrDiag,
+                        ["recognitionBackend"] = "tesseract",
+                        ["algorithmBackend"] = "tesseract"
+                    }));
             }
             finally
             {
@@ -577,7 +788,32 @@ var source = context.RequireImage("image").Mat;
         }
     }
 
-    private static Mat Preprocess(Mat gray, double scale, string binarize, bool invert)
+    private static IReadOnlyList<OcrTextParsing.OcrExpectedPosition>? ParseExpectedPositions(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        try
+        {
+            using var doc = JsonDocument.Parse(raw);
+            if (doc.RootElement.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("OCR expectedPositions must be a JSON array of {x, y} objects.");
+            var list = new List<OcrTextParsing.OcrExpectedPosition>();
+            foreach (var item in doc.RootElement.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.Object ||
+                    !item.TryGetProperty("x", out var xProp) || !xProp.TryGetDouble(out var x) || !double.IsFinite(x) ||
+                    !item.TryGetProperty("y", out var yProp) || !yProp.TryGetDouble(out var y) || !double.IsFinite(y))
+                    throw new InvalidOperationException("Each item in OCR expectedPositions must have finite numeric 'x' and 'y' fields.");
+                list.Add(new OcrTextParsing.OcrExpectedPosition(x, y));
+            }
+            return list;
+        }
+        catch (JsonException ex)
+        {
+            throw new InvalidOperationException($"OCR expectedPositions is not valid JSON: {ex.Message}", ex);
+        }
+    }
+
+    internal static Mat Preprocess(Mat gray, double scale, string preprocessPreset, double claheClipLimit, string binarize, bool invert)
     {
         Mat current = gray.Clone();
         try
@@ -588,18 +824,38 @@ var source = context.RequireImage("image").Mat;
                 RecognitionImageAlgorithms.ResizeCubic(current, resized, new Size(Math.Max(1, (int)Math.Round(current.Width * scale)), Math.Max(1, (int)Math.Round(current.Height * scale))));
                 current.Dispose(); current = resized;
             }
+            if (invert)
+            {
+                var inverted = new Mat();
+                RecognitionImageAlgorithms.BitwiseNot(current, inverted);
+                current.Dispose(); current = inverted;
+            }
+            if (preprocessPreset != "none")
+            {
+                var enhanced = new Mat();
+                switch (preprocessPreset)
+                {
+                    case "lowcontrast":
+                        RecognitionImageAlgorithms.ApplyClahe(current, enhanced, claheClipLimit);
+                        break;
+                    case "dotmatrix":
+                        RecognitionImageAlgorithms.ApplyDotMatrixPreprocess(current, enhanced);
+                        break;
+                    case "lasermarked":
+                        RecognitionImageAlgorithms.ApplyLaserMarkedPreprocess(current, enhanced, claheClipLimit);
+                        break;
+                    default:
+                        enhanced.Dispose();
+                        throw new InvalidOperationException($"Unsupported OCR preprocessPreset '{preprocessPreset}'.");
+                }
+                current.Dispose(); current = enhanced;
+            }
             if (binarize != "none")
             {
                 var binary = new Mat();
                 if (binarize == "otsu") RecognitionImageAlgorithms.ThresholdOtsu(current, binary);
                 else RecognitionImageAlgorithms.AdaptiveThreshold(current, binary, 255, AdaptiveThresholdTypes.GaussianC, ThresholdTypes.Binary, 31, 10);
                 current.Dispose(); current = binary;
-            }
-            if (invert)
-            {
-                var inverted = new Mat();
-                RecognitionImageAlgorithms.BitwiseNot(current, inverted);
-                current.Dispose(); current = inverted;
             }
             return current;
         }

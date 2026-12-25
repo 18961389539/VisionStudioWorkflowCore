@@ -1,4 +1,7 @@
 import type { Connection, Edge, Node } from '@xyflow/react';
+import { getInitialLang } from '../i18n/lang';
+
+const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
 
 type Port = { name: string; dataType: string };
 
@@ -23,7 +26,7 @@ export function planControlFanout(
 ): ControlFanoutPlan {
   const source = nodes.find((node) => node.id === connection.source);
   const sourcePort = portsOf(source, 'outputs').find((port) => port.name === connection.sourceHandle);
-  if (!source) return { kind: 'manual', reason: '源节点已变化，请重新发起连接' };
+  if (!source) return { kind: 'manual', reason: text('源节点已变化，请重新发起连接', 'Source node changed, please reconnect') };
   if (sourcePort?.dataType !== 'Control') return { kind: 'direct' };
 
   const outgoing = edges.filter((edge) =>
@@ -33,14 +36,14 @@ export function planControlFanout(
   );
   if (outgoing.length === 0) return { kind: 'direct' };
   if (outgoing.length > 1) {
-    return { kind: 'manual', reason: '该控制端口已有多条分支，先删除或重组现有连接后再操作' };
+    return { kind: 'manual', reason: text('该控制端口已有多条分支，先删除或重组现有连接后再操作', 'This control port already has multiple branches; remove or reorganize existing connections first') };
   }
 
   const existingEdge = outgoing[0]!;
   const branch1 = existingEdge.target;
   const branch2 = connection.target;
   if (branch1 === branch2) {
-    return { kind: 'manual', reason: '两个控制分支不能指向同一个节点；请先确认是否需要条件分支或并行分支' };
+    return { kind: 'manual', reason: text('两个控制分支不能指向同一个节点；请先确认是否需要条件分支或并行分支', 'Two control branches cannot target the same node; confirm whether you need a conditional or parallel branch') };
   }
 
   const targetIncoming = edges.filter((edge) =>
@@ -49,20 +52,20 @@ export function planControlFanout(
     && isControlEdge(edge, nodes)
   );
   if (targetIncoming.length > 0) {
-    return { kind: 'manual', reason: '目标控制输入已连接，不能再自动并行；请先清理现有控制线' };
+    return { kind: 'manual', reason: text('目标控制输入已连接，不能再自动并行；请先清理现有控制线', 'Target control input is already connected and cannot auto-parallelize; clear existing control edges first') };
   }
 
   const controlOutputs = portsOf(source, 'outputs').filter((port) => port.dataType === 'Control');
   if (controlOutputs.length !== 1 || sourcePort.name !== 'next' || String(source.data.typeKey) === 'flow.break') {
     return {
       kind: 'manual',
-      reason: '此节点具有特殊分支语义，无法安全猜测；请使用现有条件/循环端口或显式 Parallel 节点'
+      reason: text('此节点具有特殊分支语义，无法安全猜测；请使用现有条件/循环端口或显式 Parallel 节点', 'This node has special branching semantics; use existing conditional/loop ports or an explicit Parallel node')
     };
   }
 
   const branchNodes = [nodes.find((node) => node.id === branch1), nodes.find((node) => node.id === branch2)];
   if (branchNodes.some((node) => !node)) {
-    return { kind: 'manual', reason: '分支目标已变化，请重新选择连接目标' };
+    return { kind: 'manual', reason: text('分支目标已变化，请重新选择连接目标', 'Branch target changed, please reselect the connection target') };
   }
 
   const collectControlReachable = (startId: string): Map<string, number> => {
@@ -87,7 +90,7 @@ export function planControlFanout(
   if (reach1.has(branch2) || reach2.has(branch1)) {
     return {
       kind: 'manual',
-      reason: '两条分支存在前后串联关系，无法直接并行；请调整控制流向'
+      reason: text('两条分支存在前后串联关系，无法直接并行；请调整控制流向', 'The two branches are sequentially dependent and cannot be parallelized directly; adjust control flow')
     };
   }
 
@@ -102,7 +105,7 @@ export function planControlFanout(
     if (String(nearestJoinNode?.data?.typeKey ?? '') !== 'flow.join') {
       return {
         kind: 'manual',
-        reason: '两条分支在下游汇聚到非 Join 节点，请在汇合处添加 Join 节点后再连接'
+        reason: text('两条分支在下游汇聚到非 Join 节点，请在汇合处添加 Join 节点后再连接', 'Both branches converge at a non-Join node downstream; add a Join node at the convergence point first')
       };
     }
     const commonSet = new Set(commonIds);
@@ -123,7 +126,7 @@ export function planControlFanout(
   if (hasCrossBranchData) {
     return {
       kind: 'manual',
-      reason: '两条并行分支之间存在跨分支数据连线；并行分支在汇合前必须数据独立'
+      reason: text('两条并行分支之间存在跨分支数据连线；并行分支在汇合前必须数据独立', 'Cross-branch data edges exist between the two parallel branches; parallel branches must be data-independent before joining')
     };
   }
 

@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { responseErrorMessage } from '../services/apiErrors';
 import { Alert, Button, Checkbox, Drawer, Empty, Input, InputNumber, Popconfirm, Select, Segmented, Space, Statistic, Table, Tag, Typography, message } from 'antd';
-import type { NodeRunReport, RunTraceRecord } from '../domain/types';
+import type { NodeRunReport, RunIntegrityReport, RunTraceRecord, TraceArchiveDescriptor } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import {
@@ -41,7 +41,7 @@ const DEFAULT_PAGE = { current: 1, pageSize: 50 };
 
 export default function TracePanel({ open, onClose, initialRunId, onSelectNode, onOpenFailureAnalysis, onOpenValidation }: Props) {
   const { lang, dateLocale } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   // applied 是真正发请求的筛选（离散控件即时生效；文本输入点“查询”或回车生效）。
   const [filter, setFilter] = useState<TraceFilterState>(DEFAULT_FILTER);
   const [appliedFilter, setAppliedFilter] = useState<TraceFilterState>(DEFAULT_FILTER);
@@ -53,6 +53,9 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
   const [replayNodeId, setReplayNodeId] = useState<string>();
   const [previewVersion, setPreviewVersion] = useState(0);
   const [onlyReplayable, setOnlyReplayable] = useState(false);
+  const [redactExport, setRedactExport] = useState(false);
+  const [exportBusy, setExportBusy] = useState<string>();
+  const [runIntegrity, setRunIntegrity] = useState<Record<string, RunIntegrityReport>>({});
   const [messageApi, contextHolder] = message.useMessage();
   // 列表默认不携带逐节点报告（见 traceQuery.buildTraceParams），选中后再取详情；
   // 缓存按 runId 保存，翻页来回切换不会重复请求（2026-10-26 性能）。
@@ -105,7 +108,7 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
     setReportError(undefined);
     void apiJson<RunTraceRecord>(traces.detail(selectedRunId), {
       signal: controller.signal,
-      errorLabel: lang === 'en' ? 'Failed to load run details' : '运行详情加载失败',
+      errorLabel: text('运行详情加载失败', 'Failed to load run details'),
     })
       .then((detail) => {
         if (!active) return;
@@ -113,11 +116,11 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
       })
       .catch((reason: unknown) => {
         if (!active || controller.signal.aborted) return;
-        setReportError(reason instanceof Error ? reason.message : (lang === 'en' ? 'Failed to load run details' : '运行详情加载失败'));
+        setReportError(reason instanceof Error ? reason.message : text('运行详情加载失败', 'Failed to load run details'));
       })
       .finally(() => { if (active) setReportLoading(false); });
     return () => { active = false; controller.abort(); };
-  }, [open, selectedRunId, selectedReportCount, reportCache, reportReloadTick, lang]);
+  }, [open, selectedRunId, selectedReportCount, reportCache, reportReloadTick, text]);
   const selectedReports = selected
     ? (selected.nodeReports.length > 0 ? selected.nodeReports : reportCache[selected.runId] ?? [])
     : [];
@@ -217,6 +220,104 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
     URL.revokeObjectURL(url);
   };
 
+  const triggerDownloadUrl = (url: string, fileName: string) => {
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+  };
+
+  const exportArchive = async (exportMode: 'Range' | 'NgOnly') => {
+    setExportBusy(exportMode);
+    try {
+      const desc = await apiJson<TraceArchiveDescriptor>(traces.exportBatch, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          includeArtifacts: true,
+          redact: redactExport,
+          exportMode,
+          filter: {
+            jobId: appliedFilter.jobId || null,
+            disposition: exportMode === 'NgOnly' ? 'NG' : (appliedFilter.disposition || null),
+            executionStatus: appliedFilter.executionStatus || null,
+            source: appliedFilter.source || null,
+            runIdPrefix: appliedFilter.runIdPrefix || null,
+            workflowKeyword: appliedFilter.workflow || null,
+            errorCode: appliedFilter.errorCode || null,
+          },
+        }),
+        errorLabel: text('归档导出失败', 'Archive export failed'),
+      });
+      triggerDownloadUrl(traces.archiveDownload(desc.archiveId), `${desc.archiveId}.vsarchive`);
+      void messageApi.success(text(`已导出 ${desc.traceCount} 条记录（${desc.archiveId}）`, `Exported ${desc.traceCount} trace(s) (${desc.archiveId})`));
+    } catch (e) {
+      void messageApi.error(e instanceof Error ? e.message : text('导出失败', 'Export failed'));
+    } finally {
+      setExportBusy(undefined);
+    }
+  };
+
+  const exportSingleRun = async (runId: string) => {
+    setExportBusy(`single:${runId}`);
+    try {
+      const desc = await apiJson<TraceArchiveDescriptor>(traces.exportSingleRun(runId), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includeArtifacts: true, redact: redactExport }),
+        errorLabel: text('单次运行导出失败', 'Single run export failed'),
+      });
+      triggerDownloadUrl(traces.archiveDownload(desc.archiveId), `${desc.archiveId}.vsarchive`);
+      void messageApi.success(text(`已导出单次运行包 ${desc.archiveId}`, `Exported single run archive ${desc.archiveId}`));
+    } catch (e) {
+      void messageApi.error(e instanceof Error ? e.message : text('单次运行导出失败', 'Single run export failed'));
+    } finally {
+      setExportBusy(undefined);
+    }
+  };
+
+  const exportDebugPackage = async (runId: string) => {
+    setExportBusy(`debug:${runId}`);
+    try {
+      const response = await apiFetch(traces.debugPackage(runId), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ redact: redactExport, includeOverlays: true }),
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, text('算法调试包导出失败', 'Debug package export failed')));
+      const blob = await response.blob();
+      const url = URL.createObjectURL(blob);
+      triggerDownloadUrl(url, `VisionStudio-AlgoDebug-${runId}${redactExport ? '-redacted' : ''}.zip`);
+      URL.revokeObjectURL(url);
+      void messageApi.success(text('算法调试包已导出', 'Algorithm debug package exported'));
+    } catch (e) {
+      void messageApi.error(e instanceof Error ? e.message : text('算法调试包导出失败', 'Debug package export failed'));
+    } finally {
+      setExportBusy(undefined);
+    }
+  };
+
+  const verifyRunIntegrity = async (runId: string) => {
+    setExportBusy(`integrity:${runId}`);
+    try {
+      const report = await apiJson<RunIntegrityReport>(traces.runIntegrity(runId), {
+        errorLabel: text('完整性校验失败', 'Integrity verification failed'),
+      });
+      setRunIntegrity((prev) => ({ ...prev, [runId]: report }));
+      if (report.isValid) {
+        void messageApi.success(text('记录与图像关联完整性校验通过', 'Record & image integrity verified'));
+      } else {
+        void messageApi.warning(text(`完整性校验发现 ${report.issues.length} 个问题`, `Integrity check found ${report.issues.length} issue(s)`));
+      }
+    } catch (e) {
+      void messageApi.error(e instanceof Error ? e.message : text('完整性校验失败', 'Integrity verification failed'));
+    } finally {
+      setExportBusy(undefined);
+    }
+  };
+
   return (
     <Drawer open={open} size="min(1180px, 82vw)" mask={false} title={text('运行追溯', 'Run trace')} onClose={onClose}>
       {contextHolder}
@@ -297,7 +398,10 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
         <Button onClick={resetFilters}>{text('重置', 'Reset')}</Button>
         <Button size="small" onClick={() => applyDiscrete({ disposition: filter.disposition === 'NG' ? undefined : 'NG' })} type={filter.disposition === 'NG' ? 'primary' : 'default'}>{text('仅看 NG', 'NG only')}</Button>
         <Checkbox checked={onlyReplayable} onChange={(e) => setOnlyReplayable(e.target.checked)}>{text('仅看可回放', 'Replayable only')}</Checkbox>
+        <Checkbox checked={redactExport} onChange={(e) => setRedactExport(e.target.checked)}>{text('脱敏导出', 'Redact export')}</Checkbox>
         <Button size="small" disabled={!visibleItems.length} onClick={exportCsv}>{text('导出 CSV', 'Export CSV')}</Button>
+        <Button size="small" loading={exportBusy === 'Range'} onClick={() => void exportArchive('Range')}>{text('时间范围导出', 'Range export')}</Button>
+        <Button size="small" loading={exportBusy === 'NgOnly'} onClick={() => void exportArchive('NgOnly')}>{text('NG 数据导出', 'NG export')}</Button>
         {onOpenFailureAnalysis && <Button size="small" onClick={() => { onClose(); onOpenFailureAnalysis(); }}>{text('失败分析中心', 'Failure analysis')}</Button>}
         {onOpenValidation && <Button size="small" onClick={() => { onClose(); onOpenValidation(); }}>{text('数据集验证', 'Dataset validation')}</Button>}
       </Space>
@@ -344,13 +448,24 @@ export default function TracePanel({ open, onClose, initialRunId, onSelectNode, 
             <div className="trace-detail-heading">
               <div>
                 <strong>{selected.workflowName}</strong>
-                <div>{selected.jobId ? `${selected.jobId} · V${selected.jobVersion}` : selected.source}</div>
+                <div>
+                  {selected.jobId ? `${selected.jobId} · V${selected.jobVersion}` : selected.source}
+                  {selected.storageTier && <> · <Tag>{selected.storageTier}</Tag></>}
+                  {runIntegrity[selected.runId] && (
+                    <Tag color={runIntegrity[selected.runId].isValid ? 'green' : 'red'}>
+                      {runIntegrity[selected.runId].isValid ? text('完整性通过', 'Integrity OK') : text('完整性异常', 'Integrity Failed')}
+                    </Tag>
+                  )}
+                </div>
               </div>
-              <Space>
+              <Space wrap>
                 <Button size="small" onClick={() => disposition('OK')}>{text('标记合格', 'Mark pass')}</Button>
                 <Button size="small" danger onClick={() => disposition('NG')}>{text('标记不合格', 'Mark fail')}</Button>
                 <Button size="small" onClick={() => disposition('REVIEW')}>{text('标记待复核', 'Mark review')}</Button>
                 <Button size="small" type="primary" ghost onClick={() => openReplay()}>{text('回放 / 调试', 'Replay / debug')}</Button>
+                <Button size="small" loading={exportBusy === `single:${selected.runId}`} onClick={() => void exportSingleRun(selected.runId)}>{text('单次导出', 'Export run')}</Button>
+                <Button size="small" loading={exportBusy === `debug:${selected.runId}`} onClick={() => void exportDebugPackage(selected.runId)}>{text('算法调试包', 'Algo debug pkg')}</Button>
+                <Button size="small" loading={exportBusy === `integrity:${selected.runId}`} onClick={() => void verifyRunIntegrity(selected.runId)}>{text('校验完整性', 'Verify integrity')}</Button>
               </Space>
             </div>
             {selected.error && <Alert type="error" showIcon title={selected.error} />}

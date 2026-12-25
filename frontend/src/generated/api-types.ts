@@ -20782,6 +20782,8 @@ export interface components {
             persistedNgCount: number | string;
             /** Format: int32 */
             persistedErrorCount: number | string;
+            /** Format: int64 */
+            falseNegativesSinceStart?: number | string;
         };
         FieldRecipeChange: {
             /** Format: int64 */
@@ -22403,6 +22405,25 @@ export interface components {
             declaresRoiImageBindings: boolean;
             parameterPresets?: null | components["schemas"]["ParameterPreset"][];
             contract?: null | components["schemas"]["NodeContractMetadata"];
+            maturityMetadata?: null | components["schemas"]["NodeMaturityMetadata"];
+        };
+        NodeParameterRange: {
+            parameter: string;
+            range: string;
+            note?: null | string;
+        };
+        NodeMaturityMetadata: {
+            recommendedScope: string;
+            datasetId?: null | string;
+            parameterRanges?: null | components["schemas"]["NodeParameterRange"][];
+            accuracyMetric?: null | string;
+            stabilityMetric?: null | string;
+            /** Format: double */
+            maxRuntimeMs?: null | (number | string);
+            /** Format: double */
+            maxMemoryDeltaMb?: null | (number | string);
+            diagnosticHint?: null | string;
+            versionChangelog?: null | string[];
         };
         NodeConfigSnapshot: {
             nodeId: string;
@@ -22865,6 +22886,10 @@ export interface components {
             devices: components["schemas"]["ObservabilityDeviceSample"][];
             cameras: components["schemas"]["ObservabilityCameraSample"][];
             workers: components["schemas"]["ObservabilityWorkerSample"][];
+            /** Format: double */
+            cpuUsagePercent?: number | string;
+            /** Format: double */
+            totalProcessorTimeSeconds?: number | string;
         };
         ObservabilitySignalSnapshot: {
             workflows: {
@@ -22887,6 +22912,21 @@ export interface components {
             };
             /** Format: int64 */
             falsePositives: number | string;
+            deviceTimeouts?: null | {
+                [key: string]: number | string;
+            };
+            traceWriteFailures?: null | {
+                [key: string]: number | string;
+            };
+            aiOperations?: null | {
+                [key: string]: number | string;
+            };
+            queueLastWaitMs?: null | {
+                [key: string]: number | string;
+            };
+            queueDepths?: null | {
+                [key: string]: number | string;
+            };
             /** Format: int64 */
             manualReviews: number | string;
             plcTransactions: {

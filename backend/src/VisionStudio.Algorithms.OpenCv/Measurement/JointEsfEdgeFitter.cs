@@ -82,7 +82,18 @@ public static class JointEsfEdgeFitter
         if (Math.Abs(amp) < 1.0)
             amp = isBrightStrip ? 50.0 : -50.0;
 
-        var p = new double[] { b0, 0.0, amp, x1, x2, 0.65, 0.65 };
+        // Adaptive initial blur sigma from peak gradient around initial edges
+        var maxLocalGrad = 0.0;
+        for (var i = 0; i < count - 1; i++)
+        {
+            if (Math.Abs(t[i] - x1) <= 5 || Math.Abs(t[i] - x2) <= 5)
+                maxLocalGrad = Math.Max(maxLocalGrad, Math.Abs(y[i + 1] - y[i]));
+        }
+        var initSigma = maxLocalGrad > 1e-6
+            ? Math.Clamp(Math.Abs(amp) / (Math.Sqrt(2.0 * Math.PI) * maxLocalGrad), 0.55, 4.5)
+            : 0.65;
+
+        var p = new double[] { b0, 0.0, amp, x1, x2, initSigma, initSigma };
         var lambda = 1e-3;
         var prevCost = ComputeCost(t, y, tMid, p);
         var converged = false;
@@ -121,8 +132,8 @@ public static class JointEsfEdgeFitter
 
             var candidate = (double[])p.Clone();
             for (var a = 0; a < 7; a++) candidate[a] += step[a];
-            candidate[5] = Math.Clamp(candidate[5], 0.15, 6.0);
-            candidate[6] = Math.Clamp(candidate[6], 0.15, 6.0);
+            candidate[5] = Math.Clamp(candidate[5], 0.15, 10.0);
+            candidate[6] = Math.Clamp(candidate[6], 0.15, 10.0);
 
             if (candidate[4] <= candidate[3] + 0.25)
             {

@@ -3,6 +3,15 @@ using VisionStudio.Abstractions;
 using VisionStudio.Engine;
 
 var options = WorkerArguments.Parse(args);
+if (options.RequireSigned)
+{
+    var trustError = PluginSignaturePolicy.ValidateAssemblyTrust(
+        options.AssemblyPath,
+        requireSigned: true,
+        allowlistedSha256: options.AllowlistedSha256);
+    if (trustError is not null)
+        throw new InvalidOperationException(trustError);
+}
 using var registry = new VisionNodeRegistry();
 using var loader = PluginLoader.CreateFromAssemblyFile(
     options.AssemblyPath,
@@ -70,7 +79,9 @@ sealed record WorkerArguments(
     long MaxOutputImageBytes,
     long MaxOutputJsonBytes,
     int MaxOutputEntries,
-    long MaxAllocatedBytes)
+    long MaxAllocatedBytes,
+    bool RequireSigned,
+    HashSet<string>? AllowlistedSha256)
 {
     public static WorkerArguments Parse(string[] args)
     {
@@ -79,6 +90,8 @@ sealed record WorkerArguments(
         var roots = new List<string>();
         var hosts = new List<string>();
         var networkDenied = true;
+        var requireSigned = false;
+        HashSet<string>? allowlistedSha256 = null;
         long maxPixels = 64_000_000, maxImageBytes = 512L * 1024 * 1024, maxJsonBytes = 8L * 1024 * 1024;
         var maxEntries = 512;
         long maxAllocated = long.MaxValue;
@@ -100,12 +113,17 @@ sealed record WorkerArguments(
                 case "--max-output-json-bytes" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxJsonBytes = Math.Max(0, parsed); break;
                 case "--max-output-entries" when i + 1 < args.Length && int.TryParse(args[++i], out var parsed): maxEntries = Math.Max(0, parsed); break;
                 case "--max-allocated-bytes" when i + 1 < args.Length && long.TryParse(args[++i], out var parsed): maxAllocated = parsed > 0 ? parsed : long.MaxValue; break;
+                case "--require-signed": requireSigned = true; break;
+                case "--allowlist-sha256" when i + 1 < args.Length:
+                    allowlistedSha256 ??= new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    allowlistedSha256.Add(args[++i].Trim());
+                    break;
             }
         }
         if (string.IsNullOrWhiteSpace(pipe) || string.IsNullOrWhiteSpace(assembly) || string.IsNullOrWhiteSpace(id))
             throw new ArgumentException("Usage: VisionStudio.Plugin.Worker --pipe <name> --assembly <plugin.dll> --plugin-id <id> [--runtime-dir <dir>] [--allowed-root <dir>] [--network-mode deny|allow] [--allowed-host <host>] [--max-output-image-pixels <n>] [--max-output-image-bytes <n>] [--max-output-json-bytes <n>] [--max-output-entries <n>]");
         return new WorkerArguments(pipe, Path.GetFullPath(assembly), id, sharedMemoryRoot, threshold,
-            runtimeDirectory, roots, networkDenied, hosts, maxPixels, maxImageBytes, maxJsonBytes, maxEntries, maxAllocated);
+            runtimeDirectory, roots, networkDenied, hosts, maxPixels, maxImageBytes, maxJsonBytes, maxEntries, maxAllocated, requireSigned, allowlistedSha256);
     }
 
     public PluginSandboxPolicy BuildSandboxPolicy()

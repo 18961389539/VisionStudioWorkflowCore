@@ -47,9 +47,9 @@ function formatNumber(value: number | null | undefined, digits = 3): string {
 
 function capabilityColor(value: number | null | undefined): string | undefined {
   if (typeof value !== 'number' || !Number.isFinite(value)) return undefined;
-  if (value >= 1.33) return '#16a34a';
-  if (value >= 1.0) return '#d97706';
-  return '#dc2626';
+  if (value >= 1.33) return 'var(--vs-status-success)';
+  if (value >= 1.0) return 'var(--vs-warn)';
+  return 'var(--vs-text-danger)';
 }
 
 export default function SpcDashboard({ open, onClose, embedded = false }: Props) {

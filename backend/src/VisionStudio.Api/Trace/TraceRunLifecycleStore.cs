@@ -127,6 +127,33 @@ internal sealed class TraceRunLifecycleStore
             ? JsonSerializer.Serialize(workflow, _json)
             : null;
         var overlaysJson = JsonSerializer.Serialize(result.Overlays, _json);
+        var initialDisposition = record.InitialDisposition ?? record.Disposition;
+        var recordSha256 = TraceRecordHashHelper.ComputeRecordSha256(new RunTraceEntity
+        {
+            RunId = record.RunId,
+            StartedAt = record.StartedAt,
+            Source = record.Source,
+            JobId = record.JobId,
+            JobVersion = record.JobVersion,
+            WorkflowId = record.WorkflowId,
+            WorkflowName = record.WorkflowName,
+            WorkflowHash = record.WorkflowHash,
+            DependencyManifestHash = record.DependencyManifestHash,
+            ExecutionStatus = record.ExecutionStatus,
+            InitialDisposition = initialDisposition,
+            Disposition = record.Disposition,
+            TotalDurationMs = record.TotalDurationMs,
+            NodeCount = record.NodeCount,
+            OverlayCount = record.OverlayCount,
+            ErrorCode = record.ErrorCode,
+            Error = record.Error,
+            StationId = record.StationId,
+            ProductCode = record.ProductCode,
+            NodeReportsJson = nodesJson,
+            OverlaysJson = overlaysJson,
+            ReviewHistoryJson = "[]"
+        });
+        record = record with { RecordSha256 = recordSha256 };
 
         await using (var db = await _dbFactory.CreateDbContextAsync(ct, strongDurability))
         await using (var transaction = await _dbFactory.BeginImmediateTransactionAsync(db, ct))
@@ -158,7 +185,8 @@ internal sealed class TraceRunLifecycleStore
                         .SetProperty(x => x.OverlaysJson, overlaysJson)
                         .SetProperty(x => x.ErrorCode, record.ErrorCode)
                         .SetProperty(x => x.StationId, record.StationId)
-                        .SetProperty(x => x.ProductCode, record.ProductCode),
+                        .SetProperty(x => x.ProductCode, record.ProductCode)
+                        .SetProperty(x => x.RecordSha256, recordSha256),
                     ct);
             if (updated == 0)
             {
@@ -175,7 +203,7 @@ internal sealed class TraceRunLifecycleStore
                     DependencyManifestHash = record.DependencyManifestHash,
                     ExecutionStatus = record.ExecutionStatus,
                     Disposition = record.Disposition,
-                    InitialDisposition = record.InitialDisposition ?? record.Disposition,
+                    InitialDisposition = initialDisposition,
                     TotalDurationMs = record.TotalDurationMs,
                     NodeCount = record.NodeCount,
                     OverlayCount = record.OverlayCount,
@@ -187,7 +215,8 @@ internal sealed class TraceRunLifecycleStore
                     ErrorCode = record.ErrorCode,
                     StationId = record.StationId,
                     ProductCode = record.ProductCode,
-                    StorageTier = record.StorageTier
+                    StorageTier = record.StorageTier,
+                    RecordSha256 = recordSha256
                 });
             }
 
@@ -271,6 +300,7 @@ internal sealed class TraceRunLifecycleStore
                 .SetProperty(x => x.ReviewHistoryJson, nextHistoryJson)
                 .SetProperty(x => x.Note, request.Note), ct);
         if (affected == 0) throw new ApiNotFoundException($"Trace '{runId}' was not found.");
+        await TraceIntegrityService.RecomputeAndPersistRecordHashAsync(db, runId, ct);
         await transaction.CommitAsync(ct);
         ObservabilitySignals.RecordDispositionReview(previous, nextDisposition);
         return await _queries.GetAsync(runId, ct) ?? throw new InvalidDataException($"Trace '{runId}' could not be read.");

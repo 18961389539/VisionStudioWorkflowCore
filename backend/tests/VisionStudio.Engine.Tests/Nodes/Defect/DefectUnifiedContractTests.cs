@@ -201,6 +201,81 @@ public sealed class DefectUnifiedContractTests
     }
 
     [Fact]
+    public void PostProcess_GradesFourSeverityLevelsAndComputesAreaStatsAndRatio()
+    {
+        var detections = new List<VisionDetection>
+        {
+            new(0, 0, 0, 5, 5, 25, 20, 0.8, new VisionCircle(2.5, 2.5, 2.5), new VisionRectangle2D(0, 0, 5, 5), Confidence: 0.9, ClassId: 1),
+            new(1, 10, 10, 10, 6, 60, 32, 0.7, new VisionCircle(15, 13, 5), new VisionRectangle2D(10, 10, 10, 6), Confidence: 0.9, ClassId: 1),
+            new(2, 30, 30, 15, 10, 150, 50, 0.7, new VisionCircle(37, 35, 8), new VisionRectangle2D(30, 30, 15, 10), Confidence: 0.9, ClassId: 1),
+            new(3, 60, 60, 20, 20, 400, 80, 0.8, new VisionCircle(70, 70, 10), new VisionRectangle2D(60, 60, 20, 20), Confidence: 0.95, ClassId: 1)
+        };
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["found"] = VisionValue.Boolean(true),
+            ["detections"] = VisionValue.Detections(detections),
+            ["count"] = VisionValue.Integer(4)
+        };
+        var catalog = BuiltInNodeCatalog.Require("defect.filter");
+        var node = new NodeDefinition("n6", "defect.filter", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"moderateLevelThreshold":50,"majorLevelThreshold":100,"criticalLevelThreshold":300,"canvasWidth":100,"canvasHeight":100,"measurementUnit":"mm","scale":0.1}"""));
+
+        var result = DefectContract.PostProcess(node, catalog, new NodeExecutorResult(outputs, new Dictionary<string, object?>()), 2);
+
+        Assert.Equal("critical", result.Outputs["defectLevel"].Require<string>("defectLevel"));
+        Assert.Equal(635d, Convert.ToDouble(result.Summary["totalAreaPx"]), 3);
+        Assert.Equal(400d, Convert.ToDouble(result.Summary["maxAreaPx"]), 3);
+        Assert.Equal(6.35d, Convert.ToDouble(result.Summary["totalPhysicalArea"]), 3);
+        Assert.Equal(0.0635d, Convert.ToDouble(result.Summary["areaRatio"]), 5);
+
+        var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson")).RootElement;
+        var gradeCounts = diagnostics.GetProperty("gradeCounts");
+        Assert.Equal(1, gradeCounts.GetProperty("minor").GetInt32());
+        Assert.Equal(1, gradeCounts.GetProperty("moderate").GetInt32());
+        Assert.Equal(1, gradeCounts.GetProperty("major").GetInt32());
+        Assert.Equal(1, gradeCounts.GetProperty("critical").GetInt32());
+
+        var areaStats = diagnostics.GetProperty("areaStats");
+        Assert.Equal(635d, areaStats.GetProperty("totalAreaPx").GetDouble(), 3);
+        Assert.Equal(6.35d, areaStats.GetProperty("totalPhysicalArea").GetDouble(), 3);
+        Assert.Equal(0.0635d, areaStats.GetProperty("areaRatio").GetDouble(), 5);
+        Assert.Equal("mm", areaStats.GetProperty("unit").GetString());
+    }
+
+    [Fact]
+    public void PostProcess_ComputesSeparateFprFnrAndRecall_AndThresholdVersion()
+    {
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["found"] = VisionValue.Boolean(true),
+            ["count"] = VisionValue.Integer(1)
+        };
+        var catalog = BuiltInNodeCatalog.Require("defect.scratch");
+        var node = new NodeDefinition("n7", "defect.scratch", null, null,
+            JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(
+                """{"thresholdVersion":"tv-2026.12","enableAccuracyStats":true,"groundTruthJson":"{\"tp\":9,\"fp\":2,\"tn\":18,\"fn\":1}"}"""));
+
+        var result = DefectContract.PostProcess(node, catalog, new NodeExecutorResult(outputs, new Dictionary<string, object?>()), 1);
+
+        Assert.Equal("tv-2026.12", result.Summary["thresholdVersion"]?.ToString());
+        Assert.Equal(0.1d, Convert.ToDouble(result.Summary["falsePositiveRate"]), 6);
+        Assert.Equal(0.1d, Convert.ToDouble(result.Summary["falseNegativeRate"]), 6);
+        Assert.Equal(0.9d, Convert.ToDouble(result.Summary["recall"]), 6);
+
+        var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson")).RootElement;
+        Assert.Equal("tv-2026.12", diagnostics.GetProperty("thresholdVersion").GetString());
+        var accuracy = diagnostics.GetProperty("accuracy");
+        Assert.True(accuracy.GetProperty("available").GetBoolean());
+        Assert.True(accuracy.GetProperty("fprDefined").GetBoolean());
+        Assert.True(accuracy.GetProperty("fnrDefined").GetBoolean());
+        Assert.True(accuracy.GetProperty("recallDefined").GetBoolean());
+        Assert.Equal(0.1d, accuracy.GetProperty("falsePositiveRate").GetDouble(), 6);
+        Assert.Equal(0.1d, accuracy.GetProperty("falseNegativeRate").GetDouble(), 6);
+        Assert.Equal(0.9d, accuracy.GetProperty("recall").GetDouble(), 6);
+    }
+
+    [Fact]
     public void PostProcess_NonDefectNodesAreUntouched()
     {
         var outputs = new Dictionary<string, VisionValue> { ["x"] = VisionValue.Double(1) };

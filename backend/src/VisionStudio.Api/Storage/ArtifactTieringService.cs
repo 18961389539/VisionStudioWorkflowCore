@@ -68,10 +68,13 @@ public sealed class ArtifactTieringService(
                 x.Disposition,
                 x.PreviewRelativePath,
                 x.PreviewBytes,
+                x.PreviewSha256,
                 x.ReplayRelativePath,
                 x.ReplayBytes,
+                x.ReplaySha256,
                 x.ReplayFrameSetRelativePath,
-                x.ReplayFrameSetBytes
+                x.ReplayFrameSetBytes,
+                x.ReplayFrameSetManifestSha256
             })
             .ToListAsync(ct);
 
@@ -86,14 +89,26 @@ public sealed class ArtifactTieringService(
             try
             {
                 var movedAny = false;
-                if (!string.IsNullOrWhiteSpace(item.PreviewRelativePath))
-                    movedAny |= await objectStore.MoveTierAsync(item.PreviewRelativePath, StorageTier.Hot, StorageTier.Warm, ct);
-                if (!string.IsNullOrWhiteSpace(item.ReplayRelativePath))
-                    movedAny |= await objectStore.MoveTierAsync(item.ReplayRelativePath, StorageTier.Hot, StorageTier.Warm, ct);
+                if (!string.IsNullOrWhiteSpace(item.PreviewRelativePath)
+                    && await objectStore.MoveTierAsync(item.PreviewRelativePath, StorageTier.Hot, StorageTier.Warm, ct))
+                {
+                    await VerifyMovedFileHashAsync(item.PreviewRelativePath, StorageTier.Warm, item.PreviewSha256, ct);
+                    movedAny = true;
+                }
+                if (!string.IsNullOrWhiteSpace(item.ReplayRelativePath)
+                    && await objectStore.MoveTierAsync(item.ReplayRelativePath, StorageTier.Hot, StorageTier.Warm, ct))
+                {
+                    await VerifyMovedFileHashAsync(item.ReplayRelativePath, StorageTier.Warm, item.ReplaySha256, ct);
+                    movedAny = true;
+                }
                 if (!string.IsNullOrWhiteSpace(item.ReplayFrameSetRelativePath))
                 {
                     var bundleDir = Path.GetDirectoryName(item.ReplayFrameSetRelativePath)!;
-                    movedAny |= await objectStore.MoveTierAsync(bundleDir, StorageTier.Hot, StorageTier.Warm, ct);
+                    if (await objectStore.MoveTierAsync(bundleDir, StorageTier.Hot, StorageTier.Warm, ct))
+                    {
+                        await VerifyMovedFileHashAsync(item.ReplayFrameSetRelativePath, StorageTier.Warm, item.ReplayFrameSetManifestSha256, ct);
+                        movedAny = true;
+                    }
                 }
 
                 if (movedAny)
@@ -120,10 +135,13 @@ public sealed class ArtifactTieringService(
                 x.RunId,
                 x.PreviewRelativePath,
                 x.PreviewBytes,
+                x.PreviewSha256,
                 x.ReplayRelativePath,
                 x.ReplayBytes,
+                x.ReplaySha256,
                 x.ReplayFrameSetRelativePath,
-                x.ReplayFrameSetBytes
+                x.ReplayFrameSetBytes,
+                x.ReplayFrameSetManifestSha256
             })
             .ToListAsync(ct);
 
@@ -133,14 +151,26 @@ public sealed class ArtifactTieringService(
             try
             {
                 var movedAny = false;
-                if (!string.IsNullOrWhiteSpace(item.PreviewRelativePath))
-                    movedAny |= await objectStore.MoveTierAsync(item.PreviewRelativePath, StorageTier.Warm, StorageTier.Cold, ct);
-                if (!string.IsNullOrWhiteSpace(item.ReplayRelativePath))
-                    movedAny |= await objectStore.MoveTierAsync(item.ReplayRelativePath, StorageTier.Warm, StorageTier.Cold, ct);
+                if (!string.IsNullOrWhiteSpace(item.PreviewRelativePath)
+                    && await objectStore.MoveTierAsync(item.PreviewRelativePath, StorageTier.Warm, StorageTier.Cold, ct))
+                {
+                    await VerifyMovedFileHashAsync(item.PreviewRelativePath, StorageTier.Cold, item.PreviewSha256, ct);
+                    movedAny = true;
+                }
+                if (!string.IsNullOrWhiteSpace(item.ReplayRelativePath)
+                    && await objectStore.MoveTierAsync(item.ReplayRelativePath, StorageTier.Warm, StorageTier.Cold, ct))
+                {
+                    await VerifyMovedFileHashAsync(item.ReplayRelativePath, StorageTier.Cold, item.ReplaySha256, ct);
+                    movedAny = true;
+                }
                 if (!string.IsNullOrWhiteSpace(item.ReplayFrameSetRelativePath))
                 {
                     var bundleDir = Path.GetDirectoryName(item.ReplayFrameSetRelativePath)!;
-                    movedAny |= await objectStore.MoveTierAsync(bundleDir, StorageTier.Warm, StorageTier.Cold, ct);
+                    if (await objectStore.MoveTierAsync(bundleDir, StorageTier.Warm, StorageTier.Cold, ct))
+                    {
+                        await VerifyMovedFileHashAsync(item.ReplayFrameSetRelativePath, StorageTier.Cold, item.ReplayFrameSetManifestSha256, ct);
+                        movedAny = true;
+                    }
                 }
 
                 if (movedAny)
@@ -159,5 +189,16 @@ public sealed class ArtifactTieringService(
         }
 
         return new TieringMigrationSummary(movedToWarm, movedToCold, bytesMigrated, failed);
+    }
+
+    private async Task VerifyMovedFileHashAsync(string relativePath, StorageTier targetTier, string? expectedSha256, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256)) return;
+        var path = objectStore.TryResolveLocalPath(relativePath, targetTier);
+        if (path is null || !File.Exists(path))
+            throw new IOException($"Tiered artifact missing after move to {targetTier}: {relativePath}");
+        var actual = await TraceRecordHashHelper.ComputeFileSha256Async(path, ct);
+        if (!string.Equals(actual, expectedSha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException($"Tiered artifact SHA-256 mismatch after move to {targetTier}: {relativePath}");
     }
 }

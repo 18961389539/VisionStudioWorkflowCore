@@ -66,6 +66,9 @@ internal sealed class MatchingContractReport
     public double? Scale { get; init; }
     public double MinScoreMargin { get; init; } = 0.05;
     public double MaxAmbiguityScore { get; init; } = 0.92;
+    public double? CalibratedScore { get; init; }
+    public bool? ReleaseBlocked { get; init; }
+    public string? Verdict { get; init; }
 }
 
 internal static class MatchingContract
@@ -111,6 +114,12 @@ internal static class MatchingContract
         outputs["secondBestScore"] = VisionValue.Double(secondBestScore);
         outputs["scoreMargin"] = VisionValue.Double(scoreMargin);
         outputs["scoreThreshold"] = VisionValue.Double(threshold);
+        if (report.CalibratedScore is { } calibratedScore)
+            outputs["calibratedScore"] = VisionValue.Double(Math.Clamp(calibratedScore, 0d, 1d));
+        if (report.ReleaseBlocked is { } releaseBlocked)
+            outputs["releaseBlocked"] = VisionValue.Boolean(releaseBlocked);
+        if (!string.IsNullOrWhiteSpace(report.Verdict))
+            outputs["verdict"] = VisionValue.String(report.Verdict);
         if (report.ScoreRangeMin is not null) outputs["scoreRangeMin"] = VisionValue.Double(rangeMin);
         if (report.ScoreRangeMax is not null) outputs["scoreRangeMax"] = VisionValue.Double(rangeMax);
         if (report.ScoreDirection is not null) outputs["scoreDirection"] = VisionValue.String(report.ScoreDirection);
@@ -162,6 +171,12 @@ internal static class MatchingContract
         summary["failureReason"] = found ? null : reason;
         summary["coordinateFrame"] = coordinateFrame;
         summary["unit"] = string.IsNullOrWhiteSpace(report.Unit) ? "px" : report.Unit;
+        if (report.CalibratedScore is { } calibratedSummaryScore)
+            summary["calibratedScore"] = Math.Clamp(calibratedSummaryScore, 0d, 1d);
+        if (report.ReleaseBlocked is { } releaseSummaryBlocked)
+            summary["releaseBlocked"] = releaseSummaryBlocked;
+        if (!string.IsNullOrWhiteSpace(report.Verdict))
+            summary["verdict"] = report.Verdict;
         summary["diagnosticsJson"] = outputs["diagnosticsJson"].Value;
     }
 
@@ -194,6 +209,9 @@ internal static class MatchingContract
             ["found"] = found,
             ["score"] = score,
             ["bestScore"] = score,
+            ["calibratedScore"] = report.CalibratedScore is { } cs ? Math.Clamp(cs, 0d, 1d) : null,
+            ["releaseBlocked"] = report.ReleaseBlocked,
+            ["verdict"] = report.Verdict,
             ["scoreThreshold"] = threshold,
             ["scoreRangeMin"] = scoreRangeMin,
             ["scoreRangeMax"] = scoreRangeMax,
@@ -302,6 +320,12 @@ internal static class MatchingContract
             {
                 if (item is not IDictionary<string, object?> entry) continue;
                 var index = (int)ToDouble(ReadEntry(entry, "index"), result.Count);
+                var extra = new Dictionary<string, object?>();
+                foreach (var key in new[] { "rank", "calibratedScore", "confidence", "occlusionRatio", "measuredDeformation" })
+                {
+                    if (entry.TryGetValue(key, out var val) && val is not null)
+                        extra[key] = val;
+                }
                 result.Add(new MatchingCandidateInfo(
                     index,
                     ToDouble(ReadEntry(entry, "x"), 0),
@@ -310,7 +334,8 @@ internal static class MatchingContract
                     ToDouble(ReadEntry(entry, "scale"), 1),
                     ToDouble(ReadEntry(entry, "score"), 0),
                     Accepted: true,
-                    Reason: ReadEntry(entry, "reason") as string ?? "accepted"));
+                    Reason: ReadEntry(entry, "reason") as string ?? "accepted",
+                    Extra: extra.Count > 0 ? extra : null));
             }
         }
         if (summary.TryGetValue("suppressionReasons", out var suppressedValue) && suppressedValue is IEnumerable<object?> suppressed)

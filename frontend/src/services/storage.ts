@@ -32,7 +32,8 @@ export const STORAGE_KEYS = {
   debugLockedResult: 'debug-locked-result',
   debugParameterHistory: 'debug-parameter-history',
   debugVersionBaselines: 'debug-version-baselines',
-  spcPreferences: 'spc-preferences'
+  spcPreferences: 'spc-preferences',
+  productionStations: 'production-stations'
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

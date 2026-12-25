@@ -109,31 +109,64 @@ internal sealed class TraceRetentionSweeper
             if (Retention.MetadataRetentionDays > 0)
             {
                 var cutoff = DateTimeOffset.UtcNow.AddDays(-Retention.MetadataRetentionDays);
+                var now = DateTimeOffset.UtcNow;
                 var expiredRows = await db.RunTraces
-                    .Where(x => x.StartedAt < cutoff && (x.PreviewRelativePath != null || x.ReplayRelativePath != null || x.ReplayFrameSetRelativePath != null))
-                    .Select(x => new { x.PreviewRelativePath, x.ReplayRelativePath, x.ReplayFrameSetRelativePath })
+                    .Where(x => x.StartedAt < cutoff)
+                    .Select(x => new
+                    {
+                        x.RunId,
+                        x.StartedAt,
+                        x.Disposition,
+                        x.StorageTier,
+                        x.RecordSha256,
+                        x.PreviewRelativePath,
+                        x.PreviewBytes,
+                        x.ReplayRelativePath,
+                        x.ReplayBytes,
+                        x.ReplayFrameSetRelativePath,
+                        x.ReplayFrameSetBytes
+                    })
                     .ToListAsync(ct);
-                foreach (var row in expiredRows)
+
+                if (expiredRows.Count > 0)
                 {
-                    foreach (var relative in new[] { row.PreviewRelativePath, row.ReplayRelativePath })
+                    foreach (var row in expiredRows)
                     {
-                        if (string.IsNullOrWhiteSpace(relative)) continue;
-                        var path = _artifacts.ArtifactPath(relative);
-                        try { if (File.Exists(path)) File.Delete(path); RemoveEmptyParents(Path.GetDirectoryName(path)); } catch { /* 过期附件删除失败：下一轮清理重试 */ }
-                    }
-                    if (!string.IsNullOrWhiteSpace(row.ReplayFrameSetRelativePath))
-                    {
-                        var manifestPath = _artifacts.ArtifactPath(row.ReplayFrameSetRelativePath);
-                        var bundleDirectory = Path.GetDirectoryName(manifestPath)!;
-                        try
+                        foreach (var relative in new[] { row.PreviewRelativePath, row.ReplayRelativePath })
                         {
-                            if (Directory.Exists(bundleDirectory)) Directory.Delete(bundleDirectory, true);
-                            RemoveEmptyParents(Path.GetDirectoryName(bundleDirectory));
+                            if (string.IsNullOrWhiteSpace(relative)) continue;
+                            var path = _tiering?.ResolveArtifactPath(relative, row.StorageTier) ?? _artifacts.ArtifactPath(relative);
+                            try { if (File.Exists(path)) File.Delete(path); RemoveEmptyParents(Path.GetDirectoryName(path)); } catch { /* 过期附件删除失败：下一轮清理重试 */ }
                         }
-                        catch { /* 过期附件删除失败：下一轮清理重试 */ }
+                        if (!string.IsNullOrWhiteSpace(row.ReplayFrameSetRelativePath))
+                        {
+                            var manifestPath = _tiering?.ResolveArtifactPath(row.ReplayFrameSetRelativePath, row.StorageTier) ?? _artifacts.ArtifactPath(row.ReplayFrameSetRelativePath);
+                            var bundleDirectory = Path.GetDirectoryName(manifestPath)!;
+                            try
+                            {
+                                if (Directory.Exists(bundleDirectory)) Directory.Delete(bundleDirectory, true);
+                                RemoveEmptyParents(Path.GetDirectoryName(bundleDirectory));
+                            }
+                            catch { /* 过期附件删除失败：下一轮清理重试 */ }
+                        }
+
+                        db.TraceDeletionAudits.Add(new Storage.EfCore.Entities.TraceDeletionAuditEntity
+                        {
+                            Id = $"del-{Guid.NewGuid():N}"[..20],
+                            RunId = row.RunId,
+                            StartedAt = row.StartedAt,
+                            Disposition = row.Disposition,
+                            PreviousTier = string.IsNullOrWhiteSpace(row.StorageTier) ? "Hot" : row.StorageTier,
+                            DeletedAt = now,
+                            Reason = "RetentionExpired",
+                            DeletedBy = "TraceRetentionSweeper",
+                            RecordSha256 = row.RecordSha256,
+                            ArtifactBytesFreed = row.PreviewBytes + row.ReplayBytes + row.ReplayFrameSetBytes
+                        });
                     }
+                    await db.SaveChangesAsync(ct);
+                    changed += await db.RunTraces.Where(x => x.StartedAt < cutoff).ExecuteDeleteAsync(ct);
                 }
-                changed += await db.RunTraces.Where(x => x.StartedAt < cutoff).ExecuteDeleteAsync(ct);
             }
 
             if (changed > 0)

@@ -13,7 +13,6 @@ import { HandEyeClosureChart } from './HandEyeClosureChart';
 import { HandEyeSampleTable } from './HandEyeSampleTable';
 import { useHandEyeWizardSession } from './useHandEyeWizardSession';
 import { useI18n } from '../i18n/provider';
-import type { Lang } from '../i18n/lang';
 
 type Props = {
   canApplyToSelectedNode: boolean;
@@ -21,11 +20,11 @@ type Props = {
   onApplyToSelectedNode: (parameters: Record<string, unknown>) => void;
 };
 
-const steps = (lang: Lang) => [
-  lang === 'en' ? 'Setup' : '配置',
-  lang === 'en' ? 'Enter pose pairs' : '录入位姿对',
-  lang === 'en' ? 'Solve & residuals' : '求解与残差',
-  lang === 'en' ? 'Export' : '导出'
+const steps = (text: (zh: string, en: string) => string) => [
+  text('配置', 'Setup'),
+  text('录入位姿对', 'Enter pose pairs'),
+  text('求解与残差', 'Solve & residuals'),
+  text('导出', 'Export')
 ];
 
 export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selectedNodeType, onApplyToSelectedNode }: Props) {
@@ -48,7 +47,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
             <Button size="small" onClick={s.dismissLastSession}>{text('忽略', 'Dismiss')}</Button>
           </Space>} />
       )}
-      <Steps size="small" current={s.step} items={steps(lang).map((title) => ({ title }))} style={{ marginBottom: 16 }}
+      <Steps size="small" current={s.step} items={steps(text).map((title) => ({ title }))} style={{ marginBottom: 16 }}
         onChange={s.setStep} />
       <Alert type="info" showIcon style={{ marginBottom: 12 }}
         title={text('二维手眼向导（平面 SE(2)）', '2D hand-eye wizard (planar SE(2))')}

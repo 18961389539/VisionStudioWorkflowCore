@@ -277,6 +277,193 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
         return Math.Sqrt(sum / samples);
     }
 
+    public PointCloudCompare3DResponse ComparePointCloud3D(PointCloudCompare3DRequest request, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        var identity = RegistrationResult.Identity4x4();
+
+        PointCloud3D measuredCloud;
+        try
+        {
+            measuredCloud = PointCloudParsers.ParsePointCloud(request.PointCloudData, request.PointCloudFormat);
+        }
+        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or NotSupportedException or IOException)
+        {
+            return EmptyCompareResponse("pointcloud_missing", "pointcloud_parse_failed", $"Failed to parse source point cloud: {ex.Message}", request.Unit, identity);
+        }
+
+        if (measuredCloud.IsEmpty || measuredCloud.Count < 3)
+            return EmptyCompareResponse("pointcloud_missing", "pointcloud_missing", "Source point cloud is missing or contains fewer than 3 points.", request.Unit, identity);
+
+        Parsed3DGeometry refParsed;
+        try
+        {
+            refParsed = PointCloudParsers.ParseGeometry(request.ReferenceData, request.ReferenceFormat);
+        }
+        catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or NotSupportedException or IOException)
+        {
+            return EmptyCompareResponse("pointcloud_missing", "reference_parse_failed", $"Failed to parse reference CAD/point cloud: {ex.Message}", request.Unit, identity);
+        }
+
+        var refMesh = refParsed.Mesh;
+        var refCloud = refMesh is not null && !refMesh.IsEmpty
+            ? refMesh.SampleSurfacePoints(Math.Max(200, Math.Min(4000, measuredCloud.Count * 2)), request.RandomSeed)
+            : refParsed.PointCloud;
+
+        if (refCloud is null || refCloud.IsEmpty || refCloud.Count < 3)
+            return EmptyCompareResponse("pointcloud_missing", "reference_pointcloud_missing", "Reference CAD mesh or point cloud is missing or contains fewer than 3 points.", request.Unit, identity);
+
+        ct.ThrowIfCancellationRequested();
+
+        var regMode = !request.EnableRegistration || request.RegistrationMode.Equals("none", StringComparison.OrdinalIgnoreCase)
+            ? RegistrationMode.None
+            : request.RegistrationMode.Equals("icpOnly", StringComparison.OrdinalIgnoreCase)
+                ? RegistrationMode.IcpOnly
+                : RegistrationMode.RansacPlusIcp;
+
+        var reg = PointCloudRegistration3D.Register(
+            measuredCloud,
+            refCloud,
+            new RegistrationOptions(
+                Mode: regMode,
+                MaxIcpIterations: request.MaxIcpIterations,
+                InlierThreshold: request.InlierThreshold,
+                MinInlierRatio: request.MinInlierRatio,
+                MinQualityScore: request.MinRegistrationQualityScore,
+                VoxelSize: request.VoxelSize,
+                RandomSeed: request.RandomSeed));
+
+        if (!reg.Success)
+        {
+            return new PointCloudCompare3DResponse(
+                Found: false,
+                Passed: false,
+                FailureCategory: reg.FailureCategory ?? "registration_failed",
+                ReasonCode: reg.ReasonCode,
+                Reason: reg.Reason,
+                SourcePointCount: measuredCloud.Count,
+                ReferencePointCount: refCloud.Count,
+                RegistrationQualityScore: reg.RegistrationQualityScore,
+                RegistrationRmse: double.IsFinite(reg.Rmse) ? reg.Rmse : 0,
+                RegistrationInlierRatio: reg.InlierRatio,
+                RegistrationInlierCount: reg.InlierCount,
+                RegistrationConverged: reg.Converged,
+                RegistrationIterations: reg.Iterations,
+                RegistrationTransform4x4: reg.Transform4x4,
+                MaxDeviation: 0,
+                MeanDeviation: 0,
+                MeanAbsDeviation: 0,
+                StdDeviation: 0,
+                PassRate: 0,
+                OutOfToleranceCount: 0,
+                OcclusionCoverageRatio: 0,
+                IsDensityAdequate: false,
+                MeanNearestNeighborSpacing: 0,
+                LowDensityRatio: 0,
+                OcclusionRegionCount: 0,
+                AnomalyRegionCount: 0,
+                CombinedStandardUncertainty: 0,
+                ExpandedUncertainty: 0,
+                UncertaintyKind: "NotAvailable",
+                DensityReportJson: "{}",
+                OcclusionRegionsJson: "[]",
+                AnomalyRegionsJson: "[]",
+                HeatmapJson: "{}",
+                UncertaintyReportJson: "{}");
+        }
+
+        ct.ThrowIfCancellationRequested();
+
+        var aligned = reg.TransformedSource;
+        var density = PointCloudQualityAnalyzer.Analyze(aligned, refCloud, request.OcclusionRadius, request.MinDensityRatio);
+        var deviation = refMesh is not null && !refMesh.IsEmpty
+            ? CadDeviationAnalyzer.CompareToMesh(aligned, refMesh, request.Tolerance, request.MaxHeatmapPoints, request.ColorScale)
+            : CadDeviationAnalyzer.CompareToPointCloud(aligned, refCloud, request.Tolerance, request.MaxHeatmapPoints, request.ColorScale);
+
+        var uncertainty = ThreeDUncertaintyAndCalibration.Propagate3DUncertainty(
+            request.SensorNoiseSigma,
+            reg.Rmse,
+            reg.InlierCount,
+            request.CalibrationTranslationRms,
+            request.CalibrationRotationRmsDeg,
+            request.LeverArm,
+            coverageFactor: request.CoverageFactor,
+            unit: request.Unit);
+
+        var passed = deviation.Passed && density.IsDensityAdequate;
+        var reasonCode = passed ? "ok" : !deviation.Passed ? "tolerance_exceeded" : "low_pointcloud_density";
+        var reason = passed
+            ? "3D point cloud comparison passed."
+            : !deviation.Passed
+                ? $"Max surface deviation {deviation.MaxDeviation:0.####} exceeds tolerance {request.Tolerance:0.####}."
+                : $"Point cloud density/coverage inadequate (occlusionRatio={density.OcclusionCoverageRatio:0.###}).";
+
+        return new PointCloudCompare3DResponse(
+            Found: true,
+            Passed: passed,
+            FailureCategory: null,
+            ReasonCode: reasonCode,
+            Reason: reason,
+            SourcePointCount: measuredCloud.Count,
+            ReferencePointCount: refCloud.Count,
+            RegistrationQualityScore: reg.RegistrationQualityScore,
+            RegistrationRmse: reg.Rmse,
+            RegistrationInlierRatio: reg.InlierRatio,
+            RegistrationInlierCount: reg.InlierCount,
+            RegistrationConverged: reg.Converged,
+            RegistrationIterations: reg.Iterations,
+            RegistrationTransform4x4: reg.Transform4x4,
+            MaxDeviation: deviation.MaxDeviation,
+            MeanDeviation: deviation.MeanDeviation,
+            MeanAbsDeviation: deviation.MeanAbsDeviation,
+            StdDeviation: deviation.StdDeviation,
+            PassRate: deviation.PassRate,
+            OutOfToleranceCount: deviation.OutOfToleranceCount,
+            OcclusionCoverageRatio: density.OcclusionCoverageRatio,
+            IsDensityAdequate: density.IsDensityAdequate,
+            MeanNearestNeighborSpacing: density.MeanNearestNeighborSpacing,
+            LowDensityRatio: density.LowDensityRatio,
+            OcclusionRegionCount: density.OcclusionRegions.Count,
+            AnomalyRegionCount: deviation.AnomalyRegions.Count,
+            CombinedStandardUncertainty: uncertainty.CombinedStandardUncertainty,
+            ExpandedUncertainty: uncertainty.ExpandedUncertainty,
+            UncertaintyKind: uncertainty.UncertaintyKind,
+            DensityReportJson: System.Text.Json.JsonSerializer.Serialize(density),
+            OcclusionRegionsJson: System.Text.Json.JsonSerializer.Serialize(density.OcclusionRegions),
+            AnomalyRegionsJson: System.Text.Json.JsonSerializer.Serialize(deviation.AnomalyRegions),
+            HeatmapJson: System.Text.Json.JsonSerializer.Serialize(deviation.Heatmap),
+            UncertaintyReportJson: System.Text.Json.JsonSerializer.Serialize(uncertainty));
+    }
+
+    public CalibrationQualityReport3DResult BuildHandEyeQualityReport(CalibrationQualityReport3DInput input)
+    {
+        var report = ThreeDUncertaintyAndCalibration.BuildHandEyeQualityReport(
+            input.TranslationRms,
+            input.RotationRmsDeg,
+            input.MaxTranslationError,
+            input.MaxRotationErrorDeg,
+            input.RobotTranslationSpan,
+            input.UsedSampleCount,
+            input.RejectedSampleCount,
+            input.CrossCheckTranslationDelta,
+            input.CrossCheckAngleDeltaDeg,
+            input.UnitWarning);
+        return new CalibrationQualityReport3DResult(
+            report.QualityScore,
+            report.Grade,
+            report.IsProductionReady,
+            System.Text.Json.JsonSerializer.Serialize(report));
+    }
+
+    private static PointCloudCompare3DResponse EmptyCompareResponse(
+        string failureCategory,
+        string reasonCode,
+        string reason,
+        string unit,
+        double[] identity) =>
+        new(false, false, failureCategory, reasonCode, reason, 0, 0, 0, 0, 0, 0, false, 0, identity,
+            0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, "NotAvailable", "{}", "[]", "[]", "{}", "{}");
+
     private static double[] RodriguesOf(double[] pose)
     {
         using var rotation = new Mat(3, 3, MatType.CV_64FC1);

@@ -121,3 +121,42 @@ public static class PluginSandbox
 
     internal static void Reset() => Volatile.Write(ref _current, null);
 }
+
+/// <summary>
+/// 插件程序集签名与白名单策略：默认拒绝加载未签名且不在受信任 SHA-256 白名单中的程序集。
+/// </summary>
+public static class PluginSignaturePolicy
+{
+    public static string? ValidateAssemblyTrust(
+        string assemblyPath,
+        bool requireSigned = true,
+        IReadOnlySet<string>? allowlistedSha256 = null,
+        IReadOnlySet<string>? trustedThumbprints = null)
+    {
+        if (string.IsNullOrWhiteSpace(assemblyPath) || !File.Exists(assemblyPath))
+            return $"Plugin assembly '{assemblyPath}' does not exist.";
+
+        var bytes = File.ReadAllBytes(assemblyPath);
+        var sha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes));
+        if (allowlistedSha256 is not null && allowlistedSha256.Contains(sha256))
+            return null;
+
+        if (!requireSigned)
+            return null;
+
+        try
+        {
+#pragma warning disable SYSLIB0057 // X509Certificate.CreateFromSignedFile used for cross-platform Authenticode signature presence check
+            using var cert = System.Security.Cryptography.X509Certificates.X509Certificate.CreateFromSignedFile(assemblyPath);
+            using var cert2 = new System.Security.Cryptography.X509Certificates.X509Certificate2(cert);
+#pragma warning restore SYSLIB0057
+            if (trustedThumbprints is { Count: > 0 } && !trustedThumbprints.Contains(cert2.Thumbprint))
+                return $"Plugin assembly '{Path.GetFileName(assemblyPath)}' signer thumbprint '{cert2.Thumbprint}' is not in the trusted publisher allowlist.";
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return $"Unsigned or untrusted plugin assembly '{Path.GetFileName(assemblyPath)}' rejected by default policy: {ex.Message}";
+        }
+    }
+}

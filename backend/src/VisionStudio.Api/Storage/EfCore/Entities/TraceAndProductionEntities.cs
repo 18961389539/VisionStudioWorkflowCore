@@ -44,6 +44,24 @@ public sealed class RunTraceEntity
     public string StorageTier { get; set; } = "Hot";
     public DateTimeOffset? ArchivedAt { get; set; }
     public string? ArchiveLocation { get; set; }
+    public string? PreviewSha256 { get; set; }
+    public string? ReplaySha256 { get; set; }
+    public string? ReplayFrameSetManifestSha256 { get; set; }
+    public string? RecordSha256 { get; set; }
+}
+
+public sealed class TraceDeletionAuditEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string RunId { get; set; } = string.Empty;
+    public DateTimeOffset StartedAt { get; set; }
+    public string Disposition { get; set; } = string.Empty;
+    public string PreviousTier { get; set; } = "Hot";
+    public DateTimeOffset DeletedAt { get; set; }
+    public string Reason { get; set; } = string.Empty;
+    public string? DeletedBy { get; set; }
+    public string? RecordSha256 { get; set; }
+    public long ArtifactBytesFreed { get; set; }
 }
 
 public sealed class RunNodeObservationEntity
@@ -163,4 +181,18 @@ public sealed class OperatorHandoffNoteEntity
     public string? Shift { get; set; }
     public string CreatedBy { get; set; } = string.Empty;
     public DateTimeOffset CreatedAt { get; set; }
+}
+
+public sealed class TraceFileIndexEntity
+{
+    public string Id { get; set; } = string.Empty;
+    public string RunId { get; set; } = string.Empty;
+    public string RelativePath { get; set; } = string.Empty;
+    public string? ContentHash { get; set; }
+    public long Size { get; set; }
+    public string MediaType { get; set; } = string.Empty;
+    public string RetentionTier { get; set; } = "Hot";
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public DateTimeOffset? DeletedAt { get; set; }
 }

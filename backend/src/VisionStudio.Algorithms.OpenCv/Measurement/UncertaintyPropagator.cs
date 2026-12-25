@@ -407,4 +407,113 @@ public static class UncertaintyPropagator
                 throw new ArgumentException($"{name} matrix is not positive semi-definite (min eigenvalue ~ {a[i, i]}).");
         }
     }
+
+    public static double CoverageFactorForLevel(double confidenceLevel = 0.95)
+    {
+        if (!double.IsFinite(confidenceLevel) || confidenceLevel <= 0 || confidenceLevel >= 1)
+            throw new ArgumentOutOfRangeException(nameof(confidenceLevel), "Confidence level must be in (0, 1).");
+
+        if (Math.Abs(confidenceLevel - 0.95) < 1e-9) return 1.959963984540054;
+        if (Math.Abs(confidenceLevel - 0.99) < 1e-9) return 2.5758293035489004;
+        if (Math.Abs(confidenceLevel - 0.90) < 1e-9) return 1.6448536269514722;
+        if (Math.Abs(confidenceLevel - 0.6827) < 1e-4) return 1.0;
+
+        // Peter J. Acklam's inverse normal CDF approximation for p = 0.5 + confidenceLevel / 2
+        var p = 0.5 + 0.5 * confidenceLevel;
+        const double a1 = -3.969683028665376e+01, a2 = 2.209460984245205e+02, a3 = -2.759285104469687e+02;
+        const double a4 = 1.383577518672690e+02, a5 = -3.066479806614716e+01, a6 = 2.506628277459239e+00;
+        const double b1 = -5.447609879822406e+01, b2 = 1.615858368580409e+02, b3 = -1.556989798598866e+02;
+        const double b4 = 6.680131188771972e+01, b5 = -1.328068155288572e+01;
+        const double c1 = -7.784894002430293e-03, c2 = -3.223964580411365e-01, c3 = -2.400758277161838e+00;
+        const double c4 = -2.549732539343734e+00, c5 = 4.374664141464968e+00, c6 = 2.938163982698783e+00;
+        const double d1 = 7.784695709041462e-03, d2 = 3.224671290700398e-01, d3 = 2.445134137142996e+00, d4 = 3.754408661907416e+00;
+        const double pHigh = 1.0 - 0.02425;
+
+        double q, r;
+        if (p <= pHigh)
+        {
+            q = p - 0.5;
+            r = q * q;
+            return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q /
+                   (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1.0);
+        }
+        q = Math.Sqrt(-2.0 * Math.Log(1.0 - p));
+        return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
+               ((((d1 * q + d2) * q + d3) * q + d4) * q + 1.0);
+    }
+
+    public static (double Lower, double Upper, double Level, double CoverageFactor) ComputeConfidenceInterval(
+        double value,
+        double standardUncertainty,
+        double confidenceLevel = 0.95)
+    {
+        if (!double.IsFinite(value) || !double.IsFinite(standardUncertainty) || standardUncertainty < 0)
+            throw new ArgumentException("value and standardUncertainty must be finite with standardUncertainty >= 0.");
+        var k = CoverageFactorForLevel(confidenceLevel);
+        var expanded = k * standardUncertainty;
+        return (value - expanded, value + expanded, confidenceLevel, k);
+    }
+
+    public static UncertaintyPropagationResult PropagateWidthUncertainty(
+        double firstPosition,
+        double firstUncertainty,
+        double secondPosition,
+        double secondUncertainty,
+        double correlation = 0.0,
+        double confidenceLevel = 0.95,
+        string targetUnit = "px")
+    {
+        var k = CoverageFactorForLevel(confidenceLevel);
+        var corr = double.IsFinite(correlation) ? Math.Clamp(correlation, -0.9999, 0.9999) : 0.0;
+        double[,]? corrMatrix = Math.Abs(corr) > 1e-9 ? new[,] { { 1.0, corr }, { corr, 1.0 } } : null;
+        return Propagate(
+            values: [secondPosition, firstPosition],
+            standardUncertainties: [Math.Max(0, secondUncertainty), Math.Max(0, firstUncertainty)],
+            model: UncertaintyModelKind.Subtract,
+            targetUnit: targetUnit,
+            sourceIds: ["edge2", "edge1"],
+            correlationMatrix: corrMatrix,
+            independent: corrMatrix is null,
+            coverageFactor: k,
+            residualOnlyEstimate: true);
+    }
+
+    public static UncertaintyPropagationResult PropagateArrayMeanUncertainty(
+        IReadOnlyList<double> stationWidths,
+        IReadOnlyList<double> stationUncertainties,
+        double confidenceLevel = 0.95,
+        string targetUnit = "px")
+    {
+        if (stationWidths.Count == 0 || stationWidths.Count != stationUncertainties.Count)
+            throw new ArgumentException("stationWidths and stationUncertainties must be non-empty and match in length.");
+        var k = CoverageFactorForLevel(confidenceLevel);
+        var n = stationWidths.Count;
+        var weights = Enumerable.Repeat(1.0 / n, n).ToArray();
+        var sources = Enumerable.Range(0, n).Select(i => $"caliper_{i}").ToArray();
+        var propagated = Propagate(
+            values: stationWidths,
+            standardUncertainties: stationUncertainties.Select(u => Math.Max(0, u)).ToArray(),
+            model: UncertaintyModelKind.Linear,
+            targetUnit: targetUnit,
+            sourceIds: sources,
+            independent: true,
+            coverageFactor: k,
+            linearWeights: weights,
+            residualOnlyEstimate: true);
+
+        if (n <= 1) return propagated;
+
+        var mean = propagated.Value;
+        var sampleVar = stationWidths.Sum(w => (w - mean) * (w - mean)) / (n - 1);
+        var typeA = Math.Sqrt(sampleVar / n);
+        var combined = Math.Sqrt(propagated.CombinedStandardUncertainty * propagated.CombinedStandardUncertainty + typeA * typeA);
+        var expanded = k * combined;
+        return propagated with
+        {
+            CombinedStandardUncertainty = combined,
+            ExpandedUncertainty = expanded,
+            LowerBound = mean - expanded,
+            UpperBound = mean + expanded
+        };
+    }
 }

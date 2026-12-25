@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
 import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DeploymentCheckItem, DeploymentCheckStatus, DeploymentPreflightReport, DiagnosticsSummary, FieldObservabilityReport, LogLevelConfiguration, LogLevelName, NodeSpanRecord, NodeSpanSnapshot, RollingLogFormat, RunCounterPersistenceStatus } from '../domain/types';
+import { normalizeFieldObservabilityReport, sumSignalValues } from '../domain/fieldObservability';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
-import { apiFetch, NO_TIMEOUT } from '../services/apiClient';
+import { apiFetch, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
 import { apiUrl, diagnostics } from '../services/endpoints';
 import { useSecurityAccount } from '../services/security';
@@ -46,7 +47,7 @@ function normalizeNodeSpans(raw: unknown): NodeSpanSnapshot | undefined {
 
 export default function DiagnosticsPanel({ open, onClose }: Props) {
   const { lang } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const { enabled: securityEnabled, user } = useSecurityAccount();
   const canDownloadBundle = !securityEnabled || user?.role === 'Administrator';
   const [assets, setAssets] = useState<AssetHealthSnapshot[]>([]);
@@ -74,6 +75,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
   const [logConfig, setLogConfig] = useState<LogLevelConfiguration>();
   const [logConfigBusy, setLogConfigBusy] = useState(false);
   const [fieldObs, setFieldObs] = useState<FieldObservabilityReport>();
+  const [fieldObservabilityError, setFieldObservabilityError] = useState<string>();
 
   const refresh = useCallback(async () => {
     try {
@@ -87,13 +89,37 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
         apiFetch(diagnostics.fieldObservability(20)).catch(() => undefined)
       ]);
       if (!a.ok || !e.ok || !s.ok) throw new Error('Diagnostics API unavailable');
-      setAssets(await a.json()); setEvents(await e.json()); setSummary(await s.json()); setError(undefined);
-      setCounters(c && c.ok ? await c.json() : undefined);
-      setSpans(n && n.ok ? normalizeNodeSpans(await n.json()) : undefined);
-      setLogConfig(ll && ll.ok ? await ll.json() : undefined);
-      setFieldObs(fo && fo.ok ? await fo.json() : undefined);
+      setAssets(await readJsonResponse<AssetHealthSnapshot[]>(a));
+      setEvents(await readJsonResponse<AssetEventEnvelope[]>(e));
+      setSummary(await readJsonResponse<DiagnosticsSummary>(s));
+      setError(undefined);
+      setCounters(c && c.ok ? await readJsonResponse<RunCounterPersistenceStatus>(c) : undefined);
+      setSpans(n && n.ok ? normalizeNodeSpans(await readJsonResponse<unknown>(n)) : undefined);
+      setLogConfig(ll && ll.ok ? await readJsonResponse<LogLevelConfiguration>(ll) : undefined);
+      if (fo && fo.ok) {
+        try {
+          const rawFieldObs = await readJsonResponse<unknown>(fo);
+          const report = normalizeFieldObservabilityReport(rawFieldObs);
+          if (!report) {
+            setFieldObs(undefined);
+            setFieldObservabilityError(text('现场观测数据格式无效', 'Invalid field observability payload'));
+          } else {
+            setFieldObs(report);
+            setFieldObservabilityError(undefined);
+          }
+        } catch {
+          setFieldObs(undefined);
+          setFieldObservabilityError(text('现场观测数据格式无效', 'Invalid field observability payload'));
+        }
+      } else if (fo) {
+        setFieldObs(undefined);
+        setFieldObservabilityError(text(`现场观测接口异常（HTTP ${fo.status}）`, `Field observability unavailable (HTTP ${fo.status})`));
+      } else {
+        setFieldObs(undefined);
+        setFieldObservabilityError(undefined);
+      }
     } catch (ex) { setError(ex instanceof Error ? ex.message : 'Diagnostics API unavailable'); }
-  }, []);
+  }, [text]);
 
   useEffect(() => {
     if (!open) return;
@@ -215,7 +241,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
         body: JSON.stringify(patch)
       });
       if (!response.ok) throw new Error(await responseErrorMessage(response, `日志配置更新失败（HTTP ${response.status}）`));
-      setLogConfig(await response.json());
+      setLogConfig(await readJsonResponse<LogLevelConfiguration>(response, { errorLabel: '日志配置更新失败' }));
     } catch (ex) {
       setBundleError(ex instanceof Error ? ex.message : '日志配置更新失败');
     } finally {
@@ -229,7 +255,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     try {
       const response = await apiFetch(diagnostics.deploymentPreflight(true));
       if (!response.ok) throw new Error(await responseErrorMessage(response, `部署前置检查失败（HTTP ${response.status}）`));
-      setPreflight(await response.json());
+      setPreflight(await readJsonResponse<DeploymentPreflightReport>(response, { errorLabel: '部署前置检查失败' }));
     } catch (ex) {
       setPreflightError(ex instanceof Error ? ex.message : '部署前置检查接口不可用');
     } finally {
@@ -388,6 +414,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     </Space>
     {bundleError && <Alert type="error" showIcon title={text('诊断包导出失败', 'Diagnostic bundle export failed')} description={bundleError} style={{ marginBottom: 12 }} />}
     {error && <Alert type="warning" showIcon title={error} style={{ marginBottom: 12 }} />}
+    {fieldObservabilityError && <Alert type="warning" showIcon title={fieldObservabilityError} style={{ marginBottom: 12 }} />}
     {summary?.staleProviders && summary.staleProviders.length > 0 && (
       <Alert
         type="warning"
@@ -407,26 +434,26 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     )}
 
     <div className="diagnostics-summary">
-      <Statistic title="资产总数" value={summary?.total ?? assets.length} />
-      <Statistic title="正常" value={summary?.healthy ?? assets.filter(x => x.level === 'Healthy').length} />
-      <Statistic title="降级" value={summary?.degraded ?? assets.filter(x => x.level === 'Degraded').length} />
-      <Statistic title="故障" value={summary?.faulted ?? assets.filter(x => x.level === 'Faulted').length} />
-      <Statistic title="离线" value={summary?.offline ?? assets.filter(x => x.level === 'Offline').length} />
-      {fieldObs && (
+      <Statistic title={text('资产总数', 'Total Assets')} value={summary?.total ?? assets.length} />
+      <Statistic title={text('正常', 'Healthy')} value={summary?.healthy ?? assets.filter(x => x.level === 'Healthy').length} />
+      <Statistic title={text('降级', 'Degraded')} value={summary?.degraded ?? assets.filter(x => x.level === 'Degraded').length} />
+      <Statistic title={text('故障', 'Faulted')} value={summary?.faulted ?? assets.filter(x => x.level === 'Faulted').length} />
+      <Statistic title={text('离线', 'Offline')} value={summary?.offline ?? assets.filter(x => x.level === 'Offline').length} />
+      {fieldObs?.resources && fieldObs?.quality && fieldObs?.signals && (
         <>
           <Statistic title={text('CPU 使用率', 'CPU %')} value={`${(fieldObs.resources.cpuUsagePercent ?? 0).toFixed(1)}%`} />
-          <Statistic title={text('内存 (MB)', 'Memory (MB)')} value={Math.round(fieldObs.resources.memoryBytes / (1024 * 1024))} />
-          <Statistic title={text('误检 / 漏检', 'FP / FN')} value={`${fieldObs.quality.falsePositivesSinceStart} / ${fieldObs.quality.falseNegativesSinceStart ?? 0}`} />
-          <Statistic title={text('设备超时', 'Device Timeouts')} value={Object.values(fieldObs.signals.deviceTimeouts ?? {}).reduce((a, b) => a + b, 0)} />
-          <Statistic title={text('追溯失败', 'Trace Failures')} value={Object.values(fieldObs.signals.traceWriteFailures ?? {}).reduce((a, b) => a + b, 0)} />
-          <Statistic title={text('AI 操作', 'AI Ops')} value={Object.values(fieldObs.signals.aiOperations ?? {}).reduce((a, b) => a + b, 0)} />
+          <Statistic title={text('内存 (MB)', 'Memory (MB)')} value={Math.round((fieldObs.resources.memoryBytes ?? 0) / (1024 * 1024))} />
+          <Statistic title={text('误检 / 漏检', 'FP / FN')} value={`${fieldObs.quality.falsePositivesSinceStart ?? 0} / ${fieldObs.quality.falseNegativesSinceStart ?? 0}`} />
+          <Statistic title={text('设备超时', 'Device Timeouts')} value={sumSignalValues(fieldObs.signals.deviceTimeouts)} />
+          <Statistic title={text('追溯失败', 'Trace Failures')} value={sumSignalValues(fieldObs.signals.traceWriteFailures)} />
+          <Statistic title={text('AI 操作', 'AI Ops')} value={sumSignalValues(fieldObs.signals.aiOperations)} />
         </>
       )}
     </div>
 
     <div className="diagnostics-grid">
       <section>
-        <Typography.Title level={5}>资产健康状况</Typography.Title>
+        <Typography.Title level={5}>{text('资产健康状况', 'Asset Health')}</Typography.Title>
         <Table<AssetHealthSnapshot> size="small" pagination={false} rowKey={x => `${x.kind}:${x.id}`} dataSource={filteredAssets}
           columns={[
             { title: '类别', dataIndex: 'kind', width: 76, render: (v: string) => localizeStatus(v) },
@@ -439,7 +466,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
           ]} />
       </section>
       <section>
-        <Typography.Title level={5}>实时事件流</Typography.Title>
+        <Typography.Title level={5}>{text('实时事件流', 'Live Event Stream')}</Typography.Title>
         <Table<AssetEventEnvelope> size="small" pagination={{ pageSize: 12, size: 'small' }} rowKey="eventId" dataSource={filteredEvents}
           columns={[
             { title: '时间', width: 94, render: (_, x) => new Date(x.timestamp).toLocaleTimeString('zh-CN') },
@@ -492,7 +519,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
       destroyOnHidden
       footer={[
         <Button key="cancel" onClick={() => setFieldOpen(false)}>{text('取消', 'Cancel')}</Button>,
-        <Button key="export" type="primary" loading={fieldBusy} onClick={() => void downloadFieldPackage()}>导出 VisionStudio-Diagnostic.zip</Button>
+        <Button key="export" type="primary" loading={fieldBusy} onClick={() => void downloadFieldPackage()}>{text('导出 VisionStudio-Diagnostic.zip', 'Export VisionStudio-Diagnostic.zip')}</Button>
       ]}
     >
       <Space direction="vertical" size={12} style={{ width: '100%' }}>

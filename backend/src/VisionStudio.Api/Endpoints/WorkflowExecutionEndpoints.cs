@@ -12,11 +12,13 @@ public static class WorkflowExecutionEndpoints
 {
     public static IEndpointRouteBuilder MapWorkflowExecutionEndpoints(this IEndpointRouteBuilder app)
     {
-        app.MapPost("/api/compile", async (WorkflowDefinition workflow, VisionWorkflowCompiler compiler, WorkflowModuleExpander modules, CancellationToken ct) =>
+        app.MapPost("/api/compile", async (WorkflowDefinition workflow, HttpContext http, VisionWorkflowCompiler compiler, WorkflowModuleExpander modules, CommercialLicenseService license, CancellationToken ct) =>
         {
             try
             {
                 var expanded = await modules.ExpandAsync(workflow, ct);
+                var actor = http.User?.Identity?.Name ?? "engineer";
+                await license.EnforceWorkflowNodesAsync(expanded.Workflow.Nodes.Select(x => x.Type), expanded.Workflow.Nodes.Count, actor, ct);
                 var compiled = compiler.Compile(expanded.Workflow);
                 return Results.Ok(new WorkflowCompileResponse(
                     compiled.WorkflowCoreId,

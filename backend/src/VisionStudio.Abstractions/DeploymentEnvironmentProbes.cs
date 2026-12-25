@@ -650,7 +650,16 @@ public static class DeploymentEnvironmentProbes
             if (proc is null) return (false, string.Empty, $"Failed to start {fileName}");
             if (!proc.WaitForExit((int)timeout.TotalMilliseconds))
             {
-                try { proc.Kill(entireProcessTree: true); } catch { }
+                try
+                {
+                    proc.Kill(entireProcessTree: true);
+                }
+                catch (Exception ex)
+                {
+                    // 忽略原因：超时进程可能在调用 Kill 前已自行退出或无权限终止子进程；
+                    // 记录 TraceWarning 日志，允许继续执行且不重试，随后返回超时失败结果（降级状态）。
+                    System.Diagnostics.Trace.TraceWarning($"Best-effort process kill failed for '{fileName}': {ex.Message}");
+                }
                 return (false, string.Empty, $"{fileName} timed out.");
             }
             var stdout = proc.StandardOutput.ReadToEnd();

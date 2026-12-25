@@ -18,6 +18,7 @@ public static class AcceptanceExcelExporter
         var summary = new List<object[]>
         {
             new object[] { "类别", "项目", "值" },
+            new object[] { "项目信息", "报告类型", report.Project.ReportType },
             new object[] { "项目信息", "报告编号", report.Project.ReportId },
             new object[] { "项目信息", "项目名称", report.Project.ProjectName },
             new object[] { "项目信息", "客户名称", report.Project.CustomerName },
@@ -97,11 +98,36 @@ public static class AcceptanceExcelExporter
             new object[] { "验收日期", report.SignOff.AcceptanceDate }
         };
 
+        var nodesSheet = new List<object[]> { new object[] { "节点 ID", "名称", "类型", "参数数" } };
+        foreach (var n in report.NodeInventory ?? [])
+            nodesSheet.Add([n.NodeId, n.Name, n.Type, n.ParameterCount]);
+
+        var paramsSheet = new List<object[]> { new object[] { "参数目标", "值", "来源" } };
+        foreach (var p in report.ParameterInventory ?? [])
+            paramsSheet.Add([p.Target, p.ValueSummary, p.Source]);
+
+        var samplesSheet = new List<object[]> { new object[] { "样本 ID", "来源", "预期", "实测", "耗时 (ms)", "备注" } };
+        foreach (var s in report.TestSamples ?? [])
+            samplesSheet.Add([s.SampleId, s.Source, s.ExpectedDisposition ?? "-", s.ActualDisposition, s.DurationMs, s.Note ?? "-"]);
+
+        var measSheet = new List<object[]> { new object[] { "测量项", "单位", "名义值", "下公差", "上公差", "均值", "标准差", "Cpk", "等级" } };
+        foreach (var m in report.MeasurementResults ?? [])
+            measSheet.Add([m.MetricName, m.Unit, m.Nominal?.ToString("F4") ?? "-", m.LowerTol?.ToString("F4") ?? "-", m.UpperTol?.ToString("F4") ?? "-", m.Mean?.ToString("F4") ?? "-", m.StdDev?.ToString("F4") ?? "-", m.Cpk?.ToString("F2") ?? "-", m.Grade]);
+
+        var excSheet = new List<object[]> { new object[] { "来源", "代码", "级别", "消息", "时间", "状态" } };
+        foreach (var e in report.ExceptionRecords ?? [])
+            excSheet.Add([e.Source, e.Code, e.Severity, e.Message, e.OccurredAt.ToString("u", CultureInfo.InvariantCulture), e.Status]);
+
         return BuildWorkbook([
             ("Summary", summary),
             ("Hardware_Cal", hardware),
+            ("Nodes", nodesSheet),
+            ("Parameters", paramsSheet),
+            ("TestSamples", samplesSheet),
+            ("Measurements", measSheet),
             ("Defects", defects),
             ("Failures", failures),
+            ("Exceptions", excSheet),
             ("SignOff", signOff)
         ]);
     }
@@ -291,6 +317,49 @@ public static class AcceptanceHtmlReportBuilder
         if (report.FailureSamples.Count == 0)
             sb.Append("<tr><td colspan=\"4\">无失败样本记录</td></tr>");
         sb.Append("</tbody></table>");
+
+        if (report.NodeInventory is { Count: > 0 })
+        {
+            sb.Append("<h2>7. 节点清单</h2><table><thead><tr><th>节点 ID</th><th>名称</th><th>类型</th><th>参数数量</th></tr></thead><tbody>");
+            foreach (var n in report.NodeInventory)
+                sb.Append($"<tr><td>{H(n.NodeId)}</td><td>{H(n.Name)}</td><td>{H(n.Type)}</td><td>{n.ParameterCount}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
+
+        if (report.ParameterInventory is { Count: > 0 })
+        {
+            sb.Append("<h2>8. 参数清单</h2><table><thead><tr><th>参数目标</th><th>参数值</th><th>来源</th></tr></thead><tbody>");
+            foreach (var p in report.ParameterInventory.Take(100))
+                sb.Append($"<tr><td>{H(p.Target)}</td><td>{H(p.ValueSummary)}</td><td>{H(p.Source)}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
+
+        if (report.TestSamples is { Count: > 0 } || report.MeasurementResults is { Count: > 0 })
+        {
+            sb.Append("<h2>9. 测试样本与测量结果</h2>");
+            if (report.MeasurementResults is { Count: > 0 })
+            {
+                sb.Append("<table><thead><tr><th>测量项</th><th>单位</th><th>名义值</th><th>公差</th><th>均值</th><th>标准差</th><th>Cpk</th><th>等级</th></tr></thead><tbody>");
+                foreach (var m in report.MeasurementResults)
+                    sb.Append($"<tr><td>{H(m.MetricName)}</td><td>{H(m.Unit)}</td><td>{m.Nominal?.ToString("F4") ?? "-"}</td><td>[{m.LowerTol?.ToString("F4") ?? "-"}, {m.UpperTol?.ToString("F4") ?? "-"}]</td><td>{m.Mean?.ToString("F4") ?? "-"}</td><td>{m.StdDev?.ToString("F4") ?? "-"}</td><td>{m.Cpk?.ToString("F2") ?? "-"}</td><td>{H(m.Grade)}</td></tr>");
+                sb.Append("</tbody></table>");
+            }
+            if (report.TestSamples is { Count: > 0 })
+            {
+                sb.Append("<table><thead><tr><th>样本 ID</th><th>来源</th><th>实测判定</th><th>耗时 (ms)</th><th>备注</th></tr></thead><tbody>");
+                foreach (var s in report.TestSamples.Take(30))
+                    sb.Append($"<tr><td>{H(s.SampleId)}</td><td>{H(s.Source)}</td><td>{H(s.ActualDisposition)}</td><td>{s.DurationMs:F1}</td><td>{H(s.Note ?? "-")}</td></tr>");
+                sb.Append("</tbody></table>");
+            }
+        }
+
+        if (report.ExceptionRecords is { Count: > 0 })
+        {
+            sb.Append("<h2>10. 异常与告警记录</h2><table><thead><tr><th>来源</th><th>代码</th><th>级别</th><th>消息</th><th>时间</th><th>状态</th></tr></thead><tbody>");
+            foreach (var e in report.ExceptionRecords.Take(30))
+                sb.Append($"<tr><td>{H(e.Source)}</td><td>{H(e.Code)}</td><td>{H(e.Severity)}</td><td>{H(e.Message)}</td><td>{e.OccurredAt:yyyy-MM-dd HH:mm:ss}</td><td>{H(e.Status)}</td></tr>");
+            sb.Append("</tbody></table>");
+        }
 
         sb.Append("<div class=\"sign-page\">");
         sb.Append("<h1>客户验收结论与签字页</h1>");

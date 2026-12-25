@@ -102,11 +102,6 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
             ctx.fail(f"Contract endpoint is not mapped in endpoint modules: {pair[0].upper()} {pair[1]}")
     ctx.ok(f"API contract endpoints: {len(seen_contract)}")
 
-    route_pairs = re.findall(r'\.Map(Get|Post|Put|Delete|Patch)\("([^"]+)"', endpoint_sources)
-    normalized_routes = [(method.lower(), path) for method, path in route_pairs]
-    actual_routes = set(normalized_routes)
-    # 重复检测必须计入 MapGroup 前缀：不同路由组各自 MapGet("/") 是合法映射，
-    # 只按裸路径比较会产生假阳性（如 /api/acceptance-reports 与 /api/failure-analysis）。
     grouped_routes: list[tuple[str, str]] = []
     for p in (ctx.root / "backend/src/VisionStudio.Api/Endpoints").glob("*.cs"):
         source = p.read_text(encoding="utf-8")
@@ -118,6 +113,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     if len(grouped_routes) != len(set(grouped_routes)):
         duplicates = sorted({x for x in grouped_routes if grouped_routes.count(x) > 1})
         ctx.fail(f"Duplicate endpoint mappings: {duplicates}")
+    actual_routes = set(grouped_routes)
 
     inventory = json.loads(ctx.read_safe("contracts/api-route-inventory.json"))
     if inventory.get("version") != "v0.63":
@@ -135,6 +131,14 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
         if added:
             parts.append("added=" + ", ".join(f"{m.upper()} {p}" for m, p in added))
         ctx.fail(f"Full route inventory drift detected: {'; '.join(parts)}")
+    required_meta_keys = ("authPolicy", "runtimeOnlyAllowed", "idempotent", "offlineAllowed")
+    missing_meta = [
+        f"{item.get('method', '').upper()} {item.get('path', '')}"
+        for item in inventory.get("routes", [])
+        if any(k not in item for k in required_meta_keys)
+    ]
+    if missing_meta:
+        ctx.fail(f"Route inventory entries missing metadata ({', '.join(required_meta_keys)}): {', '.join(missing_meta[:10])}")
     ctx.ok(f"Full endpoint inventory: {len(actual_routes)}")
 
     if len(program.splitlines()) > 80:

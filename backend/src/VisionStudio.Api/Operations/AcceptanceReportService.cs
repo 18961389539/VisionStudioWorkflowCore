@@ -27,7 +27,8 @@ public sealed record GenerateAcceptanceReportRequest(
     int? RecipeVersion = null,
     DateTimeOffset? From = null,
     DateTimeOffset? To = null,
-    bool RequireMetrologyStudy = false);
+    bool RequireMetrologyStudy = false,
+    string ReportType = "FAT");
 
 /// <summary>
 /// 客户验收报告生成服务：
@@ -47,6 +48,7 @@ public sealed class AcceptanceReportService
     private readonly LightControllerManager _lights;
     private readonly OpticalActuatorRegistry _actuators;
     private readonly FailureAnalysisCenterService _failureAnalysis;
+    private readonly AlarmStore? _alarms;
     private readonly string _storageDir;
 
     public AcceptanceReportService(
@@ -59,7 +61,8 @@ public sealed class AcceptanceReportService
         OpticalActuatorRegistry actuators,
         FailureAnalysisCenterService failureAnalysis,
         IWebHostEnvironment environment,
-        IConfiguration configuration)
+        IConfiguration configuration,
+        AlarmStore? alarms = null)
     {
         _traces = traces;
         _datasets = datasets;
@@ -69,6 +72,7 @@ public sealed class AcceptanceReportService
         _lights = lights;
         _actuators = actuators;
         _failureAnalysis = failureAnalysis;
+        _alarms = alarms;
         _storageDir = Path.Combine(VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration), "acceptance-reports");
         Directory.CreateDirectory(_storageDir);
         LoadExisting();
@@ -91,7 +95,10 @@ public sealed class AcceptanceReportService
         if (string.IsNullOrWhiteSpace(request.ProjectName) || string.IsNullOrWhiteSpace(request.EquipmentCode))
             throw new ApiValidationException("ProjectName and EquipmentCode are required.");
 
-        var reportId = $"FAT-{DateTimeOffset.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        var reportType = string.Equals(request.ReportType?.Trim(), "SAT", StringComparison.OrdinalIgnoreCase)
+            ? "SAT"
+            : "FAT";
+        var reportId = $"{reportType}-{DateTimeOffset.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
         var issues = new List<string>();
         var blockers = new List<string>();
         var requestedJobId = string.IsNullOrWhiteSpace(request.JobId) ? null : request.JobId.Trim();
@@ -123,6 +130,8 @@ public sealed class AcceptanceReportService
         string? workflowId = null;
         string? workflowHash = null;
         string? dependencyManifestHash = null;
+        var nodeInventory = new List<AcceptanceNodeItem>();
+        var parameterInventory = new List<AcceptanceParameterItem>();
         if (requestedJobId is null)
         {
             blockers.Add("未绑定配方/工单（JobId），无法确认发布版本、工作流哈希与依赖清单。");
@@ -157,6 +166,34 @@ public sealed class AcceptanceReportService
                     workflowHash = versionSnapshot.WorkflowHash;
                     if (string.IsNullOrWhiteSpace(workflowHash))
                         blockers.Add("配方版本缺少工作流哈希，不能作为可追溯验收证据。");
+
+                    foreach (var node in versionSnapshot.Workflow.Nodes)
+                    {
+                        nodeInventory.Add(new AcceptanceNodeItem(
+                            node.Id,
+                            node.Name ?? node.Id,
+                            node.Type,
+                            node.Parameters?.Count ?? 0));
+
+                        if (node.Parameters is not null)
+                        {
+                            foreach (var (pk, pv) in node.Parameters.Take(10))
+                            {
+                                var valStr = pv.ValueKind == JsonValueKind.String ? (pv.GetString() ?? "") : pv.ToString();
+                                if (valStr.Length > 120) valStr = valStr[..117] + "...";
+                                parameterInventory.Add(new AcceptanceParameterItem($"{node.Id}.{pk}", valStr, "Node"));
+                            }
+                        }
+                    }
+
+                    if (versionSnapshot.ParameterSnapshot is not null)
+                    {
+                        foreach (var (sk, sv) in versionSnapshot.ParameterSnapshot)
+                        {
+                            var valStr = sv.ValueKind == JsonValueKind.String ? (sv.GetString() ?? "") : sv.ToString();
+                            parameterInventory.Add(new AcceptanceParameterItem(sk, valStr, "RecipeSnapshot"));
+                        }
+                    }
                 }
 
                 if (job.PublishedVersion is null)
@@ -333,6 +370,7 @@ public sealed class AcceptanceReportService
         }
 
         // 5. Metrology repeatability study
+        var measurementResults = new List<AcceptanceMeasurementItem>();
         var metrologyMatched = false;
         var repeatability = new AcceptanceRepeatabilityInfo(
             StudyId: null,
@@ -393,6 +431,17 @@ public sealed class AcceptanceReportService
                     blockers.Add("已要求 MSA/重复性研究，但所关联研究未达到 Pass 且 AccuracyClaim=Assessed。");
                 else if (!valid)
                     issues.Add("所关联计量研究不是有效的 Pass/Assessed 证据，本报告不宣称重复精度通过。");
+
+                measurementResults.Add(new AcceptanceMeasurementItem(
+                    MetricName: study.Name,
+                    Unit: study.Statistics.Unit ?? "mm",
+                    Nominal: null,
+                    LowerTol: study.Tolerance.HasValue ? -study.Tolerance.Value / 2.0 : null,
+                    UpperTol: study.Tolerance.HasValue ? study.Tolerance.Value / 2.0 : null,
+                    Mean: study.Statistics.Mean,
+                    StdDev: study.Statistics.StandardDeviation,
+                    Cpk: study.Statistics.Cpk,
+                    Grade: study.QualityGrade));
             }
             else
             {
@@ -425,11 +474,47 @@ public sealed class AcceptanceReportService
             Issues: distinctIssues,
             Blockers: distinctBlockers);
 
+        var testSamples = recentTraces.Take(50).Select(t => new AcceptanceTestSampleItem(
+            SampleId: t.RunId,
+            Source: t.Source,
+            ExpectedDisposition: null,
+            ActualDisposition: t.Disposition,
+            DurationMs: t.TotalDurationMs,
+            Note: t.Error)).ToArray();
+
+        var exceptionRecords = new List<AcceptanceExceptionRecord>();
+        if (_alarms is not null)
+        {
+            var alarmPage = await _alarms.ListAsync(activeOnly: false, skip: 0, take: 50, ct);
+            foreach (var al in alarmPage.Items)
+            {
+                if (from.HasValue && al.RaisedAt < from.Value) continue;
+                if (to.HasValue && al.RaisedAt > to.Value) continue;
+                exceptionRecords.Add(new AcceptanceExceptionRecord(
+                    al.Source,
+                    al.Code,
+                    al.Severity.ToString(),
+                    al.Message,
+                    al.RaisedAt,
+                    al.RecoveredAt.HasValue ? "Recovered" : al.AcknowledgedAt.HasValue ? "Acknowledged" : "Active"));
+            }
+        }
+        foreach (var errTrace in recentTraces.Where(t => !string.IsNullOrWhiteSpace(t.Error)).Take(20))
+        {
+            exceptionRecords.Add(new AcceptanceExceptionRecord(
+                errTrace.Source,
+                errTrace.ErrorCode ?? "TRACE_ERROR",
+                "Error",
+                errTrace.Error!,
+                errTrace.StartedAt,
+                errTrace.ExecutionStatus));
+        }
+
         var report = new AcceptanceReport(
             Project: new AcceptanceProjectInfo(
                 reportId, request.ProjectName.Trim(), request.CustomerName.Trim(),
                 request.EquipmentCode.Trim(), request.StationId, request.LineName,
-                preparedBy, DateTimeOffset.UtcNow),
+                preparedBy, DateTimeOffset.UtcNow, reportType),
             Hardware: new AcceptanceHardwareConfig(cams, lights, optics),
             Versions: versions,
             Calibrations: [],
@@ -440,7 +525,12 @@ public sealed class AcceptanceReportService
             Stability: stability,
             FailureSamples: failureSamples,
             SignOff: signOff,
-            Evidence: evidence);
+            Evidence: evidence,
+            NodeInventory: nodeInventory,
+            ParameterInventory: parameterInventory,
+            TestSamples: testSamples,
+            MeasurementResults: measurementResults,
+            ExceptionRecords: exceptionRecords);
 
         _reports[reportId] = report;
         await PersistAsync(report, ct);

@@ -204,7 +204,7 @@ export default function AiInvestigationTab({ text, workflowId }: Props) {
           />
 
           <Typography.Text strong>{text('排查总结与建议', 'Narrative & Next Steps')}</Typography.Text>
-          <pre style={{ whiteSpace: 'pre-wrap', margin: 0, padding: 8, background: 'rgba(0,0,0,0.03)', borderRadius: 6 }}>{report.narrative}</pre>
+          <pre style={{ whiteSpace: 'pre-wrap', margin: 0, padding: 8, background: 'var(--vs-bg-subtle)', borderRadius: 6 }}>{report.narrative}</pre>
         </Space>}
       </Card>
     </Col>

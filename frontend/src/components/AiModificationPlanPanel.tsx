@@ -107,10 +107,7 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
 
   return <Space direction="vertical" style={{ width: '100%' }} size={12}>
     <Alert type="info" showIcon
-      title={text(
-        '安全边界：AI 默认仅生成修改计划与影响范围，不直接执行。高危操作（生产运行、删除数据、修改标定、判定阈值）强制要求二人审批；执行前自动创建工作流版本，执行后自动运行回归测试。',
-        'Safety boundary: AI only generates modification plans and impact scopes by default. High-risk actions require two-person approval, automatic pre-execution workflow versioning, and post-execution regression testing.'
-      )} />
+      title={text('安全边界：AI 默认仅生成修改计划与影响范围，不直接执行。高危操作（生产运行、删除数据、修改标定、判定阈值）强制要求二人审批；执行前自动创建工作流版本，执行后自动运行回归测试。', 'Safety boundary: AI only generates modification plans and impact scopes by default. High-risk actions require two-person approval, automatic pre-execution workflow versioning, and post-execution regression testing.')} />
     {error && <Alert type="error" showIcon message={error} />}
     {notice && <Alert type="success" showIcon message={notice} />}
 

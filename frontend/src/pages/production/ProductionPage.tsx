@@ -1,8 +1,14 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Space, Spin, Table, Tag, message } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiFetch, readJsonResponse } from '../../services/apiClient';
 import { alarms as alarmEndpoints, production, traces } from '../../services/endpoints';
+import {
+  getCachedStations,
+  loadStationsOnDemand,
+  validateStationId,
+  type StationSummary,
+} from '../../services/stationCatalog';
 import { useProductionActions } from '../../hooks/useProductionActions';
 import { useCriticalAlarmSound } from '../../hooks/useCriticalAlarmSound';
 import { useI18n } from '../../i18n/provider';
@@ -57,8 +63,8 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
-  const [activeStationId, setActiveStationId] = useState<string | undefined>(stationId);
-  const [stations, setStations] = useState<Array<{ id: string; name: string }>>([]);
+  const [activeStationId, setActiveStationId] = useState<string | undefined>(() => validateStationId(stationId));
+  const [stations, setStations] = useState<StationSummary[]>(() => getCachedStations());
   const { snapshot, error, stale: networkStale, lastUpdatedAt, paused, setPaused, refresh } = useProductionConsole(activeStationId);
   const { enabled: alarmSoundEnabled, toggle: toggleAlarmSound } = useCriticalAlarmSound(snapshot?.alarmSummary.criticalCount);
   const { busy, error: actionError, call } = useProductionActions(true, messageApi, refresh);
@@ -76,37 +82,14 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const [replayError, setReplayError] = useState<string>();
 
   useEffect(() => {
-    setActiveStationId(stationId);
+    setActiveStationId(validateStationId(stationId));
   }, [stationId]);
 
-  useEffect(() => {
-    const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await apiFetch(production.stations, { signal: controller.signal });
-        if (!response.ok) return;
-        const data: unknown = await response.json();
-        const rawList = Array.isArray(data)
-          ? data
-          : (typeof data === 'object' && data !== null && Array.isArray((data as { stations?: unknown }).stations))
-            ? (data as { stations: unknown[] }).stations
-            : [];
-        const parsed = rawList.flatMap((item): Array<{ id: string; name: string }> => {
-          if (typeof item !== 'object' || item === null) return [];
-          const record = item as { id?: unknown; stationId?: unknown; name?: unknown };
-          const id = typeof record.stationId === 'string' ? record.stationId
-            : typeof record.id === 'string' ? record.id : undefined;
-          if (!id) return [];
-          const name = typeof record.name === 'string' && record.name.trim() ? record.name : id;
-          return [{ id, name }];
-        });
-        if (!controller.signal.aborted && parsed.length > 0) setStations(parsed);
-      } catch {
-        // 工位列表不可用时保持当前单工位视图
-      }
-    })();
-    return () => controller.abort();
-  }, []);
+  const ensureStationsLoaded = useCallback(async () => {
+    if (kiosk) return;
+    const parsed = await loadStationsOnDemand();
+    if (parsed.length > 0) setStations(parsed);
+  }, [kiosk]);
 
   const scopedId = activeStationId && activeStationId.toLowerCase() !== 'default' ? activeStationId : undefined;
   const actionUrls = {
@@ -287,13 +270,24 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       <div className="production-status-bar">
         <div className="production-status-item">
           <span>{text('当前工位', 'Station')}</span>
-          {!kiosk && stations.length > 1
-            ? <Select size="small" value={currentStationId} style={{ minWidth: 120 }}
-              options={stations.map((s) => ({ value: s.id, label: s.name }))}
+          {!kiosk
+            ? <Select
+              size="small"
+              aria-label={text('当前工位', 'Station')}
+              value={currentStationId}
+              style={{ minWidth: 120 }}
+              options={stations.length > 0
+                ? stations.map((s) => ({ value: s.id, label: s.name }))
+                : [{ value: currentStationId, label: currentStationId }]}
+              onOpenChange={(isOpen) => {
+                if (isOpen) void ensureStationsLoaded();
+              }}
               onChange={(next) => {
+                const valid = validateStationId(next);
+                if (!valid) return;
                 setFrozenFrame(null);
                 setSelectedNodeId(null);
-                setActiveStationId(next);
+                setActiveStationId(valid);
               }} />
             : <strong>{stations.find((s) => s.id === currentStationId)?.name ?? currentStationId}</strong>}
         </div>

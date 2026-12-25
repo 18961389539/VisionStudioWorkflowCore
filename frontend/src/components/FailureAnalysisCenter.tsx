@@ -59,7 +59,7 @@ type Props = {
 
 export default function FailureAnalysisCenter({ open = true, onClose, embedded = false }: Props) {
   const { lang, dateLocale } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const text = useCallback((zh: string, en: string) => (lang === 'en' ? en : zh), [lang]);
   const [messageApi, contextHolder] = message.useMessage();
 
   const [records, setRecords] = useState<FailureAnalysisRecord[]>([]);
@@ -89,11 +89,11 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
       setSelectedId((prev) => prev ?? list[0]?.report.analysisId);
       setDatasetId((prev) => prev ?? ds[0]?.id);
     } catch (err) {
-      setLoadError(err instanceof Error ? err.message : (lang === 'en' ? 'Failed to load failure analysis records' : '加载失败分析记录失败'));
+      setLoadError(err instanceof Error ? err.message : text('加载失败分析记录失败', 'Failed to load failure analysis records'));
     } finally {
       setLoading(false);
     }
-  }, [lang]);
+  }, [text]);
 
   useEffect(() => {
     if (open) void load();

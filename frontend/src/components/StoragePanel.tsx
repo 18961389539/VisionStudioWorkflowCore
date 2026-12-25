@@ -1,11 +1,22 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { Alert, Button, Modal, Popconfirm, Space, Statistic, Switch, Table, Tag, Typography, message } from 'antd';
-import type { SchemaMigrationStatus, StorageBackupDescriptor, StorageCapacityStatus, StorageRestoreResult } from '../domain/types';
+import type {
+  PostRestoreIntegrityReport,
+  SchemaMigrationStatus,
+  StorageBackupDescriptor,
+  StorageCapacityStatus,
+  StorageRestoreResult,
+  StorageTierBreakdown,
+  TraceArchiveDescriptor,
+  TraceArchiveVerificationReport,
+  TraceIntegrityBatchReport,
+  TraceStorageStatus,
+} from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { apiUrl, storage, workflows } from '../services/endpoints';
+import { apiUrl, storage, traces, workflows } from '../services/endpoints';
 
 const UpgradePreflightModal = lazy(() => import('./UpgradePreflightModal'));
 
@@ -31,7 +42,12 @@ export default function StoragePanel({ open, onClose }: Props) {
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [capacity, setCapacity] = useState<StorageCapacityStatus>();
   const [schema, setSchema] = useState<SchemaMigrationStatus>();
+  const [tierBreakdown, setTierBreakdown] = useState<StorageTierBreakdown>();
   const [backups, setBackups] = useState<StorageBackupDescriptor[]>([]);
+  const [archives, setArchives] = useState<TraceArchiveDescriptor[]>([]);
+  const [archiveChecks, setArchiveChecks] = useState<Record<string, TraceArchiveVerificationReport>>({});
+  const [integrityReport, setIntegrityReport] = useState<TraceIntegrityBatchReport>();
+  const [restoreIntegrity, setRestoreIntegrity] = useState<PostRestoreIntegrityReport>();
   const [includeArtifacts, setIncludeArtifacts] = useState(true);
   const [busy, setBusy] = useState<string>();
   const [error, setError] = useState<string>();
@@ -46,10 +62,20 @@ export default function StoragePanel({ open, onClose }: Props) {
     const capacityResponse = await apiFetch(apiUrl('storage/capacity'));
     if (capacityResponse.ok) setCapacity(await readJsonResponse<StorageCapacityStatus>(capacityResponse, { errorLabel: text('存储容量读取失败', 'Failed to read storage capacity') }));
 
-    const [schemaResponse, backupResponse] = await Promise.all([
-      apiFetch(apiUrl('storage/schema')), apiFetch(apiUrl('storage/backups'))
+    const [schemaResponse, backupResponse, statusResponse, archivesResponse] = await Promise.all([
+      apiFetch(apiUrl('storage/schema')),
+      apiFetch(apiUrl('storage/backups')),
+      apiFetch(storage.status),
+      apiFetch(traces.archives),
     ]);
     if (schemaResponse.ok) setSchema(await readJsonResponse<SchemaMigrationStatus>(schemaResponse, { errorLabel: text('存储架构读取失败', 'Failed to read storage schema') }));
+    if (statusResponse.ok) {
+      const st = await readJsonResponse<TraceStorageStatus & { tierBreakdown?: StorageTierBreakdown }>(statusResponse, { errorLabel: text('存储状态读取失败', 'Failed to read storage status') });
+      setTierBreakdown(st.tierBreakdown);
+    }
+    if (archivesResponse.ok) {
+      setArchives(await readJsonResponse<TraceArchiveDescriptor[]>(archivesResponse, { errorLabel: text('归档列表读取失败', 'Failed to read archives') }));
+    }
     if (backupResponse.ok) setBackups(await readJsonResponse<StorageBackupDescriptor[]>(backupResponse, { errorLabel: text('备份列表读取失败', 'Failed to read backup list') }));
     else if (backupResponse.status === 403) setError(t('storage.error.adminRequired'));
     else setError(await responseErrorMessage(backupResponse, `HTTP ${backupResponse.status}`));
@@ -116,11 +142,12 @@ export default function StoragePanel({ open, onClose }: Props) {
       onOk: async () => {
         setBusy(`restore:${backup.backupId}`);
         try {
-          const result = await apiJson<StorageRestoreResult>(apiUrl('storage/restore'), {
+          const result = await apiJson<StorageRestoreResult & { integrityReport?: PostRestoreIntegrityReport | null }>(apiUrl('storage/restore'), {
             method: 'POST', headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ backupId: backup.backupId, restoreArtifacts: backup.includesArtifacts }),
             errorLabel: t('storage.restoreFailed')
           });
+          setRestoreIntegrity(result.integrityReport ?? undefined);
           if (result.restartRecommended) {
             // R05：恢复成功后主机进入"待重启"门——业务请求会保持 503（restart_required），
             // 必须明确告知操作者并保留结果，而不是让面板在 503 上反复刷新却看不出原因。
@@ -137,6 +164,57 @@ export default function StoragePanel({ open, onClose }: Props) {
         finally { setBusy(undefined); }
       }
     });
+  };
+
+  const runTieringMigration = async () => {
+    setBusy('tiering');
+    try {
+      const res = await apiJson<{ movedToWarm: number; movedToCold: number; bytesMigrated: number; failed: number }>(storage.tieringRun, {
+        method: 'POST',
+        errorLabel: text('分层迁移失败', 'Tiering migration failed'),
+      });
+      messageApi.success(text(`分层迁移完成：Warm +${res.movedToWarm}，Cold +${res.movedToCold}（失败 ${res.failed}）`,
+        `Tiering complete: Warm +${res.movedToWarm}, Cold +${res.movedToCold} (failed ${res.failed})`));
+      await refresh();
+    } catch (e) { messageApi.error(e instanceof Error ? e.message : text('分层迁移失败', 'Tiering migration failed')); }
+    finally { setBusy(undefined); }
+  };
+
+  const runIntegrityVerification = async () => {
+    setBusy('integrity');
+    try {
+      const report = await apiJson<TraceIntegrityBatchReport>(traces.integrityVerify, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 500, scanOrphanArtifacts: true }),
+        errorLabel: text('数据完整性校验失败', 'Integrity verification failed'),
+      });
+      setIntegrityReport(report);
+      if (report.invalidCount === 0 && report.orphanArtifactCount === 0) {
+        messageApi.success(text(`已校验 ${report.checkedCount} 条记录，全部完整`, `Verified ${report.checkedCount} record(s), all valid`));
+      } else {
+        messageApi.warning(text(`校验完成：异常 ${report.invalidCount} 条，孤立文件 ${report.orphanArtifactCount} 个`,
+          `Verification finished: ${report.invalidCount} invalid, ${report.orphanArtifactCount} orphan file(s)`));
+      }
+    } catch (e) { messageApi.error(e instanceof Error ? e.message : text('数据完整性校验失败', 'Integrity verification failed')); }
+    finally { setBusy(undefined); }
+  };
+
+  const verifyArchive = async (archiveId: string) => {
+    setBusy(`verify-archive:${archiveId}`);
+    try {
+      const report = await apiJson<TraceArchiveVerificationReport>(traces.archiveVerify(archiveId), {
+        method: 'POST',
+        errorLabel: text('归档包校验失败', 'Archive verification failed'),
+      });
+      setArchiveChecks((prev) => ({ ...prev, [archiveId]: report }));
+      if (report.isValid) {
+        messageApi.success(text(`归档包 ${archiveId} 校验通过（${report.verifiedEntries} 项）`, `Archive ${archiveId} verified (${report.verifiedEntries} entries)`));
+      } else {
+        messageApi.error(text(`归档包 ${archiveId} 校验失败：${report.errors[0] ?? ''}`, `Archive ${archiveId} failed: ${report.errors[0] ?? ''}`));
+      }
+    } catch (e) { messageApi.error(e instanceof Error ? e.message : text('归档包校验失败', 'Archive verification failed')); }
+    finally { setBusy(undefined); }
   };
 
   const levelColor = capacity?.level === 'Critical' ? 'red' : capacity?.level === 'Warning' ? 'orange' : 'green';
@@ -219,6 +297,81 @@ export default function StoragePanel({ open, onClose }: Props) {
 
       <Typography.Text type="secondary">{text('备份包含 SQLite 元数据和可选的追溯预览文件。插件二进制文件和外部控制器程序通过运行时依赖清单进行漂移校验，不会复制到备份中。',
         'Backups contain SQLite metadata and optional trace previews. Plugin binaries and external controller programs are drift-checked through the runtime dependency manifest and are not copied into backups.')}</Typography.Text>
+
+      {restoreIntegrity && (
+        <Alert
+          type={restoreIntegrity.passed ? 'success' : 'error'}
+          showIcon
+          title={text('恢复后完整性检查报告', 'Post-Restore Integrity Report')}
+          description={text(
+            `SQLite=${restoreIntegrity.sqliteIntegrityCheck} · 外键=${restoreIntegrity.foreignKeyCheckPassed ? '通过' : '异常'} · 抽检运行=${restoreIntegrity.checkedTraces}（异常 ${restoreIntegrity.invalidTraces}）`,
+            `SQLite=${restoreIntegrity.sqliteIntegrityCheck} · FK=${restoreIntegrity.foreignKeyCheckPassed ? 'OK' : 'Failed'} · Traces=${restoreIntegrity.checkedTraces} (invalid ${restoreIntegrity.invalidTraces})`
+          )}
+        />
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+        <Typography.Title level={5} style={{ margin: 0 }}>{text('数据分层与完整性校验', 'Data Tiering & Integrity Verification')}</Typography.Title>
+        <Space>
+          <Button size="small" loading={busy === 'tiering'} onClick={() => void runTieringMigration()}>{text('执行分层迁移', 'Run tier migration')}</Button>
+          <Button size="small" type="primary" ghost loading={busy === 'integrity'} onClick={() => void runIntegrityVerification()}>{text('校验记录与图像关联', 'Verify trace integrity')}</Button>
+        </Space>
+      </div>
+
+      {tierBreakdown && (
+        <div className="trace-stats">
+          <Statistic title={text('热数据 (Hot)', 'Hot Tier')} value={tierBreakdown.hotCount} suffix={`(${mb(tierBreakdown.hotBytes)} MB)`} />
+          <Statistic title={text('温数据 (Warm)', 'Warm Tier')} value={tierBreakdown.warmCount} suffix={`(${mb(tierBreakdown.warmBytes)} MB)`} />
+          <Statistic title={text('冷数据 (Cold)', 'Cold Tier')} value={tierBreakdown.coldCount} suffix={`(${mb(tierBreakdown.coldBytes)} MB)`} />
+          <Statistic title={text('已清理 (Deleted)', 'Deleted Audit')} value={tierBreakdown.deletedCount} suffix={`(${mb(tierBreakdown.deletedArtifactBytesFreed)} MB)`} />
+        </div>
+      )}
+
+      {integrityReport && (
+        <Alert
+          type={integrityReport.invalidCount === 0 && integrityReport.orphanArtifactCount === 0 ? 'success' : 'warning'}
+          showIcon
+          title={text(
+            `完整性校验：已检 ${integrityReport.checkedCount} 条 · 通过 ${integrityReport.validCount} · 异常 ${integrityReport.invalidCount} · 孤立文件 ${integrityReport.orphanArtifactCount}`,
+            `Integrity Check: Checked ${integrityReport.checkedCount} · Valid ${integrityReport.validCount} · Invalid ${integrityReport.invalidCount} · Orphans ${integrityReport.orphanArtifactCount}`
+          )}
+          description={integrityReport.failedRuns.length > 0
+            ? integrityReport.failedRuns.slice(0, 3).map((r) => `${r.runId.slice(0, 12)}: ${r.issues.map((i) => i.code).join(', ')}`).join(' | ')
+            : undefined}
+        />
+      )}
+
+      {archives.length > 0 && (
+        <>
+          <Typography.Title level={5} style={{ margin: 0 }}>{text('追溯归档包 (.vsarchive)', 'Trace Archives (.vsarchive)')}</Typography.Title>
+          <Table size="small" rowKey="archiveId" dataSource={archives} pagination={{ pageSize: 4 }} columns={[
+            { title: text('归档 ID', 'Archive ID'), dataIndex: 'archiveId', render: (v: string) => <Typography.Text code>{v}</Typography.Text> },
+            { title: text('记录数', 'Traces'), dataIndex: 'traceCount', width: 80 },
+            { title: text('大小', 'Size'), dataIndex: 'archiveBytes', width: 90, render: (v: number) => `${mb(v)} MB` },
+            {
+              title: text('校验状态', 'Verification'),
+              width: 150,
+              render: (_: unknown, row: TraceArchiveDescriptor) => {
+                const chk = archiveChecks[row.archiveId];
+                if (!chk) return <Tag>{text('未校验', 'Unverified')}</Tag>;
+                return chk.isValid
+                  ? <Tag color="green">{text(`通过 (${chk.verifiedEntries})`, `Valid (${chk.verifiedEntries})`)}</Tag>
+                  : <Tag color="red">{text(`异常 (${chk.failedEntries})`, `Failed (${chk.failedEntries})`)}</Tag>;
+              }
+            },
+            {
+              title: text('操作', 'Actions'),
+              width: 150,
+              render: (_: unknown, row: TraceArchiveDescriptor) => (
+                <Space>
+                  <Button size="small" loading={busy === `verify-archive:${row.archiveId}`} onClick={() => void verifyArchive(row.archiveId)}>{text('校验', 'Verify')}</Button>
+                  <Button size="small" href={traces.archiveDownload(row.archiveId)}>{text('下载', 'Download')}</Button>
+                </Space>
+              )
+            }
+          ]} />
+        </>
+      )}
     </Space>
     <Suspense fallback={null}>
       {upgradeOpen && <UpgradePreflightModal open={upgradeOpen} onClose={() => setUpgradeOpen(false)} onMigrated={() => void refresh()} />}

@@ -76,6 +76,14 @@ public sealed class VisionStudioAuthenticationHandler(
         Response.StatusCode = status; Response.ContentType = "application/problem+json";
         var correlationId = RequestCorrelation.Get(Context);
         Response.Headers["X-Correlation-ID"] = correlationId;
-        await Response.WriteAsync(JsonSerializer.Serialize(new { type = $"https://httpstatuses.com/{status}", title, status, detail, code, correlationId }));
+        await Response.WriteAsync(JsonSerializer.Serialize(new
+        {
+            type = ApiExceptionHandler.ProblemTypeFor(status, code),
+            title,
+            status,
+            detail,
+            code,
+            correlationId
+        }));
     }
 }

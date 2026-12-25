@@ -363,7 +363,16 @@ public sealed class WorkflowStore
             }
             finally
             {
-                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+                try
+                {
+                    if (File.Exists(tempPath)) File.Delete(tempPath);
+                }
+                catch (Exception ex)
+                {
+                    // 忽略原因：临时文件可能已被移动或正被杀毒/索引进程短暂占用；
+                    // 记录 TraceWarning 日志，允许继续执行且不重试，主文件已完成原子替换无需降级。
+                    System.Diagnostics.Trace.TraceWarning($"Best-effort temp file cleanup failed for '{tempPath}': {ex.Message}");
+                }
             }
             return snapshot;
         }

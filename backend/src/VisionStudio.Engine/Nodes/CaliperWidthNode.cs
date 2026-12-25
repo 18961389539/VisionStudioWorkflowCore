@@ -40,8 +40,13 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
         if (lowerTolerance < 0 || upperTolerance < 0)
             throw new InvalidOperationException("Width tolerances must be non-negative; 0/0 disables the tolerance gate.");
         var toleranceEnabled = lowerTolerance > 0 || upperTolerance > 0;
-        var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any");
+        var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any", "auto");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth");
+        var suppressGlare = node.GetBool("suppressGlare", true);
+        var blurCompensation = node.GetBool("blurCompensation", true);
+        var confidenceLevel = SubpixelEdgeCore.RequireFiniteParameter(node, "confidenceLevel", 0.95);
+        if (confidenceLevel is <= 0 or >= 1)
+            throw new InvalidOperationException("measure.caliperWidth confidenceLevel must be within (0, 1).");
         var edgeFitMode = SubpixelEdgeCore.ChoiceParameter(node, "edgeFitMode", "legacy", "legacy", "independent", "jointesf", "auto");
         var edgeModel = node.GetString("edgeModel", "legacy").Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(edgeModel)) edgeModel = "legacy";
@@ -70,6 +75,10 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var (start, end, clamped, intersects) = SubpixelEdgeCore.ClampLine(search.Start, search.End, gray.Cols, gray.Rows);
             var line = intersects ? new VisionLine2D(start, end) : search;
             double[]? profile = null;
+            double[]? rawProfile = null;
+            SubpixelEdgeRefinement.GlareAnalysisResult? glare = null;
+            SubpixelEdgeRefinement.AutoPolarityResult? autoPolarity = null;
+            var effectivePolarity = polarity;
             var spacing = 1d;
             var measurement = !intersects
                 ? new JLVisionPairMeasurement.Result([], 0, "search-line-outside-image")
@@ -78,8 +87,14 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     : Measure();
             JLVisionPairMeasurement.Result Measure()
             {
-                profile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
-                return JLVisionPairMeasurement.Find(profile, spacing, polarity, threshold, cancellationToken);
+                rawProfile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
+                glare = suppressGlare
+                    ? SubpixelEdgeRefinement.SuppressGlare(rawProfile)
+                    : new SubpixelEdgeRefinement.GlareAnalysisResult(rawProfile, false, false, 0, 0, new bool[rawProfile.Length]);
+                profile = glare.SuppressedProfile;
+                autoPolarity = SubpixelEdgeRefinement.DetectPairPolarity(profile, threshold);
+                effectivePolarity = polarity == "auto" ? autoPolarity.Polarity : polarity;
+                return JLVisionPairMeasurement.Find(profile, spacing, effectivePolarity, threshold, cancellationToken);
             }
 
             // ROI 空洞会把剖面拆成多段：边缘对跨洞时“宽度”没有物理意义，必须拒绝。
@@ -268,8 +283,42 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
             outputs["edgeFitReason"] = VisionValue.String(edgeFitReason);
             outputs["found"] = VisionValue.Boolean(found);
 
+            var blurCompensated = false;
+            var widthBlurSigma = 0d;
+            double? widthConfidence = null;
+            double? widthQualityScore = null;
+            double? widthCiLow = null;
+            double? widthCiHigh = null;
+            double? finalWidthUncertainty = null;
+            var widthFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.None;
+            var widthQualityPassed = false;
+            var widthRequiresReview = true;
+
+            var detectedWidthPolarity = autoPolarity?.Polarity is { Length: > 0 } wp ? wp : effectivePolarity;
+            var widthPolarityConf = autoPolarity?.Confidence ?? 1.0;
+            outputs["detectedPolarity"] = VisionValue.String(detectedWidthPolarity);
+            outputs["polarityConfidence"] = VisionValue.Double(widthPolarityConf);
+            outputs["glareDetected"] = VisionValue.Boolean(glare?.HasGlare ?? false);
+            outputs["glareSaturatedRatio"] = VisionValue.Double(glare?.SaturatedRatio ?? 0.0);
+
             if (found)
             {
+                if (blurCompensation && edgeModel is "legacy" or "none" && edgeFitModeUsed != "jointESF" && profile is not null)
+                {
+                    var b1 = SubpixelEdgeRefinement.CompensateBlur(profile, selected.First / spacing, spacing);
+                    var b2 = SubpixelEdgeRefinement.CompensateBlur(profile, selected.Second / spacing, spacing);
+                    widthBlurSigma = Math.Max(b1.BlurSigma, b2.BlurSigma);
+                    if ((b1.Compensated || b2.Compensated) && b1.CompensatedPositionIndex < b2.CompensatedPositionIndex)
+                    {
+                        selected = selected with
+                        {
+                            First = b1.CompensatedPositionIndex * spacing,
+                            Second = b2.CompensatedPositionIndex * spacing
+                        };
+                        blurCompensated = true;
+                    }
+                }
+
                 var first = SubpixelEdgeCore.Locate(start, end, selected.First);
                 var second = SubpixelEdgeCore.Locate(start, end, selected.Second);
                 center = new VisionPoint2D((first.X + second.X) / 2, (first.Y + second.Y) / 2);
@@ -278,14 +327,67 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 outputs["center"] = VisionValue.Point(center.Value);
                 outputs["width"] = VisionValue.Double(selected.Width);
                 outputs["strength"] = VisionValue.Double(selected.Strength);
-                var firstQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing);
-                var secondQuality = CaliperAdvancedMath.EvaluateEdgeQuality(profile!, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing);
-                var widthUncertainty = jointWidthUncertainty ?? Math.Sqrt(firstQuality.PositionUncertaintyPx * firstQuality.PositionUncertaintyPx
-                    + secondQuality.PositionUncertaintyPx * secondQuality.PositionUncertaintyPx);
-                outputs["edge1Quality"] = VisionValue.Double(firstQuality.Score);
-                outputs["edge2Quality"] = VisionValue.Double(secondQuality.Score);
-                outputs["measurementQuality"] = VisionValue.Double(Math.Min(firstQuality.Score, secondQuality.Score));
+                var assessProfile = rawProfile ?? profile!;
+                var assess1 = SubpixelEdgeRefinement.AssessEdge(assessProfile, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing,
+                    double.IsFinite(edgeFitResidual) ? edgeFitResidual : double.NaN, glare: glare, minContrast: threshold);
+                var assess2 = SubpixelEdgeRefinement.AssessEdge(assessProfile, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing,
+                    double.IsFinite(edgeFitResidual) ? edgeFitResidual : double.NaN, glare: glare, minContrast: threshold);
+                widthBlurSigma = Math.Max(widthBlurSigma, Math.Max(assess1.BlurSigma, assess2.BlurSigma));
+
+                var propagated = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.PropagateWidthUncertainty(
+                    selected.First, assess1.PositionUncertaintyPx,
+                    selected.Second, assess2.PositionUncertaintyPx,
+                    positionCorrelation, confidenceLevel);
+                var widthUncertainty = jointWidthUncertainty.HasValue && double.IsFinite(jointWidthUncertainty.Value)
+                    ? Math.Max(jointWidthUncertainty.Value, propagated.CombinedStandardUncertainty)
+                    : propagated.CombinedStandardUncertainty;
+                finalWidthUncertainty = widthUncertainty;
+                var ci = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.ComputeConfidenceInterval(
+                    selected.Width, widthUncertainty, confidenceLevel);
+                widthCiLow = ci.Lower;
+                widthCiHigh = ci.Upper;
+
+                widthQualityScore = Math.Min(assess1.QualityScore, assess2.QualityScore);
+                var pairConfidence = Math.Min(assess1.Confidence, assess2.Confidence);
+                if (runnerUp is { } ru && Math.Abs(selected.Strength - ru.Strength) < 0.15 * selected.Strength)
+                    pairConfidence = Math.Min(pairConfidence, 0.55);
+                if (edgeFitDegraded || edgeModelDegraded)
+                    pairConfidence = Math.Min(pairConfidence, 0.45);
+                widthConfidence = pairConfidence;
+
+                if (assess1.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare
+                    || assess2.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare)
+                    widthFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+                else if (assess1.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive
+                    || assess2.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive)
+                    widthFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive;
+                else if (assess1.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast
+                    || assess2.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast
+                    || pairConfidence < 0.50)
+                    widthFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast;
+                else
+                    widthFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.None;
+
+                widthQualityPassed = widthFailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.None;
+                widthRequiresReview = !widthQualityPassed;
+
+                outputs["edge1Quality"] = VisionValue.Double(assess1.QualityScore);
+                outputs["edge2Quality"] = VisionValue.Double(assess2.QualityScore);
+                outputs["measurementQuality"] = VisionValue.Double(widthQualityScore.Value);
+                outputs["qualityScore"] = VisionValue.Double(widthQualityScore.Value);
+                outputs["confidence"] = VisionValue.Double(widthConfidence.Value);
                 outputs["widthUncertainty"] = VisionValue.Double(widthUncertainty);
+                outputs["uncertainty"] = VisionValue.Double(widthUncertainty);
+                outputs["confidenceIntervalLower"] = VisionValue.Double(ci.Lower);
+                outputs["confidenceIntervalUpper"] = VisionValue.Double(ci.Upper);
+                outputs["confidenceLevel"] = VisionValue.Double(ci.Level);
+                outputs["blurSigma"] = VisionValue.Double(widthBlurSigma);
+                outputs["blurCompensated"] = VisionValue.Boolean(blurCompensated);
+                outputs["qualityPassed"] = VisionValue.Boolean(widthQualityPassed);
+                outputs["requiresManualReview"] = VisionValue.Boolean(widthRequiresReview);
+                outputs["failureCategory"] = VisionValue.String(widthFailureCategory);
+                outputs["failureReason"] = VisionValue.String(widthQualityPassed ? "ok" : widthFailureCategory);
+                outputs["verdict"] = VisionValue.String(widthQualityPassed ? "Pass" : "Uncertain");
 
                 widthDeviation = selected.Width - nominal;
                 withinTolerance = toleranceEnabled && widthDeviation >= -lowerTolerance - 1e-9 && widthDeviation <= upperTolerance + 1e-9;
@@ -307,6 +409,22 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 overlays.Add(new("caliper-width-first", VisionOverlayType.Point, X: first.X, Y: first.Y, Stroke: "#f5222d", StrokeWidth: 4));
                 overlays.Add(new("caliper-width-second", VisionOverlayType.Point, X: second.X, Y: second.Y, Stroke: "#f5222d", StrokeWidth: 4));
                 overlays.Add(new("caliper-width-label", VisionOverlayType.Text, Label: $"W={selected.Width:0.000} px", X: center.Value.X + 7, Y: center.Value.Y - 10, Stroke: "#52c41a"));
+            }
+            else
+            {
+                widthFailureCategory = glare?.SevereGlare == true
+                    ? SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare
+                    : reason is "joint-esf-iterations-exhausted" or "joint-esf-unidentifiable"
+                        ? SubpixelEdgeRefinement.EdgeFailureCategories.FitOutlierExceeded
+                        : SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                outputs["qualityScore"] = VisionValue.Double(0.0);
+                outputs["confidence"] = VisionValue.Double(0.0);
+                outputs["blurCompensated"] = VisionValue.Boolean(false);
+                outputs["qualityPassed"] = VisionValue.Boolean(false);
+                outputs["requiresManualReview"] = VisionValue.Boolean(true);
+                outputs["failureCategory"] = VisionValue.String(widthFailureCategory);
+                outputs["failureReason"] = VisionValue.String(reason);
+                outputs["verdict"] = VisionValue.String("Skipped");
             }
             cancellationToken.ThrowIfCancellationRequested();
             // 公差关闭时 withinTolerance 恒为 false，并显式标记 not-evaluated；
@@ -362,6 +480,21 @@ public sealed class CaliperWidthNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["withinTolerance"] = withinTolerance, ["widthOutOfTolerance"] = widthOutOfTolerance,
                 ["evaluationState"] = evaluationState,
                 ["lineClampedToImage"] = clamped, ["autoGray"] = autoGray,
+                ["detectedPolarity"] = detectedWidthPolarity,
+                ["polarityConfidence"] = Math.Round(widthPolarityConf, 4),
+                ["glareDetected"] = glare?.HasGlare ?? false,
+                ["glareSaturatedRatio"] = Math.Round(glare?.SaturatedRatio ?? 0.0, 4),
+                ["blurCompensated"] = blurCompensated,
+                ["blurSigma"] = found ? Math.Round(widthBlurSigma, 4) : null,
+                ["qualityScore"] = widthQualityScore is { } wqs ? Math.Round(wqs, 4) : 0.0,
+                ["confidence"] = widthConfidence is { } wc ? Math.Round(wc, 4) : 0.0,
+                ["uncertainty"] = finalWidthUncertainty is { } wu ? Math.Round(wu, 6) : null,
+                ["confidenceLevel"] = finalWidthUncertainty is not null ? confidenceLevel : null,
+                ["confidenceIntervalLower"] = widthCiLow,
+                ["confidenceIntervalUpper"] = widthCiHigh,
+                ["qualityPassed"] = widthQualityPassed,
+                ["requiresManualReview"] = widthRequiresReview,
+                ["failureCategory"] = widthFailureCategory,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage", ["unit"] = "px", ["diagnostics"] = diag
             }, overlays));
         }

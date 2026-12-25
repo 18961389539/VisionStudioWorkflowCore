@@ -9,6 +9,11 @@ vi.mock('../services/security', () => ({
   SecurityAccountBadge: () => <span data-testid="account-badge" />,
 }));
 vi.mock('../editor/EditorShell', () => { throw new Error('Terminal entry must not import the editor shell'); });
+vi.mock('../editor/ProductionShell', () => ({
+  default: (props: { runtimeOnly: boolean; initialView: string; stationId?: string; kiosk: boolean }) =>
+    <div data-testid="production" data-runtime={String(props.runtimeOnly)} data-view={props.initialView}
+      data-station={props.stationId} data-kiosk={String(props.kiosk)}>{!props.kiosk && <span data-testid="account-badge" />}</div>,
+}));
 vi.mock('../components/ProductionPanel', () => ({
   default: (props: { runtimeOnly: boolean; initialView: string; stationId?: string; kiosk: boolean; headerActions?: ReactNode }) =>
     <div data-testid="production" data-runtime={String(props.runtimeOnly)} data-view={props.initialView}

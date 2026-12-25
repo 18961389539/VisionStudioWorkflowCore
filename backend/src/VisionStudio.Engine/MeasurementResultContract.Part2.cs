@@ -563,6 +563,23 @@ public static partial class MeasurementResultContract
         if (f.Repeatability is { } repeatability && !double.IsFinite(repeatability)) f.Repeatability = null;
         if (f.Confidence is { } confidenceValue && !double.IsFinite(confidenceValue)) f.Confidence = null;
         if (f.Value is { } valueNumber && !double.IsFinite(valueNumber)) f.Value = null;
+
+        f.ConfidenceIntervalLower ??= Num(o, ConfidenceIntervalLower);
+        f.ConfidenceIntervalUpper ??= Num(o, ConfidenceIntervalUpper);
+        f.ConfidenceLevel ??= Num(o, ConfidenceLevel);
+        if (f.ConfidenceIntervalLower is null && f.ConfidenceIntervalUpper is null
+            && f.Value is { } val && f.Uncertainty is { } unc && unc > 0)
+        {
+            const double z95 = 1.959963984540054;
+            f.ConfidenceIntervalLower = val - z95 * unc;
+            f.ConfidenceIntervalUpper = val + z95 * unc;
+            f.ConfidenceLevel ??= 0.95;
+        }
+        f.ReleaseBlocked ??= Bool(o, ReleaseBlocked)
+            ?? (f.IsReliable == false || f.Decision is DecisionReview or DecisionError);
+        f.ModelVersion ??= Str(o, ModelVersion) ?? Str(s, ModelVersion);
+        f.TemplateVersion ??= Str(o, TemplateVersion) ?? Str(s, TemplateVersion);
+        f.ThresholdVersion ??= Str(o, ThresholdVersion) ?? Str(s, ThresholdVersion);
         if (f.SampleCount is < 0) f.SampleCount = null;
         if (f.InlierCount is < 0) f.InlierCount = null;
         if (f.OutlierCount is < 0) f.OutlierCount = null;
@@ -581,7 +598,9 @@ public static partial class MeasurementResultContract
             f.Decision ?? DecisionReview, f.IsReliable ?? false, f.ConditionsMet ?? false,
             f.RequiresManualReview ?? false, f.FailureReason ?? "qualityGateFailed",
             f.FitResidual, f.InlierRatio, f.EdgeStrength, f.Coverage, f.CalibrationId, f.CalibrationVersion,
-            f.UncertaintyKind ?? UncertaintyNotAvailable);
+            f.UncertaintyKind ?? UncertaintyNotAvailable,
+            f.ConfidenceIntervalLower, f.ConfidenceIntervalUpper, f.ConfidenceLevel,
+            f.ReleaseBlocked, f.ModelVersion, f.TemplateVersion, f.ThresholdVersion);
     }
 
     /// <summary>

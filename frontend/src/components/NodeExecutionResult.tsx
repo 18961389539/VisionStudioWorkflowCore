@@ -369,6 +369,38 @@ export default function NodeExecutionResult({ nodeId, catalog, result, receivedA
           description={text('已得到有效测量结果，但壁厚超出设定范围。请查看红色测量线和最薄处标注。', 'A valid measurement was obtained, but the wall thickness is outside the configured range. Check the red measurement line and the thinnest-point marker.')} />}
       {report && <>
         <MatchingAutoTuneReport summary={report.summary} />
+        {(() => {
+          const s = report.summary ?? {};
+          const num = (k: string) => (typeof s[k] === 'number' && Number.isFinite(s[k]) ? s[k] as number : undefined);
+          const str = (k: string) => (typeof s[k] === 'string' && s[k] ? s[k] as string : undefined);
+          const confidence = num('confidence');
+          const ciLower = num('confidenceIntervalLower');
+          const ciUpper = num('confidenceIntervalUpper');
+          const uncertainty = num('uncertainty');
+          const failureReason = str('failureReason');
+          const releaseBlocked = s.releaseBlocked === true;
+          const modelVersion = str('modelVersion');
+          const templateVersion = str('templateVersion');
+          const thresholdVersion = str('thresholdVersion');
+          const hasContractMeta = confidence !== undefined || ciLower !== undefined || ciUpper !== undefined ||
+            uncertainty !== undefined || failureReason !== undefined || releaseBlocked ||
+            modelVersion !== undefined || templateVersion !== undefined || thresholdVersion !== undefined;
+          if (!hasContractMeta) return null;
+          return (
+            <div className="node-result-scalars" aria-label={text('算法质量与版本', 'Algorithm quality & versions')}>
+              {releaseBlocked && <Tag color="error">{text('阻断放行', 'Release blocked')}</Tag>}
+              {failureReason && <Tag color="warning">{text(`失败原因: ${failureReason}`, `Failure reason: ${failureReason}`)}</Tag>}
+              {confidence !== undefined && <span><b>{text('置信度', 'Confidence')}</b> {(confidence * 100).toFixed(1)}%</span>}
+              {ciLower !== undefined && ciUpper !== undefined && (
+                <span><b>{text('置信区间', 'CI')}</b> [{ciLower.toFixed(4)}, {ciUpper.toFixed(4)}]</span>
+              )}
+              {uncertainty !== undefined && <span><b>{text('不确定度', 'Uncertainty')}</b> ±{uncertainty.toFixed(4)}</span>}
+              {modelVersion && <Tag color="blue">{text(`模型 ${modelVersion}`, `Model ${modelVersion}`)}</Tag>}
+              {templateVersion && <Tag color="cyan">{text(`模板 ${templateVersion}`, `Template ${templateVersion}`)}</Tag>}
+              {thresholdVersion && <Tag color="purple">{text(`阈值 ${thresholdVersion}`, `Threshold ${thresholdVersion}`)}</Tag>}
+            </div>
+          );
+        })()}
         {fuseCameraIds.length > 0 && <div className="node-result-scalars">
           <span><b>{text('参与融合的相机', 'Cameras in the fusion')}</b> {fuseCameraIds.join(lang === 'en' ? ', ' : '、')}</span>
         </div>}

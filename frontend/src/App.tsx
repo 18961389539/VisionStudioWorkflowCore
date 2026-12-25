@@ -14,6 +14,8 @@ const SpcDashboard = lazy(() => import('./components/SpcDashboard'));
 const OpticalTuningWorkspace = lazy(() => import('./components/OpticalTuningWorkspace'));
 const FailureAnalysisCenter = lazy(() => import('./components/FailureAnalysisCenter'));
 const AcceptanceReportPanel = lazy(() => import('./components/AcceptanceReportPanel'));
+const CommercialDeliveryPanel = lazy(() => import('./components/CommercialDeliveryPanel'));
+const EngineeringTemplatePanel = lazy(() => import('./components/EngineeringTemplatePanel'));
 
 function LoadingView() {
   const { t } = useI18n();
@@ -76,8 +78,8 @@ export default function App() {
   }, []);
   const query = new URLSearchParams(search);
   const view = query.get('view');
-  const stationId = query.get('stationId') ?? undefined;
-  const kiosk = ['1', 'true'].includes(query.get('kiosk') ?? '');
+  const stationId = view === 'stations' ? undefined : (query.get('stationId') ?? undefined);
+  const kiosk = ['1', 'true'].includes(query.get('kiosk') ?? '') && view !== 'stations';
   if (view === 'production') return <ErrorBoundary variant="panel" scope="Production">
     <Suspense fallback={<LoadingView />}>
       <ProductionPage stationId={stationId} kiosk={kiosk} />
@@ -97,6 +99,12 @@ export default function App() {
   </ErrorBoundary>;
   if (view === 'acceptance-report') return <ErrorBoundary variant="panel" scope={text('客户验收报告', 'Acceptance report')}>
     <Suspense fallback={<LoadingView />}><AcceptanceReportPanel open embedded /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'commercial-delivery') return <ErrorBoundary variant="panel" scope={text('商业交付与授权', 'Commercial delivery')}>
+    <Suspense fallback={<LoadingView />}><CommercialDeliveryPanel /></Suspense>
+  </ErrorBoundary>;
+  if (view === 'engineering-templates') return <ErrorBoundary variant="panel" scope={text('工程模板', 'Engineering templates')}>
+    <Suspense fallback={<LoadingView />}><EngineeringTemplatePanel /></Suspense>
   </ErrorBoundary>;
   return <HostView view={view} stationId={stationId} kiosk={kiosk} />;
 }

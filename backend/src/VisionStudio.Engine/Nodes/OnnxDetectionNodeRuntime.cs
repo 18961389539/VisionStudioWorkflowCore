@@ -16,7 +16,7 @@ internal static class OnnxDetectionNodeRuntime
     private const string NodeType = "inference.detection";
     private const int MaxTileWindows = 1024;
 
-    public static ValueTask<NodeExecutorResult> ExecuteAsync(NodeDefinition node, NodeExecutionContext context, CancellationToken cancellationToken)
+    public static async ValueTask<NodeExecutorResult> ExecuteAsync(NodeDefinition node, NodeExecutionContext context, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (node is null) throw new InvalidOperationException(NodeType + " requires a node definition.");
@@ -103,9 +103,11 @@ internal static class OnnxDetectionNodeRuntime
         var enhanceGamma = node.GetDouble("enhanceGamma", 1.0);
         if (!double.IsFinite(enhanceGamma) || enhanceGamma is < 0.1 or > 5)
             throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "Detection enhanceGamma must be within [0.1,5].");
-        var confidenceTemperature = node.GetDouble("confidenceTemperature", 1.0);
-        if (!double.IsFinite(confidenceTemperature) || confidenceTemperature is < 0.05 or > 20)
-            throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "Detection confidenceTemperature must be within [0.05,20].");
+        var calibrator = OnnxConfidenceCalibrator.FromNode(node);
+        var confidenceTemperature = calibrator.Temperature;
+        var activationMode = OnnxInferenceHelpers.NormalizeActivationMode(node.GetString("activation", "none"));
+        if (activationMode == "softmax")
+            throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "Detection activation must be none or sigmoid.");
         var uncertainThreshold = node.GetDouble("uncertainThreshold", 0);
         if (!double.IsFinite(uncertainThreshold) || uncertainThreshold is < 0 or > 1)
             throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "Detection uncertainThreshold must be within [0,1].");
@@ -152,9 +154,27 @@ internal static class OnnxDetectionNodeRuntime
         // ---- 模型加载与输入校验 ----
         using var net = OnnxInferenceHelpers.LoadNet(node, executionProvider);
         var modelPath = OnnxInferenceHelpers.ResolvePath(node);
+        var modelIdentity = OnnxInferenceHelpers.ResolveModelIdentity(node, net);
         ValidateModelInput(net, inputWidth, inputHeight, inputLayout);
         var preprocessingContract = $"layout={layout};tensorOrder={tensorOrder};coordinates={coordinates};letterbox={letterbox};inputLayout={inputLayout};padValue={padValue};crop=false;enhance={enhance};roi={roiX},{roiY},{roiWidth},{roiHeight}";
         var outputName = node.GetString("outputName", string.Empty).Trim();
+
+        float[]? primaryRawValues = null;
+        Task<OnnxShadowComparison>? shadowTask = OnnxInferenceHelpers.IsShadowEnabled(node)
+            ? OnnxInferenceHelpers.StartShadowRunAsync(
+                node,
+                analysisMat,
+                (_, outputs) =>
+                {
+                    if (outputs.Length == 0) return (null, null);
+                    var raw = OnnxInferenceHelpers.ReadFloatTensor(outputs[0], "shadow detection");
+                    return (null, raw);
+                },
+                primaryTotalMs: 0,
+                primaryConfidence: null,
+                primaryRawValues: null,
+                cancellationToken)
+            : null;
 
         var candidates = new List<DetectionBox>();
         var decodedCandidates = 0;
@@ -199,6 +219,7 @@ internal static class OnnxDetectionNodeRuntime
             float[] values;
             try { values = OnnxInferenceHelpers.ReadFloatTensor(output, "detection"); }
             catch (InvalidOperationException ex) { throw DetectionReasons.Error(DetectionReasons.OutputShapeMismatch, ex.Message); }
+            if (windowIndex == 0 && shadowTask is not null) primaryRawValues = values;
 
             if (isYoloLayout)
             {
@@ -215,6 +236,8 @@ internal static class OnnxDetectionNodeRuntime
             var sourceSpaceNms = tileMode;
             void AddCandidate(double x1, double y1, double x2, double y2, double score, int classId, int rowIndex)
             {
+                if (activationMode == "sigmoid" && double.IsFinite(score))
+                    score = OnnxInferenceHelpers.ApplyScalarActivation(score, activationMode);
                 if (!double.IsFinite(score) || score is < 0 or > 1 || classId < 0)
                     throw DetectionReasons.Error(DetectionReasons.OutputShapeMismatch,
                         $"Detection row {rowIndex} has an invalid score or classId; score must be within [0,1] and classId must be a non-negative integer.");
@@ -316,13 +339,7 @@ internal static class OnnxDetectionNodeRuntime
         foreach (var rule in rules.Rules)
             classCounts.TryAdd(rule.ClassId, 0);
 
-        double Calibrate(double score)
-        {
-            if (Math.Abs(confidenceTemperature - 1.0) < 1e-9) return score;
-            var p = Math.Clamp(score, 1e-6, 1 - 1e-6);
-            var logit = Math.Log(p / (1 - p)) / confidenceTemperature;
-            return 1 / (1 + Math.Exp(-logit));
-        }
+        double Calibrate(double score) => calibrator.Calibrate(score);
         static string ConfidenceLevel(double calibrated, double uncertainThreshold) =>
             calibrated >= 0.8 ? "high" : uncertainThreshold > 0 && calibrated < uncertainThreshold ? "low" : calibrated >= 0.5 ? "medium" : "low";
 
@@ -399,8 +416,9 @@ internal static class OnnxDetectionNodeRuntime
         {
             modelPath,
             modelName = graphName ?? Path.GetFileNameWithoutExtension(modelPath),
-            modelVersion = net.ModelSha256[..12],
-            modelSha256 = net.ModelSha256,
+            modelPackageId = modelIdentity.ModelPackageId,
+            modelVersion = modelIdentity.ModelVersion,
+            modelSha256 = modelIdentity.ModelSha256,
             modelSizeBytes = net.ModelSizeBytes,
             modelLastModifiedUtc = net.ModelLastWriteUtc,
             onnx = new { graphName, producerName, version = onnxVersion, description = onnxDescription, customMetadata },
@@ -411,27 +429,40 @@ internal static class OnnxDetectionNodeRuntime
             outputNames = net.OutputMetadata.Keys.ToArray(),
             configuredInput = new { width = inputWidth, height = inputHeight, layout = inputLayout },
             preprocessing = new { preprocessMode = letterbox ? "letterbox" : "stretch", padValue, swapRB, enhance, enhanceGamma = enhance == "gamma" ? enhanceGamma : 1.0 },
-            postprocessing = new { layout, tensorOrder, coordinates, confidenceThreshold = threshold, nmsThreshold, nmsMode, nmsVariant, nmsClassAgnostic, maxCount, sortBy, sortDirection, tileSize, tileOverlap },
+            postprocessing = new { layout, tensorOrder, coordinates, activation = activationMode, confidenceThreshold = threshold, nmsThreshold, nmsMode, nmsVariant, nmsClassAgnostic, maxCount, sortBy, sortDirection, tileSize, tileOverlap },
             executionProvider = net.ExecutionProvider,
             requestedExecutionProvider = executionProvider,
             providerFallbackReason = net.ProviderFallbackReason
         });
 
+        OnnxShadowComparison? shadowResult = null;
+        if (shadowTask is not null)
+        {
+            var rawShadow = await shadowTask.ConfigureAwait(false);
+            shadowResult = OnnxInferenceHelpers.FinalizeShadowComparison(
+                rawShadow, totalTimeMs, sorted.Count > 0 ? maxScore : (double?)null, primaryRawValues);
+        }
+
         var resultJson = JsonSerializer.Serialize(new
         {
             found, reason, count = sorted.Count, classCounts, outputShape = firstWindowShape, layout, tensorOrder, coordinates, preprocessing,
+            modelPackageId = modelIdentity.ModelPackageId,
+            modelVersion = modelIdentity.ModelVersion,
+            modelSha256 = modelIdentity.ModelSha256,
             execution = new { provider = net.ExecutionProvider, requested = executionProvider, deviceName, fallbackReason = net.ProviderFallbackReason },
-            timing = new { preprocessTimeMs, inferenceTimeMs, postprocessTimeMs, totalTimeMs },
+            timing = new { preprocessTimeMs, inferenceTimeMs, postprocessTimeMs, totalTimeMs, preprocessMs = preprocessTimeMs, inferenceMs = inferenceTimeMs, postprocessMs = postprocessTimeMs, totalMs = totalTimeMs },
             filters = new { confidenceThreshold = threshold, minAreaPx, maxAreaPx, decodedCandidates, filteredByConfidence, filteredByArea, preNmsCount },
             nms = new { applied = applyNms, mode = nmsMode, variant = nmsVariant, classAgnostic = nmsClassAgnostic, iouThreshold = nmsThreshold, softSigma = softNmsSigma, postNmsCount, truncated, suppressed = preNmsCount - postNmsCount },
             sorting = new { sortBy, sortDirection },
-            calibration = new { temperature = confidenceTemperature, uncertainThreshold, mean = sorted.Count == 0 ? 0 : calibratedTotal / sorted.Count, min = calibratedMin, max = calibratedMax },
+            calibration = new { mode = calibrator.Mode, temperature = confidenceTemperature, piecewisePointsCount = calibrator.PiecewisePoints.Count, uncertainThreshold, mean = sorted.Count == 0 ? 0 : calibratedTotal / sorted.Count, min = calibratedMin, max = calibratedMax },
             gates = new { minDetectionCount, minSpacingPx, failures = gateFailures },
             quality,
+            shadow = shadowResult,
             detections = payload
         });
         var diagnostics = CoordinateValidation.Diagnostics(NodeType,
             ("count", sorted.Count), ("found", found), ("reason", reason), ("truncated", truncated),
+            ("modelPackageId", modelIdentity.ModelPackageId), ("modelVersion", modelIdentity.ModelVersion), ("modelSha256", modelIdentity.ModelSha256),
             ("preNmsCount", preNmsCount), ("postNmsCount", postNmsCount), ("maxScore", maxScore),
             ("layout", layout), ("tensorOrder", tensorOrder), ("coordinates", coordinates), ("letterbox", letterbox),
             ("inputLayout", inputLayout), ("preprocessMode", letterbox ? "letterbox" : "stretch"),
@@ -442,17 +473,20 @@ internal static class OnnxDetectionNodeRuntime
             ("executionProvider", net.ExecutionProvider), ("requestedExecutionProvider", executionProvider),
             ("providerFallbackReason", net.ProviderFallbackReason), ("deviceName", deviceName),
             ("preprocessTimeMs", preprocessTimeMs), ("inferenceTimeMs", inferenceTimeMs), ("postprocessTimeMs", postprocessTimeMs),
+            ("preprocessMs", preprocessTimeMs), ("inferenceMs", inferenceTimeMs), ("postprocessMs", postprocessTimeMs), ("totalMs", totalTimeMs),
             ("memoryUsageMb", memoryUsageMb),
             ("nmsMode", nmsMode), ("nmsApplied", applyNms), ("nmsVariant", nmsVariant), ("nmsClassAgnostic", nmsClassAgnostic),
             ("softNmsSigma", softNmsSigma), ("decodedCandidates", decodedCandidates), ("maxCandidates", maxCandidates),
             ("candidateBudgetExceeded", candidateBudgetExceeded), ("filteredByConfidence", filteredByConfidence), ("filteredByArea", filteredByArea),
             ("confidenceThreshold", threshold), ("nmsThreshold", nmsThreshold), ("minAreaPx", minAreaPx), ("maxAreaPx", maxAreaPx),
+            ("activation", activationMode), ("calibrationMode", calibrator.Mode),
             ("confidenceTemperature", confidenceTemperature), ("uncertainThreshold", uncertainThreshold),
             ("qualityDiagnostics", qualityDiagnostics), ("edgeClippedCount", edgeClippedCount), ("smallTargetCount", smallTargetCount),
             ("inferenceTimeoutMs", inferenceTimeoutMs),
             ("minDetectionCount", minDetectionCount), ("minSpacingPx", minSpacingPx), ("sortBy", sortBy), ("sortDirection", sortDirection),
-            ("maxCount", maxCount), ("gateFailureCount", gateFailures.Count), ("outputShape", string.Join(',', firstWindowShape)));
-        return ValueTask.FromResult(new NodeExecutorResult(
+            ("maxCount", maxCount), ("gateFailureCount", gateFailures.Count), ("outputShape", string.Join(',', firstWindowShape)),
+            ("shadowEnabled", shadowResult?.Enabled ?? false), ("shadowSuccess", shadowResult?.Success));
+        return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["detections"] = VisionValue.Detections(detections),
@@ -482,6 +516,7 @@ internal static class OnnxDetectionNodeRuntime
             new Dictionary<string, object?>
             {
                 ["count"] = detections.Length, ["found"] = found, ["reason"] = reason,
+                ["modelPackageId"] = modelIdentity.ModelPackageId, ["modelVersion"] = modelIdentity.ModelVersion, ["modelSha256"] = modelIdentity.ModelSha256,
                 ["preNmsCount"] = preNmsCount, ["postNmsCount"] = postNmsCount, ["coordinates"] = coordinates,
                 ["layout"] = layout, ["letterbox"] = letterbox, ["outputShape"] = firstWindowShape, ["nmsApplied"] = applyNms,
                 ["nmsVariant"] = nmsVariant, ["nmsClassAgnostic"] = nmsClassAgnostic,
@@ -489,11 +524,15 @@ internal static class OnnxDetectionNodeRuntime
                 ["candidateBudgetExceeded"] = candidateBudgetExceeded, ["decodedCandidates"] = decodedCandidates,
                 ["truncated"] = truncated, ["maxScore"] = maxScore, ["sortBy"] = sortBy, ["sortDirection"] = sortDirection,
                 ["executionProvider"] = net.ExecutionProvider, ["requestedExecutionProvider"] = executionProvider,
+                ["providerFallbackReason"] = net.ProviderFallbackReason,
                 ["inferenceTimeMs"] = inferenceTimeMs, ["preprocessTimeMs"] = preprocessTimeMs, ["postprocessTimeMs"] = postprocessTimeMs,
+                ["preprocessMs"] = preprocessTimeMs, ["inferenceMs"] = inferenceTimeMs, ["postprocessMs"] = postprocessTimeMs, ["totalMs"] = totalTimeMs,
+                ["calibrationMode"] = calibrator.Mode,
+                ["shadow"] = shadowResult,
                 ["memoryUsageMb"] = memoryUsageMb, ["tileMode"] = tileMode, ["tileWindowCount"] = windows.Count,
                 ["roiActive"] = roiActive, ["edgeClippedCount"] = edgeClippedCount, ["smallTargetCount"] = smallTargetCount,
                 ["diagnostics"] = diagnostics
-            }));
+            });
     }
 
     private static OnnxOutputTensor ForwardWithTimeout(OnnxModelSession net, string outputName, string modelPath, int timeoutMs, CancellationToken cancellationToken)
@@ -574,31 +613,8 @@ internal static class OnnxDetectionNodeRuntime
         }
     }
 
-    private static void ValidateModelInput(OnnxModelSession net, int inputWidth, int inputHeight, string inputLayout)
-    {
-        var inputs = net.InputMetadata;
-        if (inputs.Count != 1)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch, "Detection requires a model with exactly one input tensor.");
-        var dims = inputs.Single().Value.Dimensions;
-        if (dims.Length != 4)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch,
-                $"Detection model input must be a 4-D image tensor; received [{string.Join(',', dims)}].");
-        var channels = inputLayout == "nhwc" ? dims[3] : dims[1];
-        var height = inputLayout == "nhwc" ? dims[1] : dims[2];
-        var width = inputLayout == "nhwc" ? dims[2] : dims[3];
-        if (dims[0] > 1)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch,
-                $"Detection model has a fixed batch dimension {dims[0]}; single-image inference requires batch 1 or a dynamic batch dimension.");
-        if (channels > 0 && channels != 3)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch,
-                $"Detection model input expects {channels} channels under inputLayout={inputLayout}; the node feeds 3-channel images.");
-        if (width > 0 && width != inputWidth)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch,
-                $"Detection model expects input width {width}, but inputWidth is configured as {inputWidth}.");
-        if (height > 0 && height != inputHeight)
-            throw DetectionReasons.Error(DetectionReasons.InputShapeMismatch,
-                $"Detection model expects input height {height}, but inputHeight is configured as {inputHeight}.");
-    }
+    private static void ValidateModelInput(OnnxModelSession net, int inputWidth, int inputHeight, string inputLayout) =>
+        OnnxInferenceHelpers.ValidateModelInput(net, inputWidth, inputHeight, inputLayout, expectedChannels: 3, allowDynamicBatch: false);
 
     private static VisionDetection ToVisionDetection(DetectionBox box, int index) =>
         new(index, box.Left, box.Top, box.Width, box.Height, box.Area, 0, 0,

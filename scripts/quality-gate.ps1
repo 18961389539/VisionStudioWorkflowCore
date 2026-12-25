@@ -91,6 +91,12 @@ if ($runBackend) {
     & $python "$root/scripts/static-audit.py"
     Assert-LastExitCode 'static audit'
 
+    & $python "$root/scripts/sync-route-inventory.py" --check
+    Assert-LastExitCode 'route inventory sync check'
+
+    & $python "$root/scripts/sync-node-metadata.py" --check
+    Assert-LastExitCode 'node metadata sync check'
+
     Push-Location $root
     try {
         & $python -m unittest discover -s scripts/tests

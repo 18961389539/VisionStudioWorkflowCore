@@ -128,7 +128,7 @@ public sealed class RobotCommandTraceStore : IRobotCommandObserver
 
     private string? FindPath(string traceId)
         => Directory.Exists(_root)
-            ? Directory.EnumerateFiles(_root, traceId + ".json", SearchOption.AllDirectories).FirstOrDefault()
+            ? EnumerateJsonFilesExplicit(_root, traceId + ".json").FirstOrDefault()
             : null;
 
     /// <summary>按保留策略清理追踪文件；返回实际删除的文件数。</summary>
@@ -140,7 +140,7 @@ public sealed class RobotCommandTraceStore : IRobotCommandObserver
             if (!Directory.Exists(_root)) return 0;
             ct.ThrowIfCancellationRequested();
             var files = new List<(string Path, DateTimeOffset LastWrite, long Length)>();
-            foreach (var path in Directory.EnumerateFiles(_root, "*.json", SearchOption.AllDirectories))
+            foreach (var path in EnumerateJsonFilesExplicit(_root, "*.json"))
             {
                 var info = new FileInfo(path);
                 if (info.Exists)
@@ -213,6 +213,21 @@ public sealed class RobotCommandTraceStore : IRobotCommandObserver
         await using (var stream = File.Create(temp))
             await JsonSerializer.SerializeAsync(stream, value, _json, ct);
         File.Move(temp, path, true);
+    }
+
+    private static IEnumerable<string> EnumerateJsonFilesExplicit(string root, string pattern)
+    {
+        if (!Directory.Exists(root)) yield break;
+        var dirs = new Stack<string>();
+        dirs.Push(root);
+        while (dirs.Count > 0)
+        {
+            var dir = dirs.Pop();
+            foreach (var file in Directory.EnumerateFiles(dir, pattern, SearchOption.TopDirectoryOnly))
+                yield return file;
+            foreach (var sub in Directory.EnumerateDirectories(dir, "*", SearchOption.TopDirectoryOnly))
+                dirs.Push(sub);
+        }
     }
 }
 

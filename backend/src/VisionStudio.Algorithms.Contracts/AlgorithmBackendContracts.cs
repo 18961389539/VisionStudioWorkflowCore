@@ -129,6 +129,85 @@ public sealed record DualCamPnPOutput(double[] TargetToCameraMatrix, double Repr
 
 public sealed record TriangulateReprojOutput(double MeanReprojectionPx, double MaxReprojectionPx, double ScaleDeviation);
 
+public sealed record PointCloudCompare3DRequest(
+    string PointCloudData,
+    string PointCloudFormat,
+    string ReferenceData,
+    string ReferenceFormat,
+    bool EnableRegistration,
+    string RegistrationMode,
+    double VoxelSize,
+    int MaxIcpIterations,
+    double InlierThreshold,
+    double MinInlierRatio,
+    double MinRegistrationQualityScore,
+    double Tolerance,
+    string Unit,
+    double OcclusionRadius,
+    double MinDensityRatio,
+    int MaxHeatmapPoints,
+    string ColorScale,
+    int RandomSeed,
+    double SensorNoiseSigma,
+    double CalibrationTranslationRms,
+    double CalibrationRotationRmsDeg,
+    double LeverArm,
+    double CoverageFactor);
+
+public sealed record PointCloudCompare3DResponse(
+    bool Found,
+    bool Passed,
+    string? FailureCategory,
+    string ReasonCode,
+    string Reason,
+    int SourcePointCount,
+    int ReferencePointCount,
+    double RegistrationQualityScore,
+    double RegistrationRmse,
+    double RegistrationInlierRatio,
+    int RegistrationInlierCount,
+    bool RegistrationConverged,
+    int RegistrationIterations,
+    double[] RegistrationTransform4x4,
+    double MaxDeviation,
+    double MeanDeviation,
+    double MeanAbsDeviation,
+    double StdDeviation,
+    double PassRate,
+    int OutOfToleranceCount,
+    double OcclusionCoverageRatio,
+    bool IsDensityAdequate,
+    double MeanNearestNeighborSpacing,
+    double LowDensityRatio,
+    int OcclusionRegionCount,
+    int AnomalyRegionCount,
+    double CombinedStandardUncertainty,
+    double ExpandedUncertainty,
+    string UncertaintyKind,
+    string DensityReportJson,
+    string OcclusionRegionsJson,
+    string AnomalyRegionsJson,
+    string HeatmapJson,
+    string UncertaintyReportJson);
+
+public sealed record CalibrationQualityReport3DInput(
+    double TranslationRms,
+    double RotationRmsDeg,
+    double MaxTranslationError,
+    double MaxRotationErrorDeg,
+    double RobotTranslationSpan,
+    int UsedSampleCount,
+    int RejectedSampleCount,
+    double? CrossCheckTranslationDelta,
+    double? CrossCheckAngleDeltaDeg,
+    string? UnitWarning);
+
+public sealed record CalibrationQualityReport3DResult(
+    double QualityScore,
+    string Grade,
+    bool IsProductionReady,
+    string ReportJson);
+
 public interface IThreeDAlgorithmBackend
 {
     string GetVersionString();
@@ -155,4 +234,6 @@ public interface IThreeDAlgorithmBackend
         double[] distCoeffsA,
         double[] cameraMatrixB,
         double[] distCoeffsB);
+    PointCloudCompare3DResponse ComparePointCloud3D(PointCloudCompare3DRequest request, CancellationToken ct);
+    CalibrationQualityReport3DResult BuildHandEyeQualityReport(CalibrationQualityReport3DInput input);
 }

@@ -1,0 +1,49 @@
+# Node Maturity Checklist (Generated)
+
+| ID | Maturity | Test Dataset | Runtime Budget (ms) | Memory Budget (MB) | Localization Key |
+|---|---|---|---:|---:|---|
+| `calibration.detectBoard` | ProductionRecommended | `calibration/v1` | 60 | 20 | `nodes.calibration.detectBoard` |
+| `calibration.gridRectification` | Experimental | `—` | — | — | `nodes.calibration.gridRectification` |
+| `contour.fromMask` | Preview | `—` | — | — | `nodes.contour.fromMask` |
+| `contour.merge` | Experimental | `—` | — | — | `nodes.contour.merge` |
+| `defect.glueBead` | Experimental | `—` | — | — | `nodes.defect.glueBead` |
+| `defect.localTexture` | Experimental | `—` | — | — | `nodes.defect.localTexture` |
+| `defect.scratch` | Experimental | `—` | — | — | `nodes.defect.scratch` |
+| `defect.unevenLight` | Experimental | `—` | — | — | `nodes.defect.unevenLight` |
+| `device.serialPort` | Preview | `—` | — | — | `nodes.device.serialPort` |
+| `device.tcpRequest` | Preview | `—` | — | — | `nodes.device.tcpRequest` |
+| `device.udpMessage` | Preview | `—` | — | — | `nodes.device.udpMessage` |
+| `feature.centerline` | Experimental | `—` | — | — | `nodes.feature.centerline` |
+| `feature.circle` | ProductionRecommended | `fitting/v1` | 25 | 12 | `nodes.feature.circle` |
+| `feature.line` | ProductionRecommended | `fitting/v1` | 20 | 10 | `nodes.feature.line` |
+| `image.filter` | ProductionRecommended | `defect/v1` | 15 | 12 | `nodes.image.filter` |
+| `image.inpaint` | Experimental | `—` | — | — | `nodes.image.inpaint` |
+| `image.load` | Preview | `—` | — | — | `nodes.image.load` |
+| `image.morphology` | ProductionRecommended | `defect/v1` | 15 | 12 | `nodes.image.morphology` |
+| `image.threshold` | ProductionRecommended | `defect/v1` | 8 | 8 | `nodes.image.threshold` |
+| `inference.instanceSegmentation` | Experimental | `—` | — | — | `nodes.inference.instanceSegmentation` |
+| `inference.obb` | Experimental | `—` | — | — | `nodes.inference.obb` |
+| `inference.pose` | Experimental | `—` | — | — | `nodes.inference.pose` |
+| `match.contourDistance` | Experimental | `—` | — | — | `nodes.match.contourDistance` |
+| `match.feature` | Preview | `—` | — | — | `nodes.match.feature` |
+| `match.modelQuality` | Experimental | `—` | — | — | `nodes.match.modelQuality` |
+| `match.shape` | ProductionRecommended | `fitting/v1` | 45 | 24 | `nodes.match.shape` |
+| `measure.blobs` | ProductionRecommended | `defect/v1` | 20 | 16 | `nodes.measure.blobs` |
+| `measure.caliper` | ProductionRecommended | `caliper/v1` | 15 | 8 | `nodes.measure.caliper` |
+| `measure.caliperWidth` | ProductionRecommended | `caliper/v1` | 18 | 8 | `nodes.measure.caliperWidth` |
+| `measure.fuzzyCaliper` | Experimental | `—` | — | — | `nodes.measure.fuzzyCaliper` |
+| `measure.fuzzyEdge` | Experimental | `—` | — | — | `nodes.measure.fuzzyEdge` |
+| `measure.gear` | Preview | `—` | — | — | `nodes.measure.gear` |
+| `measure.grayProjection` | Experimental | `—` | — | — | `nodes.measure.grayProjection` |
+| `measure.metrologyModel` | Preview | `—` | — | — | `nodes.measure.metrologyModel` |
+| `measure.profileFilter` | Preview | `—` | — | — | `nodes.measure.profileFilter` |
+| `measure.roughness` | Preview | `—` | — | — | `nodes.measure.roughness` |
+| `measure.textureEntropy` | Experimental | `—` | — | — | `nodes.measure.textureEntropy` |
+| `measure.thread` | Preview | `—` | — | — | `nodes.measure.thread` |
+| `output.database` | Preview | `—` | — | — | `nodes.output.database` |
+| `recognition.barcodeQuality` | Preview | `—` | — | — | `nodes.recognition.barcodeQuality` |
+| `region.fromMask` | Preview | `—` | — | — | `nodes.region.fromMask` |
+| `region.markerSplit` | Experimental | `—` | — | — | `nodes.region.markerSplit` |
+| `script.csharp` | Preview | `—` | — | — | `nodes.script.csharp` |
+| `tolerance.stackup` | Preview | `—` | — | — | `nodes.tolerance.stackup` |
+| `value.counter` | Preview | `—` | — | — | `nodes.value.counter` |

@@ -103,6 +103,9 @@ internal static class StorageAndTraceServiceRegistration
             sp.GetRequiredService<ArtifactTieringService>(),
             sp.GetRequiredService<IExternalTraceSink>()));
         services.AddSingleton<RunTraceRecorder>();
+        services.AddSingleton<TraceFileIndexService>();
+        services.AddSingleton<TraceIntegrityService>();
+        services.AddSingleton<TraceDebugPackageService>();
         services.AddSingleton<TraceArchiveService>();
         services.AddSingleton<RunObservabilityService>(sp => new RunObservabilityService(
             sp.GetRequiredService<IVisionStudioDbFactory>(),

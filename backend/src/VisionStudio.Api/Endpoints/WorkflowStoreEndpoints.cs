@@ -120,7 +120,7 @@ public static class WorkflowStoreEndpoints
             {
                 return Results.BadRequest(new { error = ex.Message });
             }
-        }).RequireEngineer("workflow.version.restore", "workflow");
+        }).RequireEngineer("workflow.version.restore", "workflow").WithIdempotency();
 
         return app;
     }

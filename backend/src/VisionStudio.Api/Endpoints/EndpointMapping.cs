@@ -15,6 +15,7 @@ public static class EndpointMapping
     private static void MapCoreEndpoints(IEndpointRouteBuilder app)
     {
         app.MapSecurityEndpoints();
+        app.MapLicenseEndpoints();
         app.MapCriticalActionEndpoints();
         app.MapTaskEndpoints();
         app.MapSystemEndpoints();
@@ -54,6 +55,10 @@ public static class EndpointMapping
         app.MapAcceptanceReportEndpoints();
         app.MapSpcEndpoints();
         app.MapMetrologyEndpoints();
+        app.MapThreeDReportEndpoints();
+        app.MapDefectGovernanceEndpoints();
+        app.MapOcrTemplateEndpoints();
+        app.MapModelGovernanceEndpoints();
         app.MapReplayEndpoints();
         app.MapDatasetValidationEndpoints();
         app.MapModelPackageEndpoints();
@@ -61,6 +66,7 @@ public static class EndpointMapping
         app.MapAiEndpoints();
         app.MapWorkflowModuleEndpoints();
         app.MapWorkflowStoreEndpoints();
+        app.MapEngineeringTemplateEndpoints();
         app.MapUpgradeCompatibilityEndpoints();
         app.MapScriptEndpoints();
         app.MapNotificationEndpoints();

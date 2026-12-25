@@ -37,6 +37,35 @@ public static class HostStartupExtensions
         }
     }
 
+    public static void UseApiStatusCodeProblemDetails(this WebApplication app)
+    {
+        // 统一状态码错误结构：对 /api 路径下未写入正文的 4xx/5xx（如 bare Results.NotFound() / 401 / 403）补齐规范 ProblemDetails。
+        app.UseStatusCodePages(async statusCodeContext =>
+        {
+            var httpContext = statusCodeContext.HttpContext;
+            if (!httpContext.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+                return;
+            if (httpContext.Response.HasStarted || httpContext.Response.ContentLength > 0)
+                return;
+
+            var problemDetailsService = httpContext.RequestServices.GetService<IProblemDetailsService>();
+            if (problemDetailsService is null)
+                return;
+
+            var status = httpContext.Response.StatusCode;
+            await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+            {
+                HttpContext = httpContext,
+                ProblemDetails = new Microsoft.AspNetCore.Mvc.ProblemDetails
+                {
+                    Status = status,
+                    Title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
+                    Instance = httpContext.Request.Path
+                }
+            });
+        });
+    }
+
     public static void MapApiNotFoundFallback(this WebApplication app)
     {
         // 未知的 API 路径必须返回 404 JSON，而不是落到 SPA 的 index.html（2026-12-01）：

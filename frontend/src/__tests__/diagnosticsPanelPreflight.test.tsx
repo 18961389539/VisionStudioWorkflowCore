@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
-vi.mock('../services/apiClient', () => ({ apiFetch }));
+vi.mock('../services/apiClient', () => ({ apiFetch, readJsonResponse: (res: Response) => res.json() }));
 
 vi.mock('@microsoft/signalr', () => {
   const connection = {

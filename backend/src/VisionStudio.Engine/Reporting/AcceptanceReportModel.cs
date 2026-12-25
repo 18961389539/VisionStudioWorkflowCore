@@ -11,7 +11,8 @@ public sealed record AcceptanceProjectInfo(
     string StationId,
     string LineName,
     string PreparedBy,
-    DateTimeOffset GeneratedAt);
+    DateTimeOffset GeneratedAt,
+    string ReportType = "FAT");
 
 public sealed record AcceptanceCameraSpec(
     string Id,
@@ -142,6 +143,44 @@ public sealed record AcceptanceEvidenceBinding(
     IReadOnlyList<string> Issues,
     IReadOnlyList<string> Blockers);
 
+public sealed record AcceptanceNodeItem(
+    string NodeId,
+    string Name,
+    string Type,
+    int ParameterCount);
+
+public sealed record AcceptanceParameterItem(
+    string Target,
+    string ValueSummary,
+    string Source);
+
+public sealed record AcceptanceTestSampleItem(
+    string SampleId,
+    string Source,
+    string? ExpectedDisposition,
+    string ActualDisposition,
+    double DurationMs,
+    string? Note = null);
+
+public sealed record AcceptanceMeasurementItem(
+    string MetricName,
+    string Unit,
+    double? Nominal,
+    double? LowerTol,
+    double? UpperTol,
+    double? Mean,
+    double? StdDev,
+    double? Cpk,
+    string Grade);
+
+public sealed record AcceptanceExceptionRecord(
+    string Source,
+    string Code,
+    string Severity,
+    string Message,
+    DateTimeOffset OccurredAt,
+    string Status);
+
 public sealed record AcceptanceReport(
     AcceptanceProjectInfo Project,
     AcceptanceHardwareConfig Hardware,
@@ -154,7 +193,12 @@ public sealed record AcceptanceReport(
     AcceptanceStabilityInfo Stability,
     IReadOnlyList<AcceptanceFailureSample> FailureSamples,
     AcceptanceSignOff SignOff,
-    AcceptanceEvidenceBinding? Evidence = null);
+    AcceptanceEvidenceBinding? Evidence = null,
+    IReadOnlyList<AcceptanceNodeItem>? NodeInventory = null,
+    IReadOnlyList<AcceptanceParameterItem>? ParameterInventory = null,
+    IReadOnlyList<AcceptanceTestSampleItem>? TestSamples = null,
+    IReadOnlyList<AcceptanceMeasurementItem>? MeasurementResults = null,
+    IReadOnlyList<AcceptanceExceptionRecord>? ExceptionRecords = null);
 
 public static class AcceptanceReportFormat
 {

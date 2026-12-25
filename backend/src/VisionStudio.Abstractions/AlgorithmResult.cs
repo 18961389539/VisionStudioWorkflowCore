@@ -76,4 +76,28 @@ public sealed record AlgorithmResult
 
     /// <summary>算法版本。</summary>
     public string AlgorithmVersion { get; init; } = "unknown";
+
+    /// <summary>置信区间下界（可选）。</summary>
+    public double? ConfidenceIntervalLower { get; init; }
+
+    /// <summary>置信区间上界（可选）。</summary>
+    public double? ConfidenceIntervalUpper { get; init; }
+
+    /// <summary>置信水平（例如 0.95，可选）。</summary>
+    public double? ConfidenceLevel { get; init; }
+
+    /// <summary>是否阻断放行（低置信度/低分匹配/未通过校验时为 true）。</summary>
+    public bool ReleaseBlocked { get; init; }
+
+    /// <summary>失败分类码（如 low_contrast / overexposed_glare / pointcloud_missing / registration_failed）。</summary>
+    public string? FailureCategory { get; init; }
+
+    /// <summary>关联模型版本（可选）。</summary>
+    public string? ModelVersion { get; init; }
+
+    /// <summary>关联模板版本（可选）。</summary>
+    public string? TemplateVersion { get; init; }
+
+    /// <summary>关联阈值版本（可选）。</summary>
+    public string? ThresholdVersion { get; init; }
 }

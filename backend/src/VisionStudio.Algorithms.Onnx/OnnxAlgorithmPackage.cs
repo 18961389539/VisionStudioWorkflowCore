@@ -23,6 +23,49 @@ public sealed class OnnxAlgorithmPackage : IVisionAlgorithmPackage, IOnnxInferen
     public string GetVersionString() =>
         typeof(InferenceSession).Assembly.GetName().Version?.ToString() ?? "unknown";
 
+    public static string ComputeFileSha256(string modelPath)
+    {
+        var fullPath = Path.GetFullPath(modelPath);
+        using var stream = File.OpenRead(fullPath);
+        return Convert.ToHexString(SHA256.HashData(stream));
+    }
+
+    public static void VerifyFileSha256(string modelPath, string expectedSha256)
+    {
+        if (string.IsNullOrWhiteSpace(expectedSha256))
+            throw new ArgumentException("Expected SHA256 must not be empty.", nameof(expectedSha256));
+        var actual = ComputeFileSha256(modelPath);
+        var expected = expectedSha256.Trim();
+        if (!string.Equals(actual, expected, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                $"[model-checksum-mismatch] ONNX model '{Path.GetFullPath(modelPath)}' SHA256 mismatch: expected '{expected}', actual '{actual}'. The model file may have been replaced or tampered.");
+        }
+    }
+
+    public static bool IsVramOrOomException(Exception ex)
+    {
+        for (var current = ex; current is not null; current = current.InnerException)
+        {
+            if (current is OutOfMemoryException) return true;
+            var msg = current.Message;
+            if (string.IsNullOrEmpty(msg)) continue;
+            if (msg.Contains("out of memory", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("OOM", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("VRAM", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("cudaMalloc", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("BFCArena", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("Failed to allocate memory", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("insufficient memory", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("DXGI_ERROR_DEVICE_REMOVED", StringComparison.OrdinalIgnoreCase) ||
+                msg.Contains("E_OUTOFMEMORY", StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public IOnnxSessionHandle LoadSession(string modelPath, string executionProvider) =>
         new OnnxSessionHandle(modelPath, executionProvider);
 
@@ -141,13 +184,32 @@ public sealed class OnnxAlgorithmPackage : IVisionAlgorithmPackage, IOnnxInferen
 
         private static CachedSession CreateCachedSession(string path, string requested)
         {
-            if (requested == "cpu") return new CachedSession(new InferenceSession(path), "cpu", null);
-            var candidates = requested == "auto" ? new[] { "cuda", "dml", "cpu" } : new[] { requested };
+            var normalized = requested switch
+            {
+                "cuda:fallback" => "cuda+cpu",
+                "dml:fallback" => "dml+cpu",
+                _ => requested
+            };
+            if (normalized == "cpu") return new CachedSession(new InferenceSession(path), "cpu", null);
+            var allowFallback = normalized is "auto" or "cuda+cpu" or "dml+cpu";
+            var candidates = normalized switch
+            {
+                "auto" => new[] { "cuda", "dml", "cpu" },
+                "cuda+cpu" => new[] { "cuda", "cpu" },
+                "dml+cpu" => new[] { "dml", "cpu" },
+                _ => new[] { normalized }
+            };
             var errors = new List<string>();
+            var sawOom = false;
             foreach (var candidate in candidates)
             {
                 if (candidate == "cpu")
-                    return new CachedSession(new InferenceSession(path), "cpu", requested == "auto" && errors.Count > 0 ? string.Join("; ", errors) : null);
+                {
+                    var reason = allowFallback && errors.Count > 0
+                        ? $"{(sawOom ? "[vram-oom-fallback] " : string.Empty)}{string.Join("; ", errors)}"
+                        : null;
+                    return new CachedSession(new InferenceSession(path), "cpu", reason);
+                }
                 var options = new SessionOptions();
                 try
                 {
@@ -161,12 +223,16 @@ public sealed class OnnxAlgorithmPackage : IVisionAlgorithmPackage, IOnnxInferen
                 catch (Exception ex)
                 {
                     options.Dispose();
+                    if (IsVramOrOomException(ex)) sawOom = true;
                     errors.Add($"{candidate}: {ex.Message}");
-                    if (requested != "auto") break;
+                    if (!allowFallback) break;
                 }
             }
-            if (requested == "auto")
-                return new CachedSession(new InferenceSession(path), "cpu", string.Join("; ", errors));
+            if (allowFallback)
+            {
+                var reason = $"{(sawOom ? "[vram-oom-fallback] " : string.Empty)}{string.Join("; ", errors)}";
+                return new CachedSession(new InferenceSession(path), "cpu", reason);
+            }
             throw new InvalidOperationException(
                 $"[execution-provider-unavailable] Execution provider '{requested}' is not available in this ONNX Runtime build ({string.Join("; ", errors)}). Use an ONNX Runtime package that ships that provider, or select cpu/auto.");
         }

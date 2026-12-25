@@ -198,6 +198,35 @@ WHERE type='index' AND name='ix_validation_dataset_items_source' AND tbl_name='v
             "CREATE INDEX IF NOT EXISTS ix_run_traces_tier_started ON run_traces(storage_tier, started_at DESC);", ct);
     }
 
+    private static async Task ApplyTraceIntegrityAndDeletionAuditAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        const string table = "run_traces";
+        if (await TableExistsAsync(connection, tx, table, ct))
+        {
+            await EnsureColumnAsync(connection, tx, table, "preview_sha256", "TEXT", ct);
+            await EnsureColumnAsync(connection, tx, table, "replay_sha256", "TEXT", ct);
+            await EnsureColumnAsync(connection, tx, table, "replay_frameset_manifest_sha256", "TEXT", ct);
+            await EnsureColumnAsync(connection, tx, table, "record_sha256", "TEXT", ct);
+        }
+
+        await ExecuteAsync(connection, tx, """
+CREATE TABLE IF NOT EXISTS trace_deletion_audits (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    started_at TEXT NOT NULL,
+    disposition TEXT NOT NULL,
+    previous_tier TEXT NOT NULL,
+    deleted_at TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    deleted_by TEXT,
+    record_sha256 TEXT,
+    artifact_bytes_freed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS ix_trace_deletion_audits_deleted_at ON trace_deletion_audits(deleted_at DESC);
+CREATE INDEX IF NOT EXISTS ix_trace_deletion_audits_run_id ON trace_deletion_audits(run_id);
+""", ct);
+    }
+
     private static async Task<string> ReadTableSqlAsync(
         SqliteConnection connection, SqliteTransaction tx, string table, CancellationToken ct)
     {

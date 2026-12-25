@@ -237,6 +237,119 @@ public sealed class StorageGovernanceAndArchiveTests
         Assert.False(maintenance.IsFailureLocked);
     }
 
+    [Fact]
+    public async Task IntegrityHashes_VerifyRunAndArchiveAndDetectTampering()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        await db.EnsureInitializedAsync();
+        var dbFactory = new VisionStudioDbFactory(db);
+
+        var tieringOpts = new FixedOptionsMonitor<StorageTieringOptions>(new StorageTieringOptions { Enabled = true });
+        var objectStore = new LocalFilesystemArtifactObjectStore(db, tieringOpts);
+        var tiering = new ArtifactTieringService(dbFactory, objectStore, tieringOpts);
+        var retention = new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { OkPreviewSampleEvery = 1, OkReplaySampleEvery = 1 });
+        var capacity = new StorageCapacityService(env, db, new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions()));
+        var traces = new TraceabilityStore(dbFactory, env, retention, capacity, maintenance: null, tiering: tiering);
+        var integrity = new TraceIntegrityService(dbFactory, tiering, objectStore);
+        var archiveService = new TraceArchiveService(dbFactory, traces, tiering, new NoOpExternalTraceSink(new FixedOptionsMonitor<ExternalStorageOptions>(new ExternalStorageOptions())));
+
+        var wf = new WorkflowDefinition("wf-int", "Integrity WF", [], []);
+        var previewBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9 };
+        var replayBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
+        var result = new WorkflowRunResult("run-int-1", false, 12.5, true, 64, 64, [], [], previewBytes, "NG")
+        {
+            ReplayInput = new ReplayInputArtifact(replayBytes, "node-1", 64, 64)
+        };
+        var recorded = await traces.RecordAsync(result, wf, new RunTraceContext("ProductionRuntime", "job-int", 1, StationId: "ST-1", ProductCode: "SN-999"), CancellationToken.None);
+
+        Assert.False(string.IsNullOrWhiteSpace(recorded.PreviewSha256));
+        Assert.False(string.IsNullOrWhiteSpace(recorded.ReplaySha256));
+        Assert.False(string.IsNullOrWhiteSpace(recorded.RecordSha256));
+
+        var runReport = await integrity.VerifyRunAsync("run-int-1");
+        Assert.True(runReport.IsValid);
+        Assert.True(runReport.RecordHashValid);
+        Assert.True(runReport.PreviewValid);
+        Assert.True(runReport.ReplayValid);
+
+        // Export & verify archive
+        var desc = await archiveService.ExportOrArchiveAsync(new TraceExportRequest(ExportMode: "NgOnly", Redact: true));
+        Assert.True(desc.Redacted);
+        Assert.Equal("NgOnly", desc.ExportMode);
+        var archiveVerify = await archiveService.VerifyArchiveAsync(desc.ArchiveId);
+        Assert.True(archiveVerify.IsValid);
+        Assert.True(archiveVerify.VerifiedEntries >= 3);
+
+        // Verify redaction inside traces.jsonl
+        var archivePath = archiveService.FindArchivePath(desc.ArchiveId)!;
+        using (var zip = ZipFile.OpenRead(archivePath))
+        {
+            Assert.NotNull(zip.GetEntry("ng-summary.json"));
+            using var sr = new StreamReader(zip.GetEntry("traces.jsonl")!.Open());
+            var jsonl = await sr.ReadToEndAsync();
+            Assert.DoesNotContain("SN-999", jsonl, StringComparison.Ordinal);
+            Assert.Contains("[REDACTED-PRODUCT]", jsonl, StringComparison.Ordinal);
+        }
+
+        // Tamper with preview file on disk -> integrity check must detect hash mismatch
+        var previewPath = traces.FindPreviewPath("run-int-1")!;
+        await File.WriteAllBytesAsync(previewPath, [0x00, 0x01, 0x02]);
+        var tamperedReport = await integrity.VerifyRunAsync("run-int-1");
+        Assert.False(tamperedReport.IsValid);
+        Assert.False(tamperedReport.PreviewValid);
+        Assert.Contains(tamperedReport.Issues, i => i.Code == "PREVIEW_HASH_MISMATCH" || i.Code == "PREVIEW_SIZE_MISMATCH");
+    }
+
+    [Fact]
+    public async Task SingleRunExport_DebugPackage_And_DeletionAudit_WorkEndToEnd()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        await db.EnsureInitializedAsync();
+        var dbFactory = new VisionStudioDbFactory(db);
+
+        var tieringOpts = new FixedOptionsMonitor<StorageTieringOptions>(new StorageTieringOptions { Enabled = true });
+        var objectStore = new LocalFilesystemArtifactObjectStore(db, tieringOpts);
+        var tiering = new ArtifactTieringService(dbFactory, objectStore, tieringOpts);
+        var retention = new FixedOptionsMonitor<TraceRetentionOptions>(new TraceRetentionOptions { MetadataRetentionDays = 1, OkPreviewSampleEvery = 1 });
+        var capacity = new StorageCapacityService(env, db, new FixedOptionsMonitor<StorageMaintenanceOptions>(new StorageMaintenanceOptions()));
+        var traces = new TraceabilityStore(dbFactory, env, retention, capacity, maintenance: null, tiering: tiering);
+        var observability = new RunObservabilityService(dbFactory, traces);
+        var analysis = new TraceAnalysisService(dbFactory, traces, observability);
+        var debugPkg = new TraceDebugPackageService(dbFactory, traces, analysis, tiering);
+        var archiveService = new TraceArchiveService(dbFactory, traces, tiering, new NoOpExternalTraceSink(new FixedOptionsMonitor<ExternalStorageOptions>(new ExternalStorageOptions())));
+
+        var wf = new WorkflowDefinition("wf-exp", "Export WF", [], []);
+        var oldTime = DateTimeOffset.UtcNow.AddDays(-5);
+        var result = new WorkflowRunResult("run-exp-1", true, 9.0, true, 32, 32, [], [], [0xFF, 0xD8, 0xFF, 0xD9], "OK")
+        {
+            StartedAt = oldTime
+        };
+        await traces.RecordAsync(result, wf, new RunTraceContext("ProductionRuntime", StationId: "ST-A", ProductCode: "PROD-1"), CancellationToken.None);
+
+        var singleDesc = await archiveService.ExportSingleRunAsync("run-exp-1", new TraceSingleRunExportRequest(IncludeArtifacts: true, Redact: true));
+        Assert.Equal(1, singleDesc.TraceCount);
+        Assert.True((await archiveService.VerifyArchiveAsync(singleDesc.ArchiveId)).IsValid);
+
+        var (pkgBytes, fileName) = await debugPkg.CreateAsync("run-exp-1", new TraceDebugPackageRequest(Redact: true));
+        Assert.Contains("run-exp-1-redacted", fileName, StringComparison.Ordinal);
+        using (var ms = new MemoryStream(pkgBytes))
+        using (var zip = new ZipArchive(ms, ZipArchiveMode.Read))
+        {
+            Assert.NotNull(zip.GetEntry("trace.json"));
+            Assert.NotNull(zip.GetEntry("node-reports.json"));
+            Assert.NotNull(zip.GetEntry("replay-manifest.json"));
+        }
+
+        // Cleanup expired metadata -> should write deletion audit
+        var changed = await traces.CleanupAsync(CancellationToken.None);
+        Assert.True(changed >= 1);
+        var status = await traces.StorageStatusAsync(CancellationToken.None);
+        Assert.NotNull(status.TierBreakdown);
+        Assert.True(status.TierBreakdown!.DeletedCount >= 1);
+    }
+
     private sealed class StubWorkflowRunner : IVisionWorkflowRunner
     {
         public Task<WorkflowRunResult> RunAsync(WorkflowDefinition workflow, VisionRunOptions? options = null, string? runId = null, CancellationToken cancellationToken = default)

@@ -254,6 +254,7 @@ export type Parity_RunTraceComparison = BackendFitsFrontend<Frontend.RunTraceCom
 export type Parity_PluginLoadInfo = BackendFitsFrontend<Frontend.PluginLoadInfo, Normalize<Schema<'PluginLoadInfo'>>>;
 export type Parity_PluginSdkInfo = BackendFitsFrontend<Frontend.PluginSdkInfo, Normalize<Schema<'PluginSdkInfo'>>>;
 export type Parity_PluginToolLoadInfo = BackendFitsFrontend<Frontend.PluginToolLoadInfo, Normalize<Schema<'PluginToolLoadInfo'>>>;
+export type Parity_FieldObservabilityReport = BackendFitsFrontend<Frontend.FieldObservabilityReport, Normalize<Schema<'FieldObservabilityReport'>>>;
 
 /**
  * 2026-11-12：把此前只在文档里说"还没对账"的 40 个同名 DTO 纳入编译期断言。

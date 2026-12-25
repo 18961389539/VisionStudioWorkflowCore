@@ -588,7 +588,7 @@ internal readonly record struct CaliperSamplingSettings(
         int maxCaliperCount) => new(
             SampleWidth: SubpixelEdgeCore.NormalizeSampleWidth(SubpixelEdgeCore.ClampedIntParameter(node, "sampleWidth", defaultSampleWidth, 1, 99)),
             MinContrast: Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "minContrast", 8)),
-            Polarity: SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling"),
+            Polarity: SubpixelEdgeCore.ChoiceParameter(node, "polarity", "any", "any", "rising", "falling", "auto"),
             Direction: SubpixelEdgeCore.ChoiceParameter(node, directionParameter, "strongest", "strongest", "firstfromstart", "firstfromend"),
             Sigma: SubpixelEdgeCore.SigmaParameter(node),
             CaliperCount: SubpixelEdgeCore.ClampedIntParameter(node, "caliperCount", defaultCaliperCount, 3, maxCaliperCount),

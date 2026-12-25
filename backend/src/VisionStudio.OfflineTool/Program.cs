@@ -1,4 +1,6 @@
+using System.Text;
 using System.Text.Json;
+using VisionStudio.Abstractions;
 
 namespace VisionStudio.OfflineTool;
 
@@ -35,6 +37,11 @@ internal static class Program
                 "healthcheck" => CmdHealthCheck(rest),
                 "upgrade" => CmdUpgrade(rest),
                 "rollback" => CmdRollback(rest),
+                "fingerprint" => CmdFingerprint(),
+                "create-license" => CmdCreateLicense(rest),
+                "verify-license" => CmdVerifyLicense(rest),
+                "create-crl" => CmdCreateCrl(rest),
+                "verify-crl" => CmdVerifyCrl(rest),
                 _ => UnknownCommand(cmd)
             };
         }
@@ -229,7 +236,8 @@ internal static class Program
         var allowUnsigned = HasFlag(args, "--allow-unsigned");
         var requireAllow = HasFlag(args, "--require-allowlist");
         var minFreeMb = int.TryParse(GetOpt(args, "--min-free-mb"), out var mb) ? mb : 512;
-        var result = UpgradeOrchestrator.RunPreflight(bundleDir, installDir, dataRoot, baseUrl, token, thumb, allowUnsigned, requireAllow, minFreeMb);
+        var allowDowngrade = HasFlag(args, "--allow-downgrade");
+        var result = UpgradeOrchestrator.RunPreflight(bundleDir, installDir, dataRoot, baseUrl, token, thumb, allowUnsigned, requireAllow, minFreeMb, allowDowngrade);
         Console.WriteLine(JsonSerializer.Serialize(result, OfflineJson.Options));
         return result.Passed ? 0 : 2;
     }
@@ -315,6 +323,7 @@ internal static class Program
             HealthTimeoutSeconds: int.TryParse(GetOpt(args, "--timeout"), out var t) ? t : 90,
             CheckFrontend: !HasFlag(args, "--skip-frontend"),
             CheckAuth401: HasFlag(args, "--check-auth-401"),
+            AllowDowngrade: HasFlag(args, "--allow-downgrade"),
             StopCommand: GetOpt(args, "--stop-cmd"),
             StartCommand: GetOpt(args, "--start-cmd"));
 
@@ -335,6 +344,95 @@ internal static class Program
         var ok = UpgradeOrchestrator.ExecuteManualRollback(installDir, dataRoot, backupDir, stopCmd, startCmd, baseUrl, timeout);
         Console.WriteLine(ok ? "Rollback succeeded." : "Rollback failed.");
         return ok ? 0 : 1;
+    }
+
+    private static int CmdFingerprint()
+    {
+        var fp = DeviceFingerprintService.GetCurrentFingerprint();
+        Console.WriteLine(JsonSerializer.Serialize(fp, OfflineJson.Options));
+        return 0;
+    }
+
+    private static int CmdCreateLicense(string[] args)
+    {
+        var outPath = GetOpt(args, "--out") ?? throw new ArgumentException("--out is required.");
+        var pfxPath = GetOpt(args, "--pfx") ?? throw new ArgumentException("--pfx is required.");
+        var password = GetOpt(args, "--password") ?? throw new ArgumentException("--password is required.");
+        var licenseId = GetOpt(args, "--id") ?? $"LIC-{DateTimeOffset.UtcNow:yyyyMMdd}-{Guid.NewGuid().ToString("N")[..6].ToUpperInvariant()}";
+        var customer = GetOpt(args, "--customer") ?? throw new ArgumentException("--customer is required.");
+        var tier = GetOpt(args, "--tier") ?? "Professional";
+        var days = int.TryParse(GetOpt(args, "--days"), out var d) ? d : 365;
+        var expiresAt = DateTimeOffset.TryParse(GetOpt(args, "--expires-at"), out var exp) ? exp : DateTimeOffset.UtcNow.AddDays(days);
+        var fps = SplitCsv(GetOpt(args, "--fingerprints"));
+        var features = SplitCsv(GetOpt(args, "--features"), ["*"]);
+        var nodes = SplitCsv(GetOpt(args, "--nodes"), ["*"]);
+        var packages = SplitCsv(GetOpt(args, "--packages"), ["*"]);
+        int? maxNodes = int.TryParse(GetOpt(args, "--max-nodes"), out var mn) ? mn : null;
+        int? maxCameras = int.TryParse(GetOpt(args, "--max-cameras"), out var mc) ? mc : null;
+        var alg = GetOpt(args, "--alg") ?? "RSA-SHA256";
+
+        var manifest = CommercialLicenseValidator.CreateSignedLicense(
+            licenseId, customer, tier, expiresAt, fps, features, nodes, packages,
+            maxNodes, maxCameras, pfxPath, password, alg);
+
+        var dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(outPath, JsonSerializer.Serialize(manifest, CommercialLicenseValidator.JsonOptions), new UTF8Encoding(false));
+        Console.WriteLine($"Created signed license '{licenseId}' -> {outPath}");
+        return 0;
+    }
+
+    private static int CmdVerifyLicense(string[] args)
+    {
+        var path = RequireArg(args, 0, "licensePath");
+        var thumb = GetOpt(args, "--trusted-thumbprint");
+        var fp = GetOpt(args, "--fingerprint") ?? DeviceFingerprintService.GetCurrentFingerprint().Fingerprint;
+        var crlPath = GetOpt(args, "--crl");
+        HashSet<string>? revoked = null;
+        if (!string.IsNullOrWhiteSpace(crlPath) && File.Exists(crlPath))
+        {
+            var crl = JsonSerializer.Deserialize<LicenseRevocationManifest>(File.ReadAllBytes(crlPath), CommercialLicenseValidator.JsonOptions);
+            if (crl is not null)
+                revoked = crl.Entries.Select(e => e.LicenseId).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        var res = CommercialLicenseValidator.VerifyFile(path, thumb, fp, revoked);
+        Console.WriteLine(JsonSerializer.Serialize(res, OfflineJson.Options));
+        return res.Valid ? 0 : 1;
+    }
+
+    private static int CmdCreateCrl(string[] args)
+    {
+        var outPath = GetOpt(args, "--out") ?? throw new ArgumentException("--out is required.");
+        var pfxPath = GetOpt(args, "--pfx") ?? throw new ArgumentException("--pfx is required.");
+        var password = GetOpt(args, "--password") ?? throw new ArgumentException("--password is required.");
+        var crlId = GetOpt(args, "--id") ?? $"CRL-{DateTimeOffset.UtcNow:yyyyMMddHHmmss}";
+        var reason = GetOpt(args, "--reason") ?? "Revoked by administrator";
+        var ids = SplitCsv(GetOpt(args, "--revoke"));
+        var entries = ids.Select(id => new RevokedLicenseEntry(id, DateTimeOffset.UtcNow, reason)).ToArray();
+        var alg = GetOpt(args, "--alg") ?? "RSA-SHA256";
+        var crl = CommercialLicenseValidator.CreateSignedCrl(crlId, entries, pfxPath, password, alg);
+        var dir = Path.GetDirectoryName(Path.GetFullPath(outPath));
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        File.WriteAllText(outPath, JsonSerializer.Serialize(crl, CommercialLicenseValidator.JsonOptions), new UTF8Encoding(false));
+        Console.WriteLine($"Created signed CRL '{crlId}' ({entries.Length} entries) -> {outPath}");
+        return 0;
+    }
+
+    private static int CmdVerifyCrl(string[] args)
+    {
+        var path = RequireArg(args, 0, "crlPath");
+        var thumb = GetOpt(args, "--trusted-thumbprint");
+        var crl = JsonSerializer.Deserialize<LicenseRevocationManifest>(File.ReadAllBytes(path), CommercialLicenseValidator.JsonOptions)
+            ?? throw new InvalidDataException("Empty CRL payload.");
+        var res = CommercialLicenseValidator.VerifyCrl(crl, thumb);
+        Console.WriteLine(JsonSerializer.Serialize(res, OfflineJson.Options));
+        return res.Valid ? 0 : 1;
+    }
+
+    private static IReadOnlyList<string> SplitCsv(string? raw, string[]? fallback = null)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return fallback ?? [];
+        return raw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static int UnknownCommand(string cmd)

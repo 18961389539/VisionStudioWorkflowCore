@@ -2,7 +2,7 @@ import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
-vi.mock('../services/apiClient', () => ({ apiFetch }));
+vi.mock('../services/apiClient', () => ({ apiFetch, readJsonResponse: (res: Response) => res.json() }));
 
 // DiagnosticsPanel 会建 SignalR 连接；这里只关心 HTTP 快照里的计数器状态，
 // 把 hub 换成永不触发事件的桩，避免测试依赖真实 WebSocket。

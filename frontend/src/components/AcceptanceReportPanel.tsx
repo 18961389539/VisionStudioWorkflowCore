@@ -97,6 +97,11 @@ type AcceptanceReport = {
     issues: string[];
     blockers: string[];
   } | null;
+  nodeInventory?: { nodeId: string; name: string; type: string; parameterCount: number }[];
+  parameterInventory?: { target: string; valueSummary: string; source: string }[];
+  testSamples?: { sampleId: string; source: string; actualDisposition: string; durationMs: number; note?: string | null }[];
+  measurementResults?: { metricName: string; unit: string; nominal?: number | null; mean?: number | null; stdDev?: number | null; cpk?: number | null; grade: string }[];
+  exceptionRecords?: { source: string; code: string; severity: string; message: string; occurredAt: string; status: string }[];
 };
 
 type Props = {
@@ -119,6 +124,7 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
 
+  const [reportType, setReportType] = useState<'FAT' | 'SAT'>('FAT');
   const [projectName, setProjectName] = useState(text('锂电池顶盖焊缝缺陷检测', 'Battery Lid Weld Defect Inspection'));
   const [customerName, setCustomerName] = useState(text('客户制造中心', 'Customer Manufacturing Center'));
   const [equipmentCode, setEquipmentCode] = useState('VS-AOI-001');
@@ -203,6 +209,7 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
       const generated = await apiJson<AcceptanceReport>(accApi.generate, {
         method: 'POST',
         body: JSON.stringify({
+          reportType,
           projectName,
           customerName,
           equipmentCode,
@@ -238,6 +245,18 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
         <Col xs={24} lg={8}>
           <Card size="small" title={text('验收报告参数配置', 'Acceptance Report Configuration')}>
             <Space orientation="vertical" style={{ width: '100%' }} size={8}>
+              <div>
+                <Typography.Text type="secondary">{text('验收类型 (FAT / SAT)', 'Acceptance Type (FAT / SAT)')}</Typography.Text>
+                <Select
+                  style={{ width: '100%' }}
+                  value={reportType}
+                  onChange={(v) => setReportType(v)}
+                  options={[
+                    { value: 'FAT', label: text('FAT（出厂验收报告）', 'FAT (Factory Acceptance Test)') },
+                    { value: 'SAT', label: text('SAT（现场验收报告）', 'SAT (Site Acceptance Test)') },
+                  ]}
+                />
+              </div>
               <div>
                 <Typography.Text type="secondary">{text('项目名称', 'Project Name')}</Typography.Text>
                 <Input value={projectName} onChange={e => setProjectName(e.target.value)} />
@@ -433,6 +452,56 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                   { title: text('原因', 'Reason'), dataIndex: 'reason', ellipsis: true },
                 ]}
               />
+              {(report.nodeInventory?.length ?? 0) > 0 && (
+                <>
+                  <Divider style={{ margin: '10px 0' }}>{text('节点清单', 'Node Inventory')}</Divider>
+                  <Table
+                    size="small"
+                    rowKey="nodeId"
+                    pagination={{ pageSize: 5 }}
+                    dataSource={report.nodeInventory}
+                    columns={[
+                      { title: text('节点 ID', 'Node ID'), dataIndex: 'nodeId', width: 140 },
+                      { title: text('名称', 'Name'), dataIndex: 'name' },
+                      { title: text('类型', 'Type'), dataIndex: 'type' },
+                      { title: text('参数数', 'Params'), dataIndex: 'parameterCount', width: 80 }
+                    ]}
+                  />
+                </>
+              )}
+              {(report.parameterInventory?.length ?? 0) > 0 && (
+                <>
+                  <Divider style={{ margin: '10px 0' }}>{text('参数清单', 'Parameter Inventory')}</Divider>
+                  <Table
+                    size="small"
+                    rowKey={(r) => `${r.source}-${r.target}`}
+                    pagination={{ pageSize: 5 }}
+                    dataSource={report.parameterInventory}
+                    columns={[
+                      { title: text('参数目标', 'Target'), dataIndex: 'target' },
+                      { title: text('值', 'Value'), dataIndex: 'valueSummary', ellipsis: true },
+                      { title: text('来源', 'Source'), dataIndex: 'source', width: 110 }
+                    ]}
+                  />
+                </>
+              )}
+              {(report.exceptionRecords?.length ?? 0) > 0 && (
+                <>
+                  <Divider style={{ margin: '10px 0' }}>{text('异常与告警记录', 'Exceptions & Alarms')}</Divider>
+                  <Table
+                    size="small"
+                    rowKey={(r) => `${r.occurredAt}-${r.code}`}
+                    pagination={{ pageSize: 5 }}
+                    dataSource={report.exceptionRecords}
+                    columns={[
+                      { title: text('代码', 'Code'), dataIndex: 'code', width: 120 },
+                      { title: text('级别', 'Severity'), dataIndex: 'severity', width: 90 },
+                      { title: text('消息', 'Message'), dataIndex: 'message', ellipsis: true },
+                      { title: text('状态', 'Status'), dataIndex: 'status', width: 95 }
+                    ]}
+                  />
+                </>
+              )}
             </Card>
           ) : (
             <Card size="small">

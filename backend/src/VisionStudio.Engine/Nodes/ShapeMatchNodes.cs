@@ -163,8 +163,146 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         summary["warningCount"] = warn;
         summary["diagnosticsLevel"] = level;
 
-        var frame = context.RequireImage("image").CoordinateFrame;
+        var maxOcclusionRatio = found && outputs.TryGetValue("occludedPointRatio", out var occludedValue)
+            ? Math.Clamp(MatchingContract.ToDouble(occludedValue.Value, 0), 0, 1)
+            : found && outputs.TryGetValue("coverageScore", out var coverageValue)
+                ? Math.Clamp(1d - MatchingContract.ToDouble(coverageValue.Value, 1d), 0, 1)
+                : 0d;
         var minScoreValue = node.GetDouble("minScore", 0.6);
+        var maxDeformationPx = node.GetInt("maxDeformationPx", 0);
+        var rejectFalseMatches = node.GetBool("rejectFalseMatches", true);
+        var minValidEdgeRatio = Math.Clamp(node.GetDouble("minValidEdgeRatio", 0.2), 0, 1);
+        var minGradientConsistency = Math.Clamp(node.GetDouble("minGradientConsistency", 0.3), 0, 1);
+        var maxBackgroundCompetition = Math.Clamp(node.GetDouble("maxBackgroundCompetition", 0.85), 0, 1);
+        var clutterEnabled = node.GetRoi("clutterRoi") is { Type: VisionRoiType.Rectangle };
+        var effectiveMaxBgCompetition = clutterEnabled
+            ? Math.Max(maxBackgroundCompetition, Math.Clamp(node.GetDouble("maxClutterScore", 0.2), 0, 1))
+            : maxBackgroundCompetition;
+        var minContrast = Math.Clamp(node.GetDouble("minContrast", 5), 0, 255);
+        var minConfidence = Math.Clamp(node.GetDouble("minConfidence", 0.05), 0, 1);
+
+        if (found && rejectFalseMatches && !clutterEnabled)
+        {
+            string? falseMatchReason = null;
+            var hasValidEdge = outputs.TryGetValue("validEdgePointRatio", out var validEdgeOut) && validEdgeOut is not null;
+            var validEdgeVal = hasValidEdge ? MatchingContract.ToDouble(validEdgeOut!.Value, 1d) : 1d;
+            var hasGradCons = outputs.TryGetValue("gradientConsistency", out var gradConsOut) && gradConsOut is not null;
+            var gradConsVal = hasGradCons ? MatchingContract.ToDouble(gradConsOut!.Value, 1d) : 1d;
+            var hasBgComp = outputs.TryGetValue("backgroundCompetition", out var bgCompOut) && bgCompOut is not null;
+            var bgCompVal = hasBgComp ? MatchingContract.ToDouble(bgCompOut!.Value, 0d) : 0d;
+            var orientedModelPts = outputs.TryGetValue("orientedModelPointCount", out var orientedOut) && orientedOut is not null
+                ? (long)Math.Round(MatchingContract.ToDouble(orientedOut.Value, 0))
+                : 0L;
+
+            if (hasValidEdge && minContrast > 0 && validEdgeVal < minValidEdgeRatio)
+                falseMatchReason = "low-contrast";
+            else if (hasGradCons && (orientedModelPts >= 8 || !managed) && gradConsVal < minGradientConsistency)
+                falseMatchReason = "texture-only-false-match";
+            else if (hasBgComp && bgCompVal > effectiveMaxBgCompetition)
+                falseMatchReason = "high-clutter-false-match";
+
+            if (falseMatchReason is not null)
+            {
+                found = false;
+                count = 0L;
+                score = 0d;
+                maxOcclusionRatio = 0d;
+                outputs["found"] = VisionValue.Boolean(false);
+                outputs["count"] = VisionValue.Integer(0);
+                outputs["score"] = VisionValue.Double(0d);
+                outputs["calibratedScore"] = VisionValue.Double(0d);
+                outputs["detections"] = VisionValue.Detections([]);
+                summary["found"] = false;
+                summary["reason"] = falseMatchReason;
+            }
+        }
+
+        var measuredDeformation = found
+            ? (outputs.TryGetValue("measuredDeformation", out var defOut)
+                ? Math.Max(0d, MatchingContract.ToDouble(defOut.Value, 0d))
+                : Math.Max(0d, MatchingContract.ToDouble(summary.GetValueOrDefault("meanEdgeDistancePx"), 0d)))
+            : 0d;
+        outputs["measuredDeformation"] = VisionValue.Double(measuredDeformation);
+        summary["measuredDeformation"] = measuredDeformation;
+        outputs["maxDeformationPx"] = VisionValue.Double(maxDeformationPx);
+        summary["maxDeformationPx"] = (double)maxDeformationPx;
+
+        double calibratedScore;
+        if (found)
+        {
+            if (outputs.TryGetValue("calibratedScore", out var calOut))
+            {
+                calibratedScore = Math.Clamp(MatchingContract.ToDouble(calOut.Value, score), 0d, 1d);
+            }
+            else
+            {
+                var edgeCov = outputs.TryGetValue("edgeCoverage", out var ecOut) ? Math.Clamp(MatchingContract.ToDouble(ecOut.Value, 1d - maxOcclusionRatio), 0d, 1d) : Math.Clamp(1d - maxOcclusionRatio, 0d, 1d);
+                var gradCons = outputs.TryGetValue("gradientConsistency", out var gcOut) ? Math.Clamp(MatchingContract.ToDouble(gcOut.Value, 1d), 0d, 1d) : 1d;
+                var bgComp = outputs.TryGetValue("backgroundCompetition", out var bcOut) ? Math.Clamp(MatchingContract.ToDouble(bcOut.Value, 0d), 0d, 1d) : 0d;
+                var qualityFactor = Math.Clamp(0.45 * edgeCov + 0.30 * gradCons + 0.25 * (1d - bgComp), 0d, 1d);
+                var defPenalty = maxDeformationPx > 0
+                    ? Math.Exp(-0.15 * Math.Max(0d, measuredDeformation - 1d) / Math.Max(1d, maxDeformationPx))
+                    : 1d;
+                calibratedScore = Math.Clamp(score * (0.7 + 0.3 * qualityFactor) * defPenalty, 0d, 1d);
+            }
+        }
+        else
+        {
+            calibratedScore = 0d;
+        }
+        outputs["calibratedScore"] = VisionValue.Double(calibratedScore);
+        summary["calibratedScore"] = calibratedScore;
+
+        if (found && !managed)
+            ApplyMultiTargetRanking(outputs, summary, node.GetString("sortBy", "calibratedScore"), minScoreValue, calibratedScore, maxOcclusionRatio, measuredDeformation);
+
+        var expectedCount = node.GetInt("expectedCount", -1);
+        var countDelta = expectedCount >= 0 ? count - expectedCount : 0L;
+        var countChanged = expectedCount >= 0 && count != expectedCount;
+        var countAlert = countChanged
+            ? $"count-changed: expected {expectedCount}, actual {count} (delta {countDelta:+#;-#;0})"
+            : "none";
+        outputs["expectedCount"] = VisionValue.Integer(expectedCount);
+        outputs["countDelta"] = VisionValue.Integer(countDelta);
+        outputs["countChanged"] = VisionValue.Boolean(countChanged);
+        outputs["countAlert"] = VisionValue.String(countAlert);
+        summary["expectedCount"] = expectedCount;
+        summary["countDelta"] = countDelta;
+        summary["countChanged"] = countChanged;
+        summary["countAlert"] = countAlert;
+
+        var rawConfidence = found ? MatchingContract.NormalizeMargin(score, minScoreValue, 0d, 1d) : 0d;
+        var calibratedConfidence = found ? MatchingContract.NormalizeMargin(calibratedScore, minScoreValue, 0d, 1d) : 0d;
+        var effectiveConfidence = Math.Min(rawConfidence, calibratedConfidence);
+        bool releaseBlocked;
+        string verdict;
+        if (!found)
+        {
+            releaseBlocked = true;
+            verdict = "Fail";
+        }
+        else if (score < minScoreValue - 1e-9 || calibratedScore < minScoreValue - 1e-9)
+        {
+            releaseBlocked = true;
+            verdict = calibratedScore < minScoreValue * 0.85 ? "Fail" : "Uncertain";
+        }
+        else if (effectiveConfidence < minConfidence - 1e-9)
+        {
+            releaseBlocked = true;
+            verdict = "Uncertain";
+        }
+        else if (countChanged)
+        {
+            releaseBlocked = true;
+            verdict = (count == 0 && expectedCount > 0) ? "Fail" : "Uncertain";
+        }
+        else
+        {
+            releaseBlocked = false;
+            verdict = "Pass";
+        }
+
+        var frame = context.RequireImage("image").CoordinateFrame;
         var rawCandidateCount = summary.TryGetValue("rawCandidateCount", out var rawCandidateValue)
             ? (long)Math.Round(MatchingContract.ToDouble(rawCandidateValue, 0))
             : count + (long)Math.Round(MatchingContract.ToDouble(summary.GetValueOrDefault("suppressedCount"), 0));
@@ -174,11 +312,7 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
             : (found && outputs.TryGetValue("coverageScore", out var coverageForInliers) && outputs.TryGetValue("modelPointCount", out var modelPointsForInliers)
                 ? (long)Math.Round(MatchingContract.ToDouble(coverageForInliers.Value, 0) * MatchingContract.ToDouble(modelPointsForInliers.Value, 0))
                 : 0L);
-        var occlusionRatio = found && outputs.TryGetValue("occludedPointRatio", out var occludedValue)
-            ? Math.Clamp(MatchingContract.ToDouble(occludedValue.Value, 0), 0, 1)
-            : found && outputs.TryGetValue("coverageScore", out var coverageValue)
-                ? Math.Clamp(1d - MatchingContract.ToDouble(coverageValue.Value, 1d), 0, 1)
-                : 0d;
+        var occlusionRatio = maxOcclusionRatio;
         var failureReason = found ? "none" : DeriveShapeFailureReason(summary, rawCandidateCount, managed, trainingMode, previewOnly);
         MatchingContract.Apply(outputs, summary, new MatchingContractReport
         {
@@ -210,6 +344,9 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
             BudgetExceededReason = budget.ResolveExceededReason(),
             MinScoreMargin = node.GetDouble("minScoreMargin", 0.05),
             MaxAmbiguityScore = node.GetDouble("maxAmbiguityScore", 0.92),
+            CalibratedScore = calibratedScore,
+            ReleaseBlocked = releaseBlocked,
+            Verdict = verdict,
             Parameters = new Dictionary<string, object?>
             {
                 ["engine"] = engine,
@@ -256,7 +393,16 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
                 ["nmsMode"] = node.GetString("nmsMode", "hard"),
                 ["maxOcclusionRatio"] = node.GetDouble("maxOcclusionRatio", 1),
                 ["qualityTolerancePx"] = node.GetDouble("qualityTolerancePx", 2.5),
-                ["subpixel"] = node.GetBool("subpixel", true)
+                ["subpixel"] = node.GetBool("subpixel", true),
+                ["calibratedScore"] = calibratedScore,
+                ["measuredDeformation"] = measuredDeformation,
+                ["maxDeformationPx"] = maxDeformationPx,
+                ["expectedCount"] = expectedCount,
+                ["countDelta"] = countDelta,
+                ["countChanged"] = countChanged,
+                ["countAlert"] = countAlert,
+                ["releaseBlocked"] = releaseBlocked,
+                ["verdict"] = verdict
             },
             OverlayCount = result.Overlays?.Count ?? 0,
             Capabilities = new Dictionary<string, object?>
@@ -267,7 +413,10 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
                 ["failureReason"] = true, ["coordinateFrame"] = true,
                 ["inlierCount"] = true, ["occlusionRatio"] = true,
                 ["polarityModes"] = true, ["gradientDirection"] = true, ["subpixel"] = true,
-                ["qualityMetrics"] = true, ["localAndGlobalScore"] = true
+                ["qualityMetrics"] = true, ["localAndGlobalScore"] = true,
+                ["calibratedScore"] = true, ["multiTargetRanking"] = true,
+                ["localDeformation"] = true, ["falseMatchRejection"] = true,
+                ["countChangeDetection"] = true, ["releaseGate"] = true
             }
         });
 
@@ -296,7 +445,14 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
                 ["count"] = VisionValue.Integer(0),
                 ["detections"] = VisionValue.Detections([]),
                 ["suppressedCount"] = VisionValue.Integer(0),
-                ["suppressionReasonsJson"] = VisionValue.String("[]")
+                ["suppressionReasonsJson"] = VisionValue.String("[]"),
+                ["calibratedScore"] = VisionValue.Double(0d),
+                ["measuredDeformation"] = VisionValue.Double(0d),
+                ["maxDeformationPx"] = VisionValue.Double(node.GetInt("maxDeformationPx", 0)),
+                ["expectedCount"] = VisionValue.Integer(node.GetInt("expectedCount", -1)),
+                ["countDelta"] = VisionValue.Integer(node.GetInt("expectedCount", -1) >= 0 ? -node.GetInt("expectedCount", -1) : 0),
+                ["countChanged"] = VisionValue.Boolean(node.GetInt("expectedCount", -1) > 0),
+                ["countAlert"] = VisionValue.String(node.GetInt("expectedCount", -1) > 0 ? $"count-changed: expected {node.GetInt("expectedCount", -1)}, actual 0 (delta {-node.GetInt("expectedCount", -1):+#;-#;0})" : "none")
             };
             var summary = new Dictionary<string, object?>
             {
@@ -338,6 +494,9 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
                 TimeoutMs = budget.TimeoutMs,
                 ComputeBudgetMs = budget.ComputeBudgetMs,
                 BudgetExceededReason = reason,
+                CalibratedScore = 0d,
+                ReleaseBlocked = true,
+                Verdict = "Fail",
                 Parameters = new Dictionary<string, object?>
                 {
                     ["engine"] = engine, ["minScore"] = minScore,
@@ -421,6 +580,122 @@ public sealed class ShapeMatchNode : IVisionNodeExecutor
         var qualityTolerancePx = node.GetDouble("qualityTolerancePx", 2.5);
         if (!double.IsFinite(qualityTolerancePx) || qualityTolerancePx is < 0.5 or > 20)
             throw new InvalidOperationException("qualityTolerancePx must be finite in 0.5..20.");
+        var angleStart = node.GetDouble("searchAngleStartDeg", -180);
+        var angleEnd = node.GetDouble("searchAngleEndDeg", 180);
+        if (!double.IsFinite(angleStart) || !double.IsFinite(angleEnd) || angleStart > angleEnd)
+            throw new InvalidOperationException("searchAngleStartDeg must be finite and <= searchAngleEndDeg.");
+        var scaleMinPct = node.GetDouble("searchScaleMinPercent", 50);
+        var scaleMaxPct = node.GetDouble("searchScaleMaxPercent", 150);
+        if (!double.IsFinite(scaleMinPct) || !double.IsFinite(scaleMaxPct) || scaleMinPct <= 0 || scaleMinPct > scaleMaxPct)
+            throw new InvalidOperationException("searchScaleMinPercent must be finite, > 0, and <= searchScaleMaxPercent.");
+        var expectedCount = node.GetInt("expectedCount", -1);
+        if (expectedCount < -1)
+            throw new InvalidOperationException("expectedCount must be >= -1 (-1 disables count change detection).");
+        var minConfidence = node.GetDouble("minConfidence", 0.05);
+        if (!double.IsFinite(minConfidence) || minConfidence is < 0 or > 1)
+            throw new InvalidOperationException("minConfidence must be finite in [0,1].");
+        var minValidEdgeRatio = node.GetDouble("minValidEdgeRatio", 0.2);
+        var minGradientConsistency = node.GetDouble("minGradientConsistency", 0.3);
+        var maxBackgroundCompetition = node.GetDouble("maxBackgroundCompetition", 0.85);
+        if (!double.IsFinite(minValidEdgeRatio) || minValidEdgeRatio is < 0 or > 1 ||
+            !double.IsFinite(minGradientConsistency) || minGradientConsistency is < 0 or > 1 ||
+            !double.IsFinite(maxBackgroundCompetition) || maxBackgroundCompetition is < 0 or > 1)
+            throw new InvalidOperationException("minValidEdgeRatio, minGradientConsistency, and maxBackgroundCompetition must be finite in [0,1].");
+    }
+
+    private static void ApplyMultiTargetRanking(
+        Dictionary<string, VisionValue> outputs,
+        Dictionary<string, object?> summary,
+        string sortByRaw,
+        double minScore,
+        double topCalibratedScore,
+        double topOcclusionRatio,
+        double topMeasuredDeformation)
+    {
+        if (!summary.TryGetValue("candidateList", out var listObj) || listObj is not IEnumerable<object?> rawList)
+            return;
+        var entries = rawList.OfType<IDictionary<string, object?>>().ToList();
+        if (entries.Count == 0) return;
+
+        var topScore = Math.Max(1e-9, MatchingContract.ToDouble(entries[0].TryGetValue("score", out var s0) ? s0 : null, 1d));
+        var calibrationScale = Math.Clamp(topCalibratedScore / topScore, 0d, 1d);
+        foreach (var entry in entries)
+        {
+            var entryScore = MatchingContract.ToDouble(entry.TryGetValue("score", out var sv) ? sv : null, 0d);
+            var entryCal = entry.TryGetValue("calibratedScore", out var cv) && cv is not null
+                ? Math.Clamp(MatchingContract.ToDouble(cv, entryScore), 0d, 1d)
+                : Math.Clamp(entryScore * calibrationScale, 0d, 1d);
+            var entryConf = minScore >= 1d - 1e-9
+                ? (entryCal >= minScore ? 1d : 0d)
+                : Math.Clamp((entryCal - minScore) / Math.Max(1e-9, 1d - minScore), 0d, 1d);
+            entry["calibratedScore"] = entryCal;
+            entry["confidence"] = entryConf;
+            if (!entry.ContainsKey("occlusionRatio")) entry["occlusionRatio"] = topOcclusionRatio;
+            if (!entry.ContainsKey("measuredDeformation")) entry["measuredDeformation"] = topMeasuredDeformation;
+        }
+
+        if (entries.Count <= 1)
+        {
+            entries[0]["rank"] = 1;
+            return;
+        }
+
+        var sortBy = sortByRaw.Trim().ToLowerInvariant();
+        var sorted = sortBy switch
+        {
+            "position" or "rowfirst" => entries
+                .OrderBy(e => MatchingContract.ToDouble(e.TryGetValue("y", out var y) ? y : null, 0d))
+                .ThenBy(e => MatchingContract.ToDouble(e.TryGetValue("x", out var x) ? x : null, 0d))
+                .ThenByDescending(e => MatchingContract.ToDouble(e.TryGetValue("calibratedScore", out var c) ? c : null, 0d))
+                .ToList(),
+            "score" => entries
+                .OrderByDescending(e => MatchingContract.ToDouble(e.TryGetValue("score", out var s) ? s : null, 0d))
+                .ThenBy(e => MatchingContract.ToDouble(e.TryGetValue("y", out var y) ? y : null, 0d))
+                .ThenBy(e => MatchingContract.ToDouble(e.TryGetValue("x", out var x) ? x : null, 0d))
+                .ToList(),
+            _ => entries
+                .OrderByDescending(e => MatchingContract.ToDouble(e.TryGetValue("calibratedScore", out var c) ? c : null, 0d))
+                .ThenByDescending(e => MatchingContract.ToDouble(e.TryGetValue("confidence", out var cf) ? cf : null, 0d))
+                .ThenBy(e => MatchingContract.ToDouble(e.TryGetValue("y", out var y) ? y : null, 0d))
+                .ThenBy(e => MatchingContract.ToDouble(e.TryGetValue("x", out var x) ? x : null, 0d))
+                .ToList()
+        };
+
+        for (var i = 0; i < sorted.Count; i++)
+        {
+            sorted[i]["index"] = i;
+            sorted[i]["rank"] = i + 1;
+        }
+        summary["candidateList"] = sorted;
+
+        if (outputs.TryGetValue("detections", out var detVal) && detVal.Value is IReadOnlyList<VisionDetection> dets && dets.Count == sorted.Count)
+        {
+            var reordered = sorted.Select((e, newIdx) =>
+            {
+                var ex = MatchingContract.ToDouble(e.TryGetValue("x", out var xv) ? xv : null, 0d);
+                var ey = MatchingContract.ToDouble(e.TryGetValue("y", out var yv) ? yv : null, 0d);
+                var match = dets.OrderBy(d => Math.Pow(d.BoundingBox.X + d.BoundingBox.Width / 2d - ex, 2) + Math.Pow(d.BoundingBox.Y + d.BoundingBox.Height / 2d - ey, 2)).First();
+                return match with { Index = newIdx };
+            }).ToArray();
+            outputs["detections"] = VisionValue.Detections(reordered);
+            var best = sorted[0];
+            var bx = MatchingContract.ToDouble(best.TryGetValue("x", out var bxv) ? bxv : null, 0d);
+            var by = MatchingContract.ToDouble(best.TryGetValue("y", out var byv) ? byv : null, 0d);
+            var bang = MatchingContract.ToDouble(best.TryGetValue("angle", out var bav) ? bav : null, 0d);
+            var bscale = MatchingContract.ToDouble(best.TryGetValue("scale", out var bsv) ? bsv : null, 1d);
+            var bscore = MatchingContract.ToDouble(best.TryGetValue("score", out var bsc) ? bsc : null, 0d);
+            var bcal = MatchingContract.ToDouble(best.TryGetValue("calibratedScore", out var bcalv) ? bcalv : null, bscore);
+            outputs["x"] = VisionValue.Double(bx);
+            outputs["y"] = VisionValue.Double(by);
+            outputs["angle"] = VisionValue.Double(bang);
+            outputs["scale"] = VisionValue.Double(bscale);
+            outputs["score"] = VisionValue.Double(bscore);
+            outputs["calibratedScore"] = VisionValue.Double(bcal);
+            outputs["center"] = VisionValue.Point(new(bx, by));
+            outputs["position"] = VisionValue.Point(new(bx, by));
+            outputs["pose"] = VisionValue.Pose(new(bx, by, bang));
+            outputs["rectangle"] = VisionValue.Rectangle(reordered[0].BoundingBox);
+        }
     }
 
     private static void EmitDouble(Dictionary<string, VisionValue> outputs, Dictionary<string, object?> summary, string outName, string key)

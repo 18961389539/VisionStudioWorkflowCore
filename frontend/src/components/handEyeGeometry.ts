@@ -41,8 +41,6 @@ export type HandEyePrecheck = {
 
 type TextFn = (zh: string, en: string) => string;
 
-const langText = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
-
 export const rad = (deg: number): number => (deg * Math.PI) / 180;
 
 export const mul = (a: Se2Pose, b: Se2Pose): Se2Pose => ({
@@ -69,14 +67,15 @@ export const toSamplesJson = (samples: SampleRow[]): string => JSON.stringify({
 }, null, 2);
 
 export const rowsFromSamplesJson = (json: string, lang: Lang): SampleRow[] => {
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const parsed = JSON.parse(json) as { samples?: Array<{ robot: Pose; vision: Pose }> };
   if (!Array.isArray(parsed.samples)) {
-    throw new Error(langText(lang, 'JSON 需包含 samples 数组', 'JSON must contain a samples array'));
+    throw new Error(text('JSON 需包含 samples 数组', 'JSON must contain a samples array'));
   }
   return parsed.samples.map((s, i) => {
     const values = [s.robot?.x, s.robot?.y, s.robot?.thetaDeg, s.vision?.x, s.vision?.y, s.vision?.thetaDeg];
     if (values.some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
-      throw new Error(langText(lang, `样本 ${i} 含非有限数值`, `Sample ${i} contains a non-finite value`));
+      throw new Error(text(`样本 ${i} 含非有限数值`, `Sample ${i} contains a non-finite value`));
     }
     return {
       key: String(i),

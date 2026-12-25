@@ -55,9 +55,9 @@ public static class RequestCorrelation
 /// 统一关联 ID 中间件：在请求入口解析并固定关联 ID，确保所有 2xx/3xx/4xx/5xx 响应均携带
 /// <c>X-Correlation-ID</c> 响应头，同时同步到当前 <see cref="Activity"/> baggage/tag。
 /// </summary>
-public sealed class CorrelationMiddleware(RequestDelegate next)
+public sealed class CorrelationMiddleware(RequestDelegate next, ILogger<CorrelationMiddleware> logger)
 {
-    public Task InvokeAsync(HttpContext context)
+    public async Task InvokeAsync(HttpContext context)
     {
         var correlationId = RequestCorrelation.Get(context);
         Activity.Current?.SetTag("correlation.id", correlationId);
@@ -66,6 +66,7 @@ public sealed class CorrelationMiddleware(RequestDelegate next)
             context.Response.Headers[RequestCorrelation.HeaderName] = correlationId;
             return Task.CompletedTask;
         });
-        return next(context);
+        using var scope = logger.BeginScope(new Dictionary<string, object?> { ["CorrelationId"] = correlationId });
+        await next(context);
     }
 }

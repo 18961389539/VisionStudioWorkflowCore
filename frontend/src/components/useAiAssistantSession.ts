@@ -567,10 +567,7 @@ export function useAiAssistantSession({
   const openPlanReview = (created: AiModificationPlan) => {
     setPlanRefreshKey((prev) => prev + 1);
     setActiveTab('plans');
-    notify.success(text(
-      `已生成修改计划 ${created.planId}（未执行），请审查变更清单与影响范围。`,
-      `Modification plan ${created.planId} created (not executed). Please review changes and impact scope.`
-    ));
+    notify.success(text(`已生成修改计划 ${created.planId}（未执行），请审查变更清单与影响范围。`, `Modification plan ${created.planId} created (not executed). Please review changes and impact scope.`));
   };
 
   const createPlanFromSuggestion = async (suggestionId: string, extra?: { datasetId?: string; jobId?: string }) => {

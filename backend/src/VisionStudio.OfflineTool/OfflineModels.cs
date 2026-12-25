@@ -2,6 +2,18 @@ using System.Text.Json.Serialization;
 
 namespace VisionStudio.OfflineTool;
 
+public sealed record ComponentVersionEntry(
+    string Name,
+    string Version,
+    string? Sha256 = null,
+    string? Kind = null);
+
+public sealed record VersionFloorRecord(
+    string HighestVersion,
+    int HighestDbSchemaVersion,
+    DateTimeOffset UpdatedAt,
+    string? LastUpgradeId = null);
+
 public sealed record ReleaseManifest(
     int SchemaVersion,
     string Product,
@@ -15,7 +27,10 @@ public sealed record ReleaseManifest(
     string SbomFile,
     string ChecksumFile,
     string SignatureFile,
-    IReadOnlyList<string> RequiredAssets);
+    IReadOnlyList<string> RequiredAssets,
+    int? MinDbSchemaVersion = null,
+    int? TargetDbSchemaVersion = null,
+    IReadOnlyList<ComponentVersionEntry>? Components = null);
 
 public sealed record ReleaseSignatureManifest(
     int SchemaVersion,

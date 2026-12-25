@@ -316,6 +316,10 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
                 dominantAngle = DefectAnalysisHelpers.FoldAngle(meanAngle * 90.0 / Math.PI);
         }
 
+        var maxAreaPx = detections.Length > 0 ? detections.Max(d => d.Area) : 0d;
+        var canvasAreaPx = canvasWidth > 0 && canvasHeight > 0 ? canvasWidth * canvasHeight : 0d;
+        var areaRatio = canvasAreaPx > 0 ? Math.Clamp(totalArea / canvasAreaPx, 0d, 1d) : (double?)null;
+
         timer.Stop();
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("count", detections.Length), ("elongatedCount", elongated),
@@ -327,6 +331,9 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
             ("measuredDetectionIndices", selectedIndices),
             ("elongationThreshold", elongationThreshold), ("angleMode", angleMode),
             ("measurementUnit", measurementUnit), ("scale", scale),
+            ("totalAreaPx", Math.Round(totalArea, 4)), ("maxAreaPx", Math.Round(maxAreaPx, 4)),
+            ("totalPhysicalArea", Math.Round(totalArea * scale * scale, 4)),
+            ("areaRatio", areaRatio is { } ar ? Math.Round(ar, 6) : null),
             ("maxLength", maxLength), ("maxWidth", maxWidth), ("dominantAngleDeg", dominantAngle),
             ("maxCircularity", maxCircularity), ("maxRectangularity", maxRectangularity), ("maxConvexity", maxConvexity),
             ("maxSkeletonLength", maxSkeleton), ("maxInscribedRadius", maxInscribedRadius),
@@ -345,6 +352,8 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
                 ["dominantAngleDeg"] = VisionValue.Double(dominantAngle),
                 ["elongatedCount"] = VisionValue.Integer(elongated),
                 ["totalArea"] = VisionValue.Double(totalArea * scale * scale),
+                ["totalAreaPx"] = VisionValue.Double(totalArea),
+                ["maxAreaPx"] = VisionValue.Double(maxAreaPx),
                 ["totalPerimeter"] = VisionValue.Double(totalPerimeter * scale),
                 ["maxCircularity"] = VisionValue.Double(maxCircularity),
                 ["maxRectangularity"] = VisionValue.Double(maxRectangularity),
@@ -370,6 +379,10 @@ public sealed class DefectGeometryNode : IVisionNodeExecutor
                 ["maxLength"] = Math.Round(maxLength * scale, 4), ["maxWidth"] = Math.Round(maxWidth * scale, 4),
                 ["dominantAngleDeg"] = Math.Round(dominantAngle, 2),
                 ["totalArea"] = Math.Round(totalArea * scale * scale, 4),
+                ["totalAreaPx"] = Math.Round(totalArea, 4),
+                ["maxAreaPx"] = Math.Round(maxAreaPx, 4),
+                ["canvasAreaPx"] = canvasAreaPx > 0 ? canvasAreaPx : null,
+                ["areaRatio"] = areaRatio is { } arSum ? Math.Round(arSum, 6) : null,
                 ["totalPerimeter"] = Math.Round(totalPerimeter * scale, 4),
                 ["maxCircularity"] = Math.Round(maxCircularity, 4),
                 ["maxRectangularity"] = Math.Round(maxRectangularity, 4),

@@ -480,7 +480,8 @@ public static class AiEndpoints
                 }
             })
             .Produces<AiModificationPlan>()
-            .RequireEngineer("ai.plans.execute", "ai");
+            .RequireEngineer("ai.plans.execute", "ai")
+            .WithIdempotency();
 
         app.MapPost("/api/ai/plans/{id}/rollback", async (
                 string id,
@@ -493,7 +494,8 @@ public static class AiEndpoints
                 return Results.Ok(await service.RollbackPlanAsync(id, request, context.User, ct));
             })
             .Produces<AiModificationPlan>()
-            .RequireEngineer("ai.plans.rollback", "ai");
+            .RequireEngineer("ai.plans.rollback", "ai")
+            .WithIdempotency();
 
         app.MapGet("/api/ai/audit/traces", async (int? take, VisionStudio.AI.Knowledge.AiInvocationAuditStore store, CancellationToken ct) =>
                 Results.Ok(await store.ListAsync(take ?? 100, ct)))

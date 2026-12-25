@@ -73,7 +73,8 @@ public static class ProductionEndpoints
             AuditContext.SetTarget(http, $"{request.StationId ?? "default"}:allowUnapproved={saved.AllowUnapprovedNodesInProduction}");
             return Results.Ok(saved);
         }).Produces<ProductionRuntimeConfig>()
-            .RequireAdministrator("production.maturity-policy.update", "production");
+            .RequireAdministrator("production.maturity-policy.update", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/start", async (ProductionStartRequest request, HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
             Results.Ok(await tasks.TrackAsync("production.start", http, request.JobId, () => production.StartAsync(request.JobId, ct), ct)))

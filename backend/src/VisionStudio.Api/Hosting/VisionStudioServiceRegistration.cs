@@ -1,4 +1,5 @@
 using VisionStudio.Api.Infrastructure;
+using VisionStudio.Api.Security;
 
 namespace VisionStudio.Api.Hosting;
 
@@ -23,6 +24,9 @@ public static class VisionStudioServiceRegistration
         services.AddVisionWorkflowAndProductionServices(configuration);
         services.AddVisionTraceAndDataServices();
         services.AddVisionAi(configuration, dataRoot);
+        services.Configure<LicenseOptions>(configuration.GetSection(LicenseOptions.SectionName));
+        services.AddSingleton<CommercialLicenseService>();
+        services.AddSingleton<EngineeringTemplateStore>();
         services.AddVisionHostedServices();
         return services;
     }

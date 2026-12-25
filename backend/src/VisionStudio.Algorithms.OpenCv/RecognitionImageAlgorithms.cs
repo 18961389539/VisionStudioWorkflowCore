@@ -68,4 +68,31 @@ internal static class RecognitionImageAlgorithms
 
     public static void ResizeCubic(Mat source, Mat destination, Size dsize)
         => Cv2.Resize(source, destination, dsize, 0, 0, InterpolationFlags.Cubic);
+
+    public static void ApplyClahe(Mat source, Mat destination, double clipLimit = 2.5, int tileGridSize = 8)
+    {
+        using var clahe = Cv2.CreateCLAHE(clipLimit, new Size(tileGridSize, tileGridSize));
+        clahe.Apply(source, destination);
+    }
+
+    public static void ApplyDotMatrixPreprocess(Mat source, Mat destination, int kernelSize = 3)
+    {
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(kernelSize, kernelSize));
+        using var bridged = new Mat();
+        // Dark dots on light background: erode expands dark foreground to bridge dot gaps, then Gaussian softens jagged edges.
+        Cv2.Erode(source, bridged, kernel);
+        Cv2.GaussianBlur(bridged, destination, new Size(3, 3), 0.8);
+    }
+
+    public static void ApplyLaserMarkedPreprocess(Mat source, Mat destination, double clipLimit = 2.0)
+    {
+        using var denoised = new Mat();
+        Cv2.BilateralFilter(source, denoised, 5, 35, 35);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Rect, new Size(13, 13));
+        using var blackHat = new Mat();
+        Cv2.MorphologyEx(denoised, blackHat, MorphTypes.BlackHat, kernel);
+        using var inverted = new Mat();
+        Cv2.BitwiseNot(blackHat, inverted);
+        ApplyClahe(inverted, destination, clipLimit, 8);
+    }
 }

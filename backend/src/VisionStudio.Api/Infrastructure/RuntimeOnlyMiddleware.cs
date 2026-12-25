@@ -24,7 +24,7 @@ public sealed class RuntimeOnlyMiddleware(RequestDelegate next, IConfiguration c
                 Status = StatusCodes.Status403Forbidden,
                 Title = "Runtime-only host",
                 Detail = "This mutation is disabled. Runtime-only hosts allow production operations, alarm acknowledgement and security/session administration only.",
-                Type = "https://httpstatuses.com/403",
+                Type = ApiExceptionHandler.ProblemTypeFor(StatusCodes.Status403Forbidden, "runtime_only"),
                 Instance = path
             };
             details.Extensions["code"] = "runtime_only";

@@ -1,4 +1,7 @@
+using System.Reflection;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using VisionStudio.Api.Contracts;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
@@ -11,6 +14,21 @@ namespace VisionStudio.Api.Endpoints;
 
 public sealed record CatalogMetaResponse(int SchemaVersion, string Hash, int NodeCount, int BuiltInNodeCount, int PluginNodeCount);
 public sealed record HostModeStatus(bool RuntimeOnly, string Mode);
+public sealed record SystemComponentItem(string Name, string Version, string Kind, string? Sha256, string? Status);
+public sealed record SystemComponentsManifestDto(
+    string Product,
+    string ApiVersion,
+    string EngineVersion,
+    string RuntimeOs,
+    string FrameworkDescription,
+    int TargetDbSchemaVersion,
+    int CurrentDbSchemaVersion,
+    bool DbSchemaUpToDate,
+    bool HasReleaseManifest,
+    bool HasChecksums,
+    bool HasSignature,
+    bool HasSbom,
+    IReadOnlyList<SystemComponentItem> Components);
 
 public static class SystemEndpoints
 {
@@ -208,6 +226,61 @@ public static class SystemEndpoints
                 throw new ApiValidationException(ex.Message, ex);
             }
         }).RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapGet("/api/system/components", async (
+            IWebHostEnvironment env,
+            IConfiguration configuration,
+            SqliteMetadataDatabase db,
+            PluginManager plugins,
+            CancellationToken ct) =>
+        {
+            var schemaStatus = await db.GetSchemaStatusAsync(ct);
+            var apiAsm = typeof(SystemEndpoints).Assembly;
+            var engineAsm = typeof(VisionNodeRegistry).Assembly;
+            var apiVer = apiAsm.GetName().Version?.ToString() ?? "0.0.0";
+            var engineVer = engineAsm.GetName().Version?.ToString() ?? "0.0.0";
+
+            var items = new List<SystemComponentItem>();
+            foreach (var asm in AppDomain.CurrentDomain.GetAssemblies()
+                         .Where(a => !a.IsDynamic && (a.GetName().Name?.StartsWith("VisionStudio.", StringComparison.Ordinal) ?? false))
+                         .OrderBy(a => a.GetName().Name, StringComparer.Ordinal))
+            {
+                var name = asm.GetName().Name ?? "unknown";
+                var ver = asm.GetName().Version?.ToString() ?? "0.0.0";
+                string? sha = null;
+                try
+                {
+                    if (!string.IsNullOrEmpty(asm.Location) && File.Exists(asm.Location))
+                    {
+                        using var fs = File.OpenRead(asm.Location);
+                        sha = Convert.ToHexString(SHA256.HashData(fs)).ToLowerInvariant();
+                    }
+                }
+                catch { /* ignore single-file / dynamic location */ }
+                items.Add(new SystemComponentItem(name, ver, "Assembly", sha, "Loaded"));
+            }
+
+            foreach (var p in plugins.Plugins)
+            {
+                items.Add(new SystemComponentItem(p.Id, p.Version, "Plugin", null, p.Enabled ? "Enabled" : "Disabled"));
+            }
+
+            var root = env.ContentRootPath;
+            return Results.Ok(new SystemComponentsManifestDto(
+                Product: "VisionStudio",
+                ApiVersion: apiVer,
+                EngineVersion: engineVer,
+                RuntimeOs: RuntimeInformation.OSDescription,
+                FrameworkDescription: RuntimeInformation.FrameworkDescription,
+                TargetDbSchemaVersion: schemaStatus.TargetVersion,
+                CurrentDbSchemaVersion: schemaStatus.CurrentVersion,
+                DbSchemaUpToDate: schemaStatus.UpToDate,
+                HasReleaseManifest: File.Exists(Path.Combine(root, "manifest.json")),
+                HasChecksums: File.Exists(Path.Combine(root, "SHA256SUMS")),
+                HasSignature: File.Exists(Path.Combine(root, "signature.json")),
+                HasSbom: File.Exists(Path.Combine(root, "sbom.cdx.json")),
+                Components: items));
+        }).RequireAuthorization(SecurityPolicies.Operator).Produces<SystemComponentsManifestDto>();
 
         return app;
     }

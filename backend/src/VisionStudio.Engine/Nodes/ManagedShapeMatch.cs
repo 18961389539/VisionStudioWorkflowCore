@@ -101,6 +101,9 @@ internal static class ManagedShapeMatch
         var angleMin = Math.Clamp(node.GetDouble("searchAngleStartDeg", -180), -180, 180);
         var angleMax = Math.Clamp(node.GetDouble("searchAngleEndDeg", 180), -180, 180);
         if (angleMin > angleMax) throw new InvalidOperationException("searchAngleStartDeg must be <= searchAngleEndDeg for managed chamfer matching.");
+        var scaleMinPct = Math.Clamp(node.GetDouble("searchScaleMinPercent", 100), 10, 400);
+        var scaleMaxPct = Math.Clamp(node.GetDouble("searchScaleMaxPercent", 100), 10, 400);
+        if (scaleMinPct > scaleMaxPct) throw new InvalidOperationException("searchScaleMinPercent must be <= searchScaleMaxPercent for managed chamfer matching.");
 
         var clutterRect = clutterEnabled
             ? new Rect((int)(clutterRoi!.X ?? 0), (int)(clutterRoi.Y ?? 0), (int)(clutterRoi.Width ?? 0), (int)(clutterRoi.Height ?? 0))
@@ -113,13 +116,20 @@ internal static class ManagedShapeMatch
         var xldSnap = subpixel && node.GetBool("chamferXldSnap", true);
         var qualityTolerancePx = Math.Clamp(node.GetDouble("qualityTolerancePx", 2.5), 0.5, 20);
         var maxOcclusionRatio = Math.Clamp(node.GetDouble("maxOcclusionRatio", 1), 0, 1);
+        var maxDeformationPx = Math.Clamp(node.GetInt("maxDeformationPx", 0), 0, 32);
+        var rejectFalseMatches = node.GetBool("rejectFalseMatches", true);
+        var minValidEdgeRatio = Math.Clamp(node.GetDouble("minValidEdgeRatio", 0.2), 0, 1);
+        var minGradientConsistency = Math.Clamp(node.GetDouble("minGradientConsistency", 0.3), 0, 1);
+        var maxBackgroundCompetition = Math.Clamp(node.GetDouble("maxBackgroundCompetition", 0.85), 0, 1);
+        var sortBy = node.GetString("sortBy", "calibratedScore").Trim().ToLowerInvariant();
+        var minScore = Math.Clamp(node.GetDouble("minScore", .6), 0, 1);
         var options = new ChamferShapeMatching.Options(
             AngleMinDeg: angleMin, AngleMaxDeg: angleMax,
             AngleStepDeg: Math.Clamp(node.GetDouble("chamferAngleStepDeg", 5), 0.5, 30),
-            ScaleMin: Math.Clamp(node.GetDouble("searchScaleMinPercent", 100), 10, 400) / 100,
-            ScaleMax: Math.Clamp(node.GetDouble("searchScaleMaxPercent", 100), 10, 400) / 100,
+            ScaleMin: scaleMinPct / 100,
+            ScaleMax: scaleMaxPct / 100,
             ScaleStep: Math.Clamp(node.GetDouble("chamferScaleStepPercent", 10), 1, 50) / 100,
-            MinScore: Math.Clamp(node.GetDouble("minScore", .6), 0, 1),
+            MinScore: minScore,
             MaxTargets: Math.Clamp(node.GetInt("maxTargets", 5), 1, 100),
             MinCenterDistance: Math.Max(0, node.GetDouble("minCenterDistance", 20)),
             TolerancePx: Math.Clamp(node.GetDouble("chamferTolerancePx", 2.5), 0.5, 10),
@@ -137,25 +147,82 @@ internal static class ManagedShapeMatch
             PyramidLevels: pyramidLevels,
             ContinuousPoseRefine: continuousRefine,
             XldContourSnap: xldSnap,
-            SubpixelRefine: subpixel);
+            SubpixelRefine: subpixel,
+            MaxDeformationPx: maxDeformationPx);
 
         var suppressed = new List<ChamferShapeMatching.SuppressedHit>();
         var rawHits = ChamferShapeMatching.Search(dist, model, options, edgeMask, gradX, gradY, suppressed, token);
-        var hits = new List<ChamferShapeMatching.Hit>(rawHits.Count);
-        var qualityList = new List<ManagedShapeQuality>(rawHits.Count);
+        var effectiveQualityTol = qualityTolerancePx + maxDeformationPx;
+        var evaluated = new List<(ChamferShapeMatching.Hit Hit, ManagedShapeQuality Quality, double CalibratedScore, double Confidence)>(rawHits.Count);
         foreach (var rawHit in rawHits)
         {
             var quality = EvaluateQuality(template.Points, rawHit, edgeMask, dist, gradX, gradY,
-                sceneGray.Width, sceneGray.Height, qualityTolerancePx, Math.Max(1d, minContrast),
-                qualityTolerancePx * 1.5, token);
+                sceneGray.Width, sceneGray.Height, effectiveQualityTol, Math.Max(1d, minContrast),
+                effectiveQualityTol * 1.5, token);
             if (maxOcclusionRatio < 1 && quality.OccludedPointRatio > maxOcclusionRatio)
             {
                 suppressed.Add(new ChamferShapeMatching.SuppressedHit(rawHit, "max-occlusion-ratio"));
                 continue;
             }
-            hits.Add(rawHit);
-            qualityList.Add(quality);
+            if (rejectFalseMatches)
+            {
+                if (minContrast > 0 && quality.ValidEdgePointRatio < minValidEdgeRatio)
+                {
+                    suppressed.Add(new ChamferShapeMatching.SuppressedHit(rawHit, "low-contrast"));
+                    continue;
+                }
+                if (!ignorePolarity && !ignoreGlobalPolarity && orientedCount >= 8 &&
+                    (rawHit.PolarityMatchFraction < 0.6 || (rawHit.PolarityMatchFraction < 0.72 && quality.GradientConsistency < 0.80)))
+                {
+                    suppressed.Add(new ChamferShapeMatching.SuppressedHit(rawHit, "texture-only-false-match"));
+                    continue;
+                }
+                if (orientedCount >= 8 && (quality.GradientConsistency < minGradientConsistency || (quality.LocalScore < 0.22 && quality.GradientConsistency < 0.75)))
+                {
+                    suppressed.Add(new ChamferShapeMatching.SuppressedHit(rawHit, "texture-only-false-match"));
+                    continue;
+                }
+                if (quality.BackgroundCompetition > (clutterEnabled ? Math.Max(maxBackgroundCompetition, maxClutterScore) : maxBackgroundCompetition))
+                {
+                    suppressed.Add(new ChamferShapeMatching.SuppressedHit(rawHit, "high-clutter-false-match"));
+                    continue;
+                }
+            }
+            var qualityFactor = orientedCount >= 8
+                ? Math.Clamp(0.45 * quality.EdgeCoverage + 0.30 * quality.GradientConsistency + 0.25 * (1d - quality.BackgroundCompetition), 0d, 1d)
+                : Math.Clamp(0.65 * quality.EdgeCoverage + 0.35 * (1d - quality.BackgroundCompetition), 0d, 1d);
+            var defPenalty = maxDeformationPx > 0
+                ? Math.Exp(-0.15 * Math.Max(0d, rawHit.MeasuredDeformationPx - 1d) / Math.Max(1d, maxDeformationPx))
+                : 1d;
+            var calibratedScore = Math.Clamp(rawHit.Score * (0.7 + 0.3 * qualityFactor) * defPenalty, 0d, 1d);
+            var confidence = minScore >= 1d - 1e-9
+                ? (calibratedScore >= minScore ? 1d : 0d)
+                : Math.Clamp((calibratedScore - minScore) / Math.Max(1e-9, 1d - minScore), 0d, 1d);
+            var enrichedHit = rawHit with
+            {
+                OcclusionRatio = quality.OccludedPointRatio,
+                CalibratedScore = calibratedScore,
+                Confidence = confidence
+            };
+            evaluated.Add((enrichedHit, quality, calibratedScore, confidence));
         }
+
+        var ranked = sortBy switch
+        {
+            "position" or "rowfirst" => evaluated
+                .OrderBy(item => item.Hit.Y).ThenBy(item => item.Hit.X)
+                .ThenByDescending(item => item.CalibratedScore).ToList(),
+            "score" => evaluated
+                .OrderByDescending(item => item.Hit.Score)
+                .ThenBy(item => item.Hit.Y).ThenBy(item => item.Hit.X).ToList(),
+            _ => evaluated
+                .OrderByDescending(item => item.CalibratedScore)
+                .ThenByDescending(item => item.Confidence)
+                .ThenBy(item => item.Hit.Y).ThenBy(item => item.Hit.X).ToList()
+        };
+
+        var hits = ranked.Select(item => item.Hit).ToList();
+        var qualityList = ranked.Select(item => item.Quality).ToList();
         var bestQuality = qualityList.Count > 0 ? qualityList[0] : default;
         var candidateList = new List<Dictionary<string, object?>>(hits.Count);
         for (var index = 0; index < hits.Count; index++)
@@ -163,9 +230,15 @@ internal static class ManagedShapeMatch
             var quality = qualityList[index];
             candidateList.Add(new Dictionary<string, object?>
             {
-                ["index"] = index, ["x"] = hits[index].X, ["y"] = hits[index].Y,
+                ["index"] = index, ["rank"] = index + 1,
+                ["x"] = hits[index].X, ["y"] = hits[index].Y,
                 ["angle"] = hits[index].AngleDeg, ["scale"] = hits[index].Scale,
-                ["score"] = hits[index].Score, ["reason"] = "accepted",
+                ["score"] = hits[index].Score,
+                ["calibratedScore"] = hits[index].CalibratedScore,
+                ["confidence"] = hits[index].Confidence,
+                ["occlusionRatio"] = quality.OccludedPointRatio,
+                ["measuredDeformation"] = hits[index].MeasuredDeformationPx,
+                ["reason"] = "accepted",
                 ["edgeCoverage"] = quality.EdgeCoverage,
                 ["validEdgePointRatio"] = quality.ValidEdgePointRatio,
                 ["gradientConsistency"] = quality.GradientConsistency,
@@ -206,6 +279,9 @@ internal static class ManagedShapeMatch
             ["image"] = VisionValue.Image(source.CloneOwned()),
             ["found"] = VisionValue.Boolean(hits.Count > 0),
             ["score"] = VisionValue.Double(hits.Count > 0 ? hits[0].Score : 0),
+            ["calibratedScore"] = VisionValue.Double(hits.Count > 0 ? hits[0].CalibratedScore : 0),
+            ["measuredDeformation"] = VisionValue.Double(hits.Count > 0 ? hits[0].MeasuredDeformationPx : 0),
+            ["maxDeformationPx"] = VisionValue.Double(maxDeformationPx),
             ["scale"] = VisionValue.Double(hits.Count > 0 ? hits[0].Scale : 1),
             ["scaleX"] = VisionValue.Double(hits.Count > 0 ? hits[0].Scale : 1),
             ["scaleY"] = VisionValue.Double(hits.Count > 0 ? hits[0].Scale : 1),
@@ -279,6 +355,10 @@ internal static class ManagedShapeMatch
             ["overlapMetric"] = "center-distance in scene pixels; maxOverlap is native-only",
             ["minCenterDistanceUnit"] = "scene-pixels",
             ["score"] = hits.Count > 0 ? hits[0].Score : 0d, ["bestScore"] = hits.Count > 0 ? hits[0].Score : 0d,
+            ["calibratedScore"] = hits.Count > 0 ? hits[0].CalibratedScore : 0d,
+            ["measuredDeformation"] = hits.Count > 0 ? hits[0].MeasuredDeformationPx : 0d,
+            ["maxDeformationPx"] = (double)maxDeformationPx,
+            ["reason"] = hits.Count > 0 ? "none" : (suppressed.Count > 0 ? suppressed[^1].Reason : "score-below-threshold"),
             ["modelPoints"] = model.Length, ["orientedModelPoints"] = orientedCount,
             ["templateEdgePoints"] = template.RawPointCount,
             ["polarityMode"] = polarityModeLabel,

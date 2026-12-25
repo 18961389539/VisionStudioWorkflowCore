@@ -22,6 +22,7 @@
     <ProjectReference Include="..\VisionStudio.Imaging\VisionStudio.Imaging.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.Contracts\VisionStudio.Algorithms.Contracts.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.OpenCv\VisionStudio.Algorithms.OpenCv.csproj" />
+    <ProjectReference Include="..\VisionStudio.Algorithms.ThreeD\VisionStudio.Algorithms.ThreeD.csproj" />
     <ProjectReference Include="..\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj">
       <IncludeAssets Condition="'$(VisionLinuxX64)' == 'true'">compile</IncludeAssets>
       <ExcludeAssets Condition="'$(VisionLinuxX64)' == 'true'">runtime</ExcludeAssets>

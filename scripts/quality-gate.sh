@@ -155,6 +155,8 @@ if [[ "$RUN_BACKEND" -eq 1 ]]; then
   mkdir -p "$BACKEND_COVERAGE"
 
   python3 "$ROOT/scripts/static-audit.py"
+  python3 "$ROOT/scripts/sync-route-inventory.py" --check
+  python3 "$ROOT/scripts/sync-node-metadata.py" --check
   (cd "$ROOT" && python3 -m unittest discover -s scripts/tests)
   python3 "$ROOT/scripts/check-metric-floor.py"
   python3 "$ROOT/scripts/check-size-budget.py"

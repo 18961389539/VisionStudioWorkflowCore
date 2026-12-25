@@ -366,6 +366,24 @@ INSERT OR IGNORE INTO asset_blobs(sha256,size_bytes,bytes,created_at)
 SELECT sha256,size_bytes,bytes,created_at FROM shape_model_blobs;
 """;
 
+    private const string TraceFileIndexSchemaSql = """
+CREATE TABLE IF NOT EXISTS trace_files (
+    id TEXT PRIMARY KEY,
+    run_id TEXT NOT NULL,
+    relative_path TEXT NOT NULL,
+    content_hash TEXT NULL,
+    size INTEGER NOT NULL DEFAULT 0,
+    media_type TEXT NOT NULL,
+    retention_tier TEXT NOT NULL DEFAULT 'Hot',
+    created_at TEXT NOT NULL,
+    archived_at TEXT NULL,
+    deleted_at TEXT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_trace_files_run_path ON trace_files(run_id, relative_path);
+CREATE INDEX IF NOT EXISTS ix_trace_files_tier_created ON trace_files(retention_tier, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_trace_files_relpath ON trace_files(relative_path);
+""";
+
     private const string ShapeModelAssetSchemaSql = """
 CREATE TABLE IF NOT EXISTS shape_model_assets (
     id TEXT PRIMARY KEY,

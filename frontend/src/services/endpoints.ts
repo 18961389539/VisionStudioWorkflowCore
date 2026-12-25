@@ -58,7 +58,15 @@ export const traces = {
   preview: (runId: string, query?: string) => {
     const base = apiUrl(`traces/${encodeURIComponent(runId)}/preview`);
     return query ? `${base}?${query}` : base;
-  }
+  },
+  exportBatch: apiUrl('traces/export'),
+  exportSingleRun: (runId: string) => apiUrl(`traces/${encodeURIComponent(runId)}/export`),
+  debugPackage: (runId: string) => apiUrl(`traces/${encodeURIComponent(runId)}/debug-package`),
+  runIntegrity: (runId: string) => apiUrl(`traces/${encodeURIComponent(runId)}/integrity`),
+  integrityVerify: apiUrl('traces/integrity/verify'),
+  archives: apiUrl('traces/archives'),
+  archiveVerify: (archiveId: string) => apiUrl(`traces/archives/${encodeURIComponent(archiveId)}/verify`),
+  archiveDownload: (archiveId: string) => apiUrl(`traces/archives/${encodeURIComponent(archiveId)}/download`)
 } as const;
 
 // ── scripts ───────────────────────────────────────────────────────────────────
@@ -396,6 +404,8 @@ export const storage = {
   schema: apiUrl('storage/schema'),
   capacity: apiUrl('storage/capacity'),
   cleanup: apiUrl('storage/cleanup'),
+  tieringRun: apiUrl('storage/tiering/run'),
+  deletionAudits: (take = 50) => apiUrl(`storage/deletion-audits?take=${take}`),
   restore: apiUrl('storage/restore'),
   backups: apiUrl('storage/backups'),
   backup: (id: string) => apiUrl(`storage/backups/${encodeURIComponent(id)}`)
@@ -595,4 +605,36 @@ export const tasks = {
   list: (query?: string) => apiV1Url(query ? `tasks?${query}` : 'tasks'),
   byId: (taskId: string) => apiV1Url(`tasks/${encodeURIComponent(taskId)}`)
 } as const;
+
+// ── algorithm-governance (defect, ocr, onnx, 3d) ─────────────────────────────
+export const defectGovernance = {
+  thresholds: (query?: string) => apiUrl(query ? `defect/thresholds?${query}` : 'defect/thresholds'),
+  activateThreshold: (id: string) => apiUrl(`defect/thresholds/${encodeURIComponent(id)}/activate`),
+  audits: (query?: string) => apiUrl(query ? `defect/thresholds/audits?${query}` : 'defect/thresholds/audits'),
+  reviews: (query?: string) => apiUrl(query ? `defect/reviews?${query}` : 'defect/reviews'),
+  decideReview: (id: string) => apiUrl(`defect/reviews/${encodeURIComponent(id)}/decide`)
+} as const;
+
+export const ocrTemplates = {
+  list: (query?: string) => apiUrl(query ? `ocr/templates?${query}` : 'ocr/templates'),
+  create: apiUrl('ocr/templates'),
+  activate: (id: string) => apiUrl(`ocr/templates/${encodeURIComponent(id)}/activate`)
+} as const;
+
+export const modelGovernance = {
+  versions: (query?: string) => apiUrl(query ? `model-packages/versions?${query}` : 'model-packages/versions'),
+  registerVersion: apiUrl('model-packages/versions'),
+  rollback: (id: string) => apiUrl(`model-packages/${encodeURIComponent(id)}/rollback`),
+  verifySha256: (id: string) => apiUrl(`model-packages/${encodeURIComponent(id)}/verify-sha256`),
+  shadowComparisons: (query?: string) => apiUrl(query ? `onnx/shadow-comparisons?${query}` : 'onnx/shadow-comparisons')
+} as const;
+
+export const metrologyThreeD = {
+  studyReport: (id: string, format: 'json' | 'markdown' = 'json') =>
+    apiUrl(`metrology/studies/${encodeURIComponent(id)}/3d-report?format=${format}`),
+  studyHeatmap: (id: string) => apiUrl(`metrology/studies/${encodeURIComponent(id)}/3d-heatmap`),
+  deviationReport: (format: 'json' | 'markdown' = 'json') =>
+    apiUrl(`metrology/3d/deviation-report?format=${format}`)
+} as const;
+
 

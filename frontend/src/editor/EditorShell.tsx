@@ -147,7 +147,7 @@ function Editor() {
     pluginsOpen, setPluginsOpen, camerasOpen, setCamerasOpen, robotsOpen, setRobotsOpen, devicesOpen, setDevicesOpen,
     jobsOpen, setJobsOpen, tracesOpen, setTracesOpen, traceRunId, setTraceRunId, commandOpen, setCommandOpen,
     validationOpen, setValidationOpen, modelPackagesOpen, setModelPackagesOpen, modelAssetsOpen, setModelAssetsOpen,
-    tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, aiOpen, setAiOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
+    tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, algorithmGovernanceOpen, setAlgorithmGovernanceOpen, aiOpen, setAiOpen, modulesOpen, setModulesOpen, calibrationOpen, setCalibrationOpen, framesOpen, setFramesOpen,
     productionOpen, setProductionOpen, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, hardwareProvenanceOpen, setHardwareProvenanceOpen,
     aboutOpen, setAboutOpen, shortcutsOpen, setShortcutsOpen, anyOpen, openers
   } = useEditorPanels();
@@ -871,7 +871,7 @@ function Editor() {
     jobsOpen, setJobsOpen, workflowPayload: snapshotSource, prepareWorkflowChange: workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, onSelectNode: graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
-    onOpenValidation: openValidation, onCloseValidation: closeValidation, onOpenTrace, tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen,
+    onOpenValidation: openValidation, onCloseValidation: closeValidation, onOpenTrace, tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, algorithmGovernanceOpen, setAlgorithmGovernanceOpen,
     aiOpen, setAiOpen, lastRun: result,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, onOpenProduction: openProductionForRecipe,
@@ -883,7 +883,7 @@ function Editor() {
     jobsOpen, setJobsOpen, snapshotSource, workflowChanges.prepare, applyResult,
     tracesOpen, setTracesOpen, traceRunId, setTraceRunId, graph.focusNode, modelPackagesOpen, setModelPackagesOpen,
     modelAssetsOpen, setModelAssetsOpen, validationOpen, setValidationOpen, validationWorkflow, validationRecipeTarget,
-    openValidation, closeValidation, onOpenTrace, tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, aiOpen, setAiOpen, result,
+    openValidation, closeValidation, onOpenTrace, tuningOpen, setTuningOpen, opticalTuningOpen, setOpticalTuningOpen, failureAnalysisOpen, setFailureAnalysisOpen, acceptanceReportOpen, setAcceptanceReportOpen, algorithmGovernanceOpen, setAlgorithmGovernanceOpen, aiOpen, setAiOpen, result,
     catalog, selectedId, messageApi, modulesOpen, setModulesOpen, insertModule, upgradeSelectedModule,
     productionOpen, setProductionOpen, productionInitialJobId, productionInitialView, openProductionForRecipe,
     closeProduction, spcOpen, setSpcOpen, diagnosticsOpen, setDiagnosticsOpen, storageOpen, setStorageOpen, securityOpen, setSecurityOpen, aboutOpen, setAboutOpen,

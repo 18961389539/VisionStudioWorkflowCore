@@ -121,7 +121,20 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 2026-12-25：统一 API 契约——幂等键持久化、异步任务状态表与审计设备身份扩展。
         new(51, "API idempotency records, task status table, and audit device identity", ApiContractSchemaSql,
             ApplyApiContractAndAuditDeviceColumnsAsync,
-            "idempotency_records + api_tasks + audit_events.device_id/device_name/service_token_id/api_version/idempotency_key/hash_version")
+            "idempotency_records + api_tasks + audit_events.device_id/device_name/service_token_id/api_version/idempotency_key/hash_version"),
+        // 2026-12-25：追溯数据完整性哈希（文件哈希/记录哈希）与保留期清理删除审计表。
+        new(52, "Traceability integrity hashes and deletion audit trail", "", ApplyTraceIntegrityAndDeletionAuditAsync,
+            "run_traces.preview_sha256 + replay_sha256 + replay_frameset_manifest_sha256 + record_sha256 + trace_deletion_audits"),
+        // 2026-12-25：商业交付——离线授权、CRL 撤销列表、授权审计日志与工程模板/快照。
+        new(53, "Commercial licensing, revocation list, license audit, and engineering templates", CommercialDeliverySchemaSql,
+            checksumSeed: "license_records + license_revocations + license_audit_logs + engineering_templates + engineering_template_versions + engineering_project_snapshots"),
+        // 2026-12-25：追溯文件索引表，替代递归目录扫描并提供一次性重建索引能力。
+        new(54, "Traceability file index table", TraceFileIndexSchemaSql,
+            checksumSeed: "trace_files"),
+        // 2026-12-25：算法治理持久化——缺陷阈值版本与审计、误报复核回流、OCR模板版本、ONNX模型版本与影子对比。
+        new(55, "Algorithm governance tables for defect thresholds, reviews, OCR templates, ONNX versions and shadow comparisons",
+            AlgorithmGovernanceSchemaSql,
+            checksumSeed: "defect_threshold_versions + defect_threshold_audits + defect_review_items + ocr_template_versions + onnx_model_versions + onnx_shadow_comparisons")
     ];
 
     private sealed class Migration

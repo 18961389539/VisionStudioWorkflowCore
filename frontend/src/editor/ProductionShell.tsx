@@ -1,8 +1,13 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { Button, Select, Space, Tag } from 'antd';
 import { SecurityAccountBadge, useSecurityAccount } from '../services/security';
-import { apiFetch } from '../services/apiClient';
-import { production } from '../services/endpoints';
+import {
+  canAccessStation,
+  getCachedStations,
+  loadStationsOnDemand,
+  validateStationId,
+  type StationSummary,
+} from '../services/stationCatalog';
 import { useI18n } from '../i18n/provider';
 import ProductionPanel from '../components/ProductionPanel';
 import ErrorBoundary from '../components/ErrorBoundary';
@@ -18,46 +23,35 @@ export default function ProductionShell({ runtimeOnly, initialView, stationId, k
   const { enabled, user } = useSecurityAccount();
   const { t } = useI18n();
   const canAdmin = enabled ? user?.role === 'Administrator' : !runtimeOnly;
-  const [activeStationId, setActiveStationId] = useState<string | undefined>(stationId);
-  const [stations, setStations] = useState<Array<{ id: string; name: string }>>([]);
+  const safeInitialStationId = canAccessStation(stationId, user, enabled) ? validateStationId(stationId) : undefined;
+  const [activeStationId, setActiveStationId] = useState<string | undefined>(safeInitialStationId);
+  const [stations, setStations] = useState<StationSummary[]>(() => getCachedStations());
 
   useEffect(() => {
-    setActiveStationId(stationId);
-  }, [stationId]);
+    const next = canAccessStation(stationId, user, enabled) ? validateStationId(stationId) : undefined;
+    setActiveStationId(next);
+  }, [stationId, user, enabled]);
+
+  const ensureStationsLoaded = useCallback(async (signal?: AbortSignal) => {
+    if (kiosk) return;
+    const list = await loadStationsOnDemand({ signal });
+    if (!signal?.aborted && list.length > 0) setStations(list);
+  }, [kiosk]);
 
   useEffect(() => {
+    if (kiosk || initialView !== 'stations') return;
     const controller = new AbortController();
-    void (async () => {
-      try {
-        const response = await apiFetch(production.stations, { signal: controller.signal });
-        if (!response.ok) return;
-        const data: unknown = await response.json();
-        const rawList = Array.isArray(data)
-          ? data
-          : (typeof data === 'object' && data !== null && 'stations' in data && Array.isArray((data as { stations: unknown }).stations))
-            ? (data as { stations: unknown[] }).stations
-            : [];
-        const list = rawList
-          .filter((item): item is { stationId?: unknown; id?: unknown; displayName?: unknown; name?: unknown } => typeof item === 'object' && item !== null)
-          .map((item) => {
-            const id = typeof item.stationId === 'string' ? item.stationId : typeof item.id === 'string' ? item.id : '';
-            const name = typeof item.displayName === 'string' ? item.displayName : typeof item.name === 'string' ? item.name : id;
-            return { id, name };
-          })
-          .filter((item) => item.id.length > 0);
-        if (!controller.signal.aborted) setStations(list);
-      } catch {
-        // 工位列表不可用时保持单工位默认行为。
-      }
-    })();
+    void ensureStationsLoaded(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [kiosk, initialView, ensureStationsLoaded]);
 
   const handleStationChange = (nextStationId: string) => {
-    setActiveStationId(nextStationId);
+    const valid = validateStationId(nextStationId);
+    if (!valid || !canAccessStation(valid, user, enabled)) return;
+    setActiveStationId(valid);
     if (typeof window === 'undefined') return;
     const params = new URLSearchParams(window.location.search);
-    if (nextStationId && nextStationId !== 'default') params.set('stationId', nextStationId);
+    if (valid !== 'default') params.set('stationId', valid);
     else params.delete('stationId');
     const query = params.toString();
     const nextUrl = `${window.location.pathname}${query ? `?${query}` : ''}${window.location.hash}`;
@@ -77,6 +71,9 @@ export default function ProductionShell({ runtimeOnly, initialView, stationId, k
   const [storageOpen, setStorageOpen] = useState(false);
   const [securityOpen, setSecurityOpen] = useState(false);
   const currentStationName = stations.find((item) => item.id === (activeStationId ?? 'default'))?.name ?? activeStationId ?? 'default';
+  const selectOptions = stations.length > 0
+    ? stations.map((item) => ({ value: item.id, label: item.name }))
+    : [{ value: activeStationId ?? 'default', label: currentStationName }];
 
   return <>
     <ErrorBoundary variant="panel" scope={t('production.shell.scope')}>
@@ -88,14 +85,17 @@ export default function ProductionShell({ runtimeOnly, initialView, stationId, k
           <SecurityAccountBadge />
         </Space> : undefined}
         headerActions={!kiosk ? <>
-          {stations.length > 1 && <Select
+          <Select
             size="small"
             aria-label={t('production.shell.stationLabel')}
             value={activeStationId ?? stations[0]?.id ?? 'default'}
             style={{ minWidth: 140 }}
-            options={stations.map((item) => ({ value: item.id, label: item.name }))}
+            options={selectOptions}
+            onOpenChange={(isOpen) => {
+              if (isOpen) void ensureStationsLoaded();
+            }}
             onChange={handleStationChange}
-          />}
+          />
           <Button onClick={openProductionConsole}>
             {t('production.shell.console')}
           </Button>

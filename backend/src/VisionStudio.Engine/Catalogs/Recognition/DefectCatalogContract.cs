@@ -81,6 +81,9 @@ internal static class DefectCatalogContract
         { Advanced = true },
 
         // 缺陷等级 / 置信度
+        new("moderateLevelThreshold", "Moderate Level Threshold", "number", 0, 0, 1e9, 1, Group: "Grading",
+            Description: "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.")
+        { Advanced = true },
         new("majorLevelThreshold", "Major Level Threshold", "number", 0, 0, 1e9, 1, Group: "Grading",
             Description: "Severity/area gate at which a defect is graded major. 0 keeps the node-native grading.")
         { Advanced = true },
@@ -94,6 +97,9 @@ internal static class DefectCatalogContract
         // 算法后端与版本
         new("algorithmVersion", "Algorithm Version", "text", "1", Group: "Advanced",
             Description: "Version label recorded in diagnosticsJson for backend traceability.")
+        { Advanced = true },
+        new("thresholdVersion", "Threshold Version", "text", "1", Group: "Advanced",
+            Description: "Threshold configuration version associated with detection results and diagnosticsJson.")
         { Advanced = true },
 
         // 缺陷样本保存

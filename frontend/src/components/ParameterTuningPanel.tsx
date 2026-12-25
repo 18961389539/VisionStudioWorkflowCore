@@ -496,7 +496,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
           <Select style={{ minWidth: 260 }} aria-label={text('选择对比基线', 'Select baseline')} value={selectedBaselineId} onChange={setSelectedBaselineId}
             options={[
               { value: 'designer', label: text('当前设计器版本', 'Current designer version') },
-              ...scopedBaselines.map((b) => ({ value: b.id, label: `${b.label}${b.qualityScore !== undefined ? ` · 质量 ${formatQualityScore(b.qualityScore)}` : ''}` }))
+              ...scopedBaselines.map((b) => ({ value: b.id, label: `${b.label}${b.qualityScore !== undefined ? text(` · 质量 ${formatQualityScore(b.qualityScore)}`, ` · Quality ${formatQualityScore(b.qualityScore)}`) : ''}` }))
             ]} />
           {activeBaseline && <Button size="small" danger onClick={() => removeBaseline(activeBaseline.id)}>{text('删除基线', 'Delete baseline')}</Button>}
         </Space>

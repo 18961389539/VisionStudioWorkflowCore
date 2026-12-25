@@ -33,8 +33,24 @@ public sealed record StorageBackupDescriptor(
     long ArtifactBytes,
     bool IncludesSystemAssets = false);
 
+public sealed record PostRestoreIntegrityReport(
+    DateTimeOffset CheckedAt,
+    bool Passed,
+    string SqliteIntegrityCheck,
+    bool ForeignKeyCheckPassed,
+    int CheckedTraces,
+    int InvalidTraces,
+    IReadOnlyList<string> Issues);
+
 public sealed record StorageRestoreRequest(string BackupId, bool RestoreArtifacts = true, bool RestoreSystemAssets = true);
-public sealed record StorageRestoreResult(string BackupId, int SourceSchemaVersion, int CurrentSchemaVersion, bool ArtifactsRestored, bool RestartRecommended, bool SystemAssetsRestored = false);
+public sealed record StorageRestoreResult(
+    string BackupId,
+    int SourceSchemaVersion,
+    int CurrentSchemaVersion,
+    bool ArtifactsRestored,
+    bool RestartRecommended,
+    bool SystemAssetsRestored = false,
+    PostRestoreIntegrityReport? IntegrityReport = null);
 
 /// <summary>
 /// 系统资产目录切换的单步记录：在第一次移动之前就登记，并随进度更新阶段标志，

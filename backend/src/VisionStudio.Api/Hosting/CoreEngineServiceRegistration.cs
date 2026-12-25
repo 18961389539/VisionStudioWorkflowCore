@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.ResponseCompression;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api.Diagnostics;
@@ -51,7 +52,19 @@ internal static class CoreEngineServiceRegistration
         });
         services.AddSingleton(fileLogger);
 
-        services.AddProblemDetails(options =>
+        // 首屏与目录接口的传输体积（2026-11-13）：/api/catalog 冷启动约 1.65 MB JSON，
+        // 前端 index/vendor chunk 合计约 2.9 MB；这里统一开 Brotli/Gzip（默认 MIME 已含
+        // application/json、JS、CSS、SVG）。部署在 TLS 终止代理后时，宿主看到的是 HTTP；
+        // 代理若已压缩，ResponseCompression 会识别已有 Content-Encoding 并跳过。
+        services.AddResponseCompression(options =>
+        {
+            options.EnableForHttps = true;
+            options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
+                ["application/json", "application/problem+json", "image/svg+xml"]);
+        });
+
+        services.AddProblemDetails();
+        services.Configure<ProblemDetailsOptions>(options =>
             options.CustomizeProblemDetails = ApiExceptionHandler.CustomizeProblemDetails);
         services.AddExceptionHandler<ApiExceptionHandler>();
         // 反向代理边界（2026-11-12）：解析 X-Forwarded-For/Proto，使限流分区与 Secure Cookie

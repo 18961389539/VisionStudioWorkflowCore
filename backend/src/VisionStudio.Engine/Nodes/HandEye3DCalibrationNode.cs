@@ -234,6 +234,19 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
         var transform = new VisionTransform3D(sourceFrame, targetFrame, unit, [.. cameraToRobot]);
         var canonicalMode = eyeInHand ? "eyeInHand" : "eyeToHand";
         var calibrationModel = new HandEye3DCalibrationModel(canonicalMode, methodName, sourceFrame, targetFrame, unit, cameraToRobot, outlierRejection);
+        var threeDBackend = AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD);
+        var qualityReport = threeDBackend.BuildHandEyeQualityReport(new CalibrationQualityReport3DInput(
+            translationRms,
+            rotationRmsDeg,
+            maxTranslationError,
+            maxRotationErrorDeg,
+            robotTranslationSpan,
+            kept.Count,
+            rejected.Count,
+            crossCheckTranslationDelta,
+            crossCheckAngleDeltaDeg,
+            unitWarning));
+        var qualityReportJson = qualityReport.ReportJson;
         var summary = new Dictionary<string, object?>
         {
             ["mode"] = canonicalMode, ["method"] = methodName,
@@ -274,7 +287,10 @@ public sealed class HandEye3DCalibrationNode : IVisionNodeExecutor
             ["rejectedSampleIndicesJson"] = VisionValue.String(JsonSerializer.Serialize(rejected)),
             ["rejectionHistoryJson"] = VisionValue.String(JsonSerializer.Serialize(rejectionHistory)),
             ["rejectionStopReason"] = VisionValue.String(rejectionStopReason),
-            ["sampleResidualsJson"] = VisionValue.String(JsonSerializer.Serialize(sampleResiduals))
+            ["sampleResidualsJson"] = VisionValue.String(JsonSerializer.Serialize(sampleResiduals)),
+            ["calibrationQualityReportJson"] = VisionValue.String(qualityReportJson),
+            ["calibrationQualityScore"] = VisionValue.Double(qualityReport.QualityScore),
+            ["calibrationQualityGrade"] = VisionValue.String(qualityReport.Grade)
         };
         if (outlierSampleIndex is not null) outputs["outlierSampleIndex"] = VisionValue.Integer(outlierSampleIndex.Value);
         if (crossCheckTranslationDelta is not null) outputs["crossCheckTranslationDelta"] = VisionValue.Double(crossCheckTranslationDelta.Value);

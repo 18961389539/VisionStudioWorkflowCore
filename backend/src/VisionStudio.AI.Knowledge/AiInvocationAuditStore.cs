@@ -137,7 +137,16 @@ public sealed class AiInvocationAuditStore : IAiInvocationAuditor
         }
         finally
         {
-            try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            try
+            {
+                if (File.Exists(tempPath)) File.Delete(tempPath);
+            }
+            catch (Exception ex)
+            {
+                // 忽略原因：临时文件可能已被移动或短暂占用；
+                // 记录 TraceWarning 日志，允许继续执行且不重试，主审计文件已写入成功。
+                System.Diagnostics.Trace.TraceWarning($"Best-effort temp file cleanup failed for '{tempPath}': {ex.Message}");
+            }
         }
     }
 }

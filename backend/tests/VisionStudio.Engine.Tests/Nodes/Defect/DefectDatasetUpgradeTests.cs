@@ -180,4 +180,47 @@ public sealed class DefectDatasetUpgradeTests : IDisposable
         Assert.True(result.Outputs["diskSpaceWarning"].Require<bool>("diskSpaceWarning"));
         Assert.True(result.Outputs["diskFreeBytes"].Require<double>("diskFreeBytes") > 0);
     }
+
+    [Fact]
+    public async Task AutoCollectHardSamples_CollectsGrayZoneConfidenceAndFlaggedForReview()
+    {
+        var highConf = new VisionDetection(0, 4, 4, 10, 10, 100, 40, 0.8,
+            new VisionCircle(9, 9, 5), new VisionRectangle2D(4, 4, 10, 10), Confidence: 0.95, ClassId: 1);
+        var grayZone = new VisionDetection(1, 20, 20, 12, 12, 144, 48, 0.7,
+            new VisionCircle(26, 26, 6), new VisionRectangle2D(20, 20, 12, 12), Confidence: 0.55, ClassId: 1);
+
+        var result = await Run([highConf, grayZone],
+            """{"dataset":"hard","directory":"out-hard","autoCollectHardSamples":true,"hardSampleConfidenceMin":0.35,"hardSampleConfidenceMax":0.75}""");
+
+        Assert.True(result.Outputs["autoCollectHardSamples"].Require<bool>("autoCollectHardSamples"));
+        Assert.Equal(1L, result.Outputs["savedCount"].Require<long>("savedCount"));
+        Assert.Equal(1L, result.Outputs["hardSampleCount"].Require<long>("hardSampleCount"));
+        Assert.Equal("uncertain", result.Outputs["sampleKind"].Require<string>("sampleKind"));
+        Assert.Equal("needs-review", result.Outputs["annotationStatus"].Require<string>("annotationStatus"));
+
+        var samples = JsonDocument.Parse(result.Outputs["samplesJson"].Require<string>("samplesJson")).RootElement;
+        Assert.Equal(1, samples.GetArrayLength());
+        Assert.True(samples[0].GetProperty("isHardSample").GetBoolean());
+        Assert.Equal("uncertain-confidence", samples[0].GetProperty("hardSampleReason").GetString());
+
+        // Flagged for review collects even high-confidence detections.
+        var flagged = await Run([highConf],
+            """{"dataset":"hardflag","directory":"out-hard-flag","autoCollectHardSamples":true}""",
+            new() { ["flaggedForReview"] = VisionValue.Boolean(true) });
+        Assert.Equal(1L, flagged.Outputs["hardSampleCount"].Require<long>("hardSampleCount"));
+    }
+
+    [Fact]
+    public async Task AutoCollectHardSamples_SkipsWhenNoDetectionsInGrayZone()
+    {
+        var highConf = new VisionDetection(0, 4, 4, 10, 10, 100, 40, 0.8,
+            new VisionCircle(9, 9, 5), new VisionRectangle2D(4, 4, 10, 10), Confidence: 0.95, ClassId: 1);
+
+        var result = await Run([highConf],
+            """{"dataset":"hardempty","directory":"out-hard-empty","autoCollectHardSamples":true,"hardSampleConfidenceMin":0.35,"hardSampleConfidenceMax":0.75}""");
+
+        Assert.Equal(0L, result.Outputs["savedCount"].Require<long>("savedCount"));
+        Assert.Equal(0L, result.Outputs["hardSampleCount"].Require<long>("hardSampleCount"));
+        Assert.False(result.Outputs["found"].Require<bool>("found"));
+    }
 }

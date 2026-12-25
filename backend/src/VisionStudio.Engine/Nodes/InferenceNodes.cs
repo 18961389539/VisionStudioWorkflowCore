@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using System.Runtime.InteropServices;
 using OpenCvSharp;
@@ -13,21 +14,25 @@ public sealed class OnnxClassificationNode : IVisionNodeExecutor
 {
     public string Type => "inference.classification";
 
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var source = context.RequireImage("image").Mat;
+        var source = context.RequireImage("image").Mat;
         if (source.Empty()) throw new InvalidOperationException("ONNX inference requires a non-empty image.");
-        using var net = OnnxInferenceHelpers.LoadNet(node);
+        var executionProvider = node.GetString("executionProvider", "cpu").Trim().ToLowerInvariant();
+        using var net = OnnxInferenceHelpers.LoadNet(node, executionProvider);
         var modelPath = OnnxInferenceHelpers.ResolvePath(node);
+        var modelIdentity = OnnxInferenceHelpers.ResolveModelIdentity(node, net);
         var layout = node.GetString("layout", "scores").Trim().ToLowerInvariant();
         if (layout is not ("scores" or "yolo26"))
             throw new InvalidOperationException($"Unsupported classification layout '{layout}'. Supported values are 'scores' and 'yolo26'.");
+        var activationMode = OnnxInferenceHelpers.NormalizeActivationMode(node.GetString("activation", "none"));
         // YOLO26-cls ONNX already embeds softmax; applying it again flattens the distribution.
         var applySoftmax = layout == "yolo26" ? false : node.GetBool("applySoftmax", true);
+        if (activationMode == "softmax" && layout == "scores") applySoftmax = true;
         var aggregation = node.GetString("aggregation", "probability").Trim().ToLowerInvariant();
         if (aggregation is not ("probability" or "logits"))
             throw new InvalidOperationException("Classification aggregation must be probability or logits.");
@@ -49,6 +54,7 @@ var source = context.RequireImage("image").Mat;
             throw new InvalidOperationException("Classification minimumConfidence must be finite and between 0 and 1.");
         if (minimumConfidence > 0 && layout == "scores" && !applySoftmax)
             throw new InvalidOperationException("Classification minimumConfidence requires probabilities; enable applySoftmax or choose layout=yolo26.");
+        var calibrator = OnnxConfidenceCalibrator.FromNode(node);
         var topK = node.GetInt("topK", 5);
         if (topK is < 1 or > 100) throw new InvalidOperationException("Classification topK must be between 1 and 100.");
         var labels = OnnxInferenceHelpers.ResolveLabels(node);
@@ -56,25 +62,38 @@ var source = context.RequireImage("image").Mat;
         var inputWidth = node.GetInt("inputWidth", 224); var inputHeight = node.GetInt("inputHeight", 224);
         if (inputWidth is < 1 or > 4096 || inputHeight is < 1 or > 4096)
             throw new InvalidOperationException("Classification inputWidth and inputHeight must be between 1 and 4096.");
-        // Validate the model contract before creating TTA views or allocating a tensor. A silently
-        // accepted NHWC/uint8/wrong-size input would fail deep inside ORT with a much weaker message.
-        var (inputName, inputMetadata) = OnnxInferenceHelpers.RequireSingleInput(net);
-        if (!inputMetadata.IsTensor || inputMetadata.ElementType != typeof(float))
-            throw new InvalidOperationException($"Classification requires a float32 NCHW input tensor. ONNX input '{inputName}' has a different type.");
-        var modelInputShape = inputMetadata.Dimensions;
-        if (modelInputShape.Length != 4 || (modelInputShape[1] > 0 && modelInputShape[1] != 3))
-            throw new InvalidOperationException($"Classification requires [N,3,H,W] input. ONNX input '{inputName}' declares [{string.Join(',', modelInputShape)}].");
-        if ((modelInputShape[2] > 0 && modelInputShape[2] != inputHeight) || (modelInputShape[3] > 0 && modelInputShape[3] != inputWidth))
-            throw new InvalidOperationException(
-                $"ONNX input '{inputName}' declares [{string.Join(',', modelInputShape)}] but the node is configured for [N,3,{inputHeight},{inputWidth}]. Set inputWidth and inputHeight to match the model.");
+        var inputLayout = node.GetString("inputLayout", "nchw").Trim().ToLowerInvariant();
+        OnnxInferenceHelpers.ValidateModelInput(net, inputWidth, inputHeight, inputLayout, expectedChannels: 3, allowDynamicBatch: multiCrop != "none");
+
+        Task<OnnxShadowComparison>? shadowTask = OnnxInferenceHelpers.IsShadowEnabled(node)
+            ? OnnxInferenceHelpers.StartShadowRunAsync(
+                node,
+                source,
+                (_, outputs) =>
+                {
+                    if (outputs.Length == 0) return (null, null);
+                    var raw = OnnxInferenceHelpers.ReadFloatTensor(outputs[0], "shadow classification");
+                    var rankShadow = InferenceStats.RankClassification(raw, layout, applySoftmax, 1, labels);
+                    return (rankShadow.Top[0].Score, raw);
+                },
+                primaryTotalMs: 0,
+                primaryConfidence: null,
+                primaryRawValues: null,
+                cancellationToken)
+            : null;
+
+        long preprocessTicks = 0, inferenceTicks = 0, postprocessTicks = 0;
+        var prepTimer = Stopwatch.StartNew();
         var views = multiCrop == "none"
             ? new List<Mat> { source }
             : CreateClassificationViews(source, inputWidth, inputHeight, viewCropFraction, multiCrop == "ten", cancellationToken);
+        preprocessTicks += prepTimer.ElapsedTicks;
         var ownsViews = multiCrop != "none";
         try
         {
             double[]? aggregate = null;
             int[]? outputShape = null;
+            float[]? primaryRawValues = null;
             var viewPredictions = new List<object>(views.Count);
             var viewDistributions = new List<double[]>(views.Count);
             var classCount = 0;
@@ -84,10 +103,16 @@ var source = context.RequireImage("image").Mat;
             // per-view loop below; the outputs are identical either way.
             if (multiCrop != "none" && OnnxInferenceHelpers.SupportsBatch(net, views.Count))
             {
+                var sw = Stopwatch.StartNew();
                 using var batchInput = OnnxInferenceHelpers.PrepareBatchInput(net, views, node);
+                preprocessTicks += sw.ElapsedTicks;
+                sw.Restart();
                 using var batchOutput = OnnxInferenceHelpers.Forward(net, node.GetString("outputName", string.Empty).Trim(), modelPath, cancellationToken);
+                inferenceTicks += sw.ElapsedTicks;
+                sw.Restart();
                 var batchShape = OnnxInferenceHelpers.Shape(batchOutput);
                 var batchValues = OnnxInferenceHelpers.ReadFloatTensor(batchOutput, "classification batch");
+                primaryRawValues = batchValues;
                 var batchShapeValid = batchShape.Length == 2 && batchShape[0] == views.Count && batchShape[1] > 0
                     || batchShape.Length == 4 && batchShape[0] == views.Count && batchShape[1] > 0 && batchShape[2] == 1 && batchShape[3] == 1;
                 if (!batchShapeValid || batchValues.Length % views.Count != 0)
@@ -101,6 +126,7 @@ var source = context.RequireImage("image").Mat;
                 for (var viewIndex = 0; viewIndex < views.Count; viewIndex++)
                 {
                     var scores = batchValues.AsSpan(viewIndex * perView, perView).ToArray();
+                    if (activationMode == "sigmoid") scores = OnnxInferenceHelpers.ApplyActivation(scores, "sigmoid");
                     var viewRank = InferenceStats.RankClassification(scores, layout, applySoftmax, 1, labels);
                     viewPredictions.Add(new { view = viewIndex + 1, index = viewRank.Top[0].Index, label = viewRank.Top[0].Label, score = viewRank.Top[0].Score });
                     var distribution = ClassificationDistribution(scores, layout, applySoftmax, aggregation);
@@ -109,6 +135,7 @@ var source = context.RequireImage("image").Mat;
                     if (distribution.Length != aggregate.Length) throw new InvalidOperationException($"Classification view {viewIndex + 1} produced {distribution.Length} classes; expected {aggregate.Length}.");
                     for (var classIndex = 0; classIndex < aggregate.Length; classIndex++) aggregate[classIndex] += distribution[classIndex];
                 }
+                postprocessTicks += sw.ElapsedTicks;
             }
 
             if (batchSize == 1)
@@ -116,10 +143,17 @@ var source = context.RequireImage("image").Mat;
                 for (var viewIndex = 0; viewIndex < views.Count; viewIndex++)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    using var input = OnnxInferenceHelpers.PrepareInput(net, views[viewIndex], node).Blob;
+                    var sw = Stopwatch.StartNew();
+                    using var input = OnnxInferenceHelpers.PrepareInput(net, views[viewIndex], node, inputLayout: inputLayout).Blob;
+                    preprocessTicks += sw.ElapsedTicks;
+                    sw.Restart();
                     using var output = OnnxInferenceHelpers.Forward(net, node.GetString("outputName", string.Empty).Trim(), modelPath, cancellationToken);
+                    inferenceTicks += sw.ElapsedTicks;
+                    sw.Restart();
                     var shape = OnnxInferenceHelpers.Shape(output);
                     var scores = ReadClassificationScores(output, shape);
+                    if (viewIndex == 0) primaryRawValues = scores;
+                    if (activationMode == "sigmoid") scores = OnnxInferenceHelpers.ApplyActivation(scores, "sigmoid");
                     if (aggregate is not null && scores.Length != classCount)
                         throw new InvalidOperationException($"Classification view {viewIndex + 1} produced {scores.Length} classes; expected {classCount}.");
                     classCount = scores.Length;
@@ -129,6 +163,7 @@ var source = context.RequireImage("image").Mat;
                     if (multiCrop == "none")
                     {
                         aggregate = scores.Select(value => (double)value).ToArray();
+                        postprocessTicks += sw.ElapsedTicks;
                         break;
                     }
 
@@ -136,15 +171,18 @@ var source = context.RequireImage("image").Mat;
                     viewDistributions.Add(distribution);
                     aggregate ??= new double[distribution.Length];
                     for (var classIndex = 0; classIndex < aggregate.Length; classIndex++) aggregate[classIndex] += distribution[classIndex];
+                    postprocessTicks += sw.ElapsedTicks;
                 }
             }
 
+            var finalPostSw = Stopwatch.StartNew();
             var aggregateIsProbability = aggregation == "probability" && (layout == "yolo26" || applySoftmax);
             var averaged = aggregate!.Select(value => (float)(value / views.Count)).ToArray();
             var rank = multiCrop == "none"
                 ? InferenceStats.RankClassification(averaged, layout, applySoftmax, topK, labels)
                 : InferenceStats.RankClassification(averaged, aggregateIsProbability ? "yolo26" : "scores", !aggregateIsProbability && applySoftmax, topK, labels);
             var best = rank.Top[0];
+            var calibratedConfidence = calibrator.Calibrate(best.Score);
             var viewVariance = multiCrop == "none" ? 0d : Enumerable.Range(0, averaged.Length)
                 .Max(classIndex => viewDistributions.Average(view => Math.Pow(view[classIndex] - averaged[classIndex], 2)));
             var observedMaxViewDisagreement = multiCrop == "none" ? 0d : Enumerable.Range(0, averaged.Length)
@@ -153,14 +191,44 @@ var source = context.RequireImage("image").Mat;
                 observedMaxViewDisagreement /= Math.Max(1, viewDistributions.SelectMany(view => view).Select(Math.Abs).DefaultIfEmpty(1).Max());
             var disagreementRejected = multiCrop != "none" && maxViewDisagreement > 0 && observedMaxViewDisagreement > maxViewDisagreement;
             var accepted = !disagreementRejected && (minimumConfidence <= 0 || best.Score >= minimumConfidence);
-            var diag = CoordinateValidation.Diagnostics(Type, ("layout", layout), ("applySoftmax", applySoftmax), ("aggregation", aggregation), ("classCount", rank.ClassCount), ("bestIndex", best.Index), ("bestLabel", best.Label), ("confidence", best.Score), ("minimumConfidence", minimumConfidence), ("accepted", accepted), ("margin", rank.Margin), ("entropy", rank.Entropy), ("letterbox", node.GetBool("letterbox", false)), ("multiCrop", multiCrop), ("viewCropFraction", viewCropFraction), ("viewCount", views.Count), ("batchSize", batchSize), ("viewVariance", viewVariance), ("maxViewDisagreement", observedMaxViewDisagreement), ("maxViewDisagreementThreshold", maxViewDisagreement));
+            postprocessTicks += finalPostSw.ElapsedTicks;
+
+            var preprocessMs = Math.Round(preprocessTicks * 1000.0 / Stopwatch.Frequency, 3);
+            var inferenceMs = Math.Round(inferenceTicks * 1000.0 / Stopwatch.Frequency, 3);
+            var postprocessMs = Math.Round(postprocessTicks * 1000.0 / Stopwatch.Frequency, 3);
+            var totalMs = Math.Round(preprocessMs + inferenceMs + postprocessMs, 3);
+
+            OnnxShadowComparison? shadowResult = null;
+            if (shadowTask is not null)
+            {
+                var rawShadow = await shadowTask.ConfigureAwait(false);
+                shadowResult = OnnxInferenceHelpers.FinalizeShadowComparison(rawShadow, totalMs, best.Score, primaryRawValues);
+            }
+
+            var diag = CoordinateValidation.Diagnostics(Type,
+                ("modelPackageId", modelIdentity.ModelPackageId), ("modelVersion", modelIdentity.ModelVersion), ("modelSha256", modelIdentity.ModelSha256),
+                ("executionProvider", net.ExecutionProvider), ("providerFallbackReason", net.ProviderFallbackReason),
+                ("preprocessMs", preprocessMs), ("inferenceMs", inferenceMs), ("postprocessMs", postprocessMs), ("totalMs", totalMs),
+                ("layout", layout), ("inputLayout", inputLayout), ("activation", activationMode), ("applySoftmax", applySoftmax), ("aggregation", aggregation),
+                ("calibrationMode", calibrator.Mode), ("calibratedConfidence", calibratedConfidence),
+                ("classCount", rank.ClassCount), ("bestIndex", best.Index), ("bestLabel", best.Label), ("confidence", best.Score), ("minimumConfidence", minimumConfidence), ("accepted", accepted), ("margin", rank.Margin), ("entropy", rank.Entropy), ("letterbox", node.GetBool("letterbox", false)), ("multiCrop", multiCrop), ("viewCropFraction", viewCropFraction), ("viewCount", views.Count), ("batchSize", batchSize), ("viewVariance", viewVariance), ("maxViewDisagreement", observedMaxViewDisagreement), ("maxViewDisagreementThreshold", maxViewDisagreement),
+                ("shadowEnabled", shadowResult?.Enabled ?? false), ("shadowSuccess", shadowResult?.Success));
             var jsonFields = new Dictionary<string, object?>
             {
-                ["classes"] = rank.Top.Select(x => new { index = x.Index, label = x.Label, score = x.Score }),
-                ["outputShape"] = outputShape, ["layout"] = layout, ["aggregation"] = aggregation, ["margin"] = rank.Margin, ["entropy"] = rank.Entropy,
+                ["modelPackageId"] = modelIdentity.ModelPackageId,
+                ["modelVersion"] = modelIdentity.ModelVersion,
+                ["modelSha256"] = modelIdentity.ModelSha256,
+                ["executionProvider"] = net.ExecutionProvider,
+                ["providerFallbackReason"] = net.ProviderFallbackReason,
+                ["timing"] = new { preprocessMs, inferenceMs, postprocessMs, totalMs },
+                ["classes"] = rank.Top.Select(x => new { index = x.Index, label = x.Label, score = x.Score, calibratedScore = calibrator.Calibrate(x.Score) }),
+                ["calibratedConfidence"] = calibratedConfidence,
+                ["calibrationMode"] = calibrator.Mode,
+                ["outputShape"] = outputShape, ["layout"] = layout, ["inputLayout"] = inputLayout, ["activation"] = activationMode, ["aggregation"] = aggregation, ["margin"] = rank.Margin, ["entropy"] = rank.Entropy,
                 ["minimumConfidence"] = minimumConfidence, ["accepted"] = accepted,
                 ["viewVariance"] = viewVariance, ["maxViewDisagreement"] = observedMaxViewDisagreement,
-                ["maxViewDisagreementThreshold"] = maxViewDisagreement, ["disagreementRejected"] = disagreementRejected
+                ["maxViewDisagreementThreshold"] = maxViewDisagreement, ["disagreementRejected"] = disagreementRejected,
+                ["shadow"] = shadowResult
             };
             if (multiCrop != "none")
             {
@@ -170,7 +238,7 @@ var source = context.RequireImage("image").Mat;
                 jsonFields["batchSize"] = batchSize;
             }
             var json = JsonSerializer.Serialize(jsonFields);
-            return ValueTask.FromResult(new NodeExecutorResult(
+            return new NodeExecutorResult(
                 new Dictionary<string, VisionValue>
                 {
                     ["result"] = VisionValue.String(json),
@@ -186,7 +254,15 @@ var source = context.RequireImage("image").Mat;
                     ["aggregation"] = VisionValue.String(aggregation),
                     ["diagnostics"] = VisionValue.String(diag)
                 },
-                new Dictionary<string, object?> { ["outputShape"] = outputShape, ["topK"] = rank.Top.Length, ["applySoftmax"] = applySoftmax, ["layout"] = layout, ["aggregation"] = aggregation, ["minimumConfidence"] = minimumConfidence, ["accepted"] = accepted, ["multiCrop"] = multiCrop, ["viewCropFraction"] = viewCropFraction, ["viewCount"] = views.Count, ["batchSize"] = batchSize, ["viewVariance"] = viewVariance, ["maxViewDisagreement"] = observedMaxViewDisagreement, ["diagnostics"] = diag }));
+                new Dictionary<string, object?>
+                {
+                    ["modelPackageId"] = modelIdentity.ModelPackageId, ["modelVersion"] = modelIdentity.ModelVersion, ["modelSha256"] = modelIdentity.ModelSha256,
+                    ["executionProvider"] = net.ExecutionProvider, ["providerFallbackReason"] = net.ProviderFallbackReason,
+                    ["preprocessMs"] = preprocessMs, ["inferenceMs"] = inferenceMs, ["postprocessMs"] = postprocessMs, ["totalMs"] = totalMs,
+                    ["calibrationMode"] = calibrator.Mode, ["calibratedConfidence"] = calibratedConfidence,
+                    ["shadow"] = shadowResult,
+                    ["outputShape"] = outputShape, ["topK"] = rank.Top.Length, ["applySoftmax"] = applySoftmax, ["layout"] = layout, ["inputLayout"] = inputLayout, ["activation"] = activationMode, ["aggregation"] = aggregation, ["minimumConfidence"] = minimumConfidence, ["accepted"] = accepted, ["multiCrop"] = multiCrop, ["viewCropFraction"] = viewCropFraction, ["viewCount"] = views.Count, ["batchSize"] = batchSize, ["viewVariance"] = viewVariance, ["maxViewDisagreement"] = observedMaxViewDisagreement, ["diagnostics"] = diag
+                });
         }
         finally
         {
@@ -293,22 +369,50 @@ public sealed class OnnxOrientedDetectionNode : IVisionNodeExecutor
 {
     public string Type => "inference.obb";
 
-    public ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
+    public async ValueTask<NodeExecutorResult> ExecuteAsync(NodeExecutionContext context, NodeDefinition node, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
 
         if (node is null) throw new InvalidOperationException(Type + " requires a node definition.");
         if (context is null) throw new ArgumentNullException(nameof(context));
-var source = context.RequireImage("image").Mat;
+        var source = context.RequireImage("image").Mat;
         if (node.GetBool("crop", false))
             throw new InvalidOperationException("OBB inference with crop=true is unsupported because crop mapping does not preserve box geometry. Set crop=false.");
-        using var net = OnnxInferenceHelpers.LoadNet(node);
+        var executionProvider = node.GetString("executionProvider", "cpu").Trim().ToLowerInvariant();
+        using var net = OnnxInferenceHelpers.LoadNet(node, executionProvider);
         var modelPath = OnnxInferenceHelpers.ResolvePath(node);
-        using var input = OnnxInferenceHelpers.PrepareInput(net, source, node).Blob;
-        cancellationToken.ThrowIfCancellationRequested();
-        using var output = OnnxInferenceHelpers.Forward(net, node.GetString("outputName", string.Empty).Trim(), modelPath, cancellationToken);
+        var modelIdentity = OnnxInferenceHelpers.ResolveModelIdentity(node, net);
+        var calibrator = OnnxConfidenceCalibrator.FromNode(node);
+        var activationMode = OnnxInferenceHelpers.NormalizeActivationMode(node.GetString("activation", "none"));
+        if (activationMode == "softmax")
+            throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "OBB activation must be none or sigmoid.");
+        var inputWidth = node.GetInt("inputWidth", 640);
+        var inputHeight = node.GetInt("inputHeight", 640);
+        if (inputWidth < 1 || inputHeight < 1) throw new InvalidOperationException("OBB inputWidth/inputHeight must be positive.");
+        var inputLayout = node.GetString("inputLayout", "nchw").Trim().ToLowerInvariant();
+
+        Task<OnnxShadowComparison>? shadowTask = OnnxInferenceHelpers.IsShadowEnabled(node)
+            ? OnnxInferenceHelpers.StartShadowRunAsync(
+                node,
+                source,
+                (_, outputs) => outputs.Length == 0 ? (null, null) : (null, OnnxInferenceHelpers.ReadFloatTensor(outputs[0], "shadow obb")),
+                primaryTotalMs: 0,
+                primaryConfidence: null,
+                primaryRawValues: null,
+                cancellationToken)
+            : null;
+
+        var sw = Stopwatch.StartNew();
+        using var input = OnnxInferenceHelpers.PrepareInput(net, source, node, (inputWidth, inputHeight), inputLayout: inputLayout).Blob;
+        var preprocessTicks = sw.ElapsedTicks;
         cancellationToken.ThrowIfCancellationRequested();
 
+        sw.Restart();
+        using var output = OnnxInferenceHelpers.Forward(net, node.GetString("outputName", string.Empty).Trim(), modelPath, cancellationToken);
+        var inferenceTicks = sw.ElapsedTicks;
+        cancellationToken.ThrowIfCancellationRequested();
+
+        sw.Restart();
         var shape = OnnxInferenceHelpers.Shape(output);
         var values = OnnxInferenceHelpers.ReadFloatTensor(output, "oriented detection");
         var layout = node.GetString("layout", "yolo").Trim().ToLowerInvariant();
@@ -334,9 +438,6 @@ var source = context.RequireImage("image").Mat;
         if (nmsMode is not ("auto" or "on" or "off"))
             throw new InvalidOperationException("OBB nmsMode must be auto, on, or off.");
         var applyNms = nmsMode == "on" || nmsMode == "auto" && layout == "yolo";
-        var inputWidth = node.GetInt("inputWidth", 640);
-        var inputHeight = node.GetInt("inputHeight", 640);
-        if (inputWidth < 1 || inputHeight < 1) throw new InvalidOperationException("OBB inputWidth/inputHeight must be positive.");
 
         // A rotated rectangle remains a rotated rectangle through letterbox (uniform scale).
         // A stretch with different X/Y scales turns it into a parallelogram, which Rectangle2D cannot represent.
@@ -424,12 +525,32 @@ var source = context.RequireImage("image").Mat;
         }
 
         var overlay = BuildObbOverlay(source, kept, labels);
-        var diagnostics = CoordinateValidation.Diagnostics(Type, ("layout", layout), ("count", detections.Count), ("truncated", truncated), ("nmsMode", nmsMode),
+        var postprocessTicks = sw.ElapsedTicks;
+        var preprocessMs = Math.Round(preprocessTicks * 1000.0 / Stopwatch.Frequency, 3);
+        var inferenceMs = Math.Round(inferenceTicks * 1000.0 / Stopwatch.Frequency, 3);
+        var postprocessMs = Math.Round(postprocessTicks * 1000.0 / Stopwatch.Frequency, 3);
+        var totalMs = Math.Round(preprocessMs + inferenceMs + postprocessMs, 3);
+
+        OnnxShadowComparison? shadowResult = null;
+        if (shadowTask is not null)
+        {
+            var rawShadow = await shadowTask.ConfigureAwait(false);
+            var maxConf = kept.Count > 0 ? kept.Max(x => x.Score) : (double?)null;
+            shadowResult = OnnxInferenceHelpers.FinalizeShadowComparison(rawShadow, totalMs, maxConf, values);
+        }
+
+        var diagnostics = CoordinateValidation.Diagnostics(Type,
+            ("modelPackageId", modelIdentity.ModelPackageId), ("modelVersion", modelIdentity.ModelVersion), ("modelSha256", modelIdentity.ModelSha256),
+            ("executionProvider", net.ExecutionProvider), ("providerFallbackReason", net.ProviderFallbackReason),
+            ("preprocessMs", preprocessMs), ("inferenceMs", inferenceMs), ("postprocessMs", postprocessMs), ("totalMs", totalMs),
+            ("calibrationMode", calibrator.Mode), ("activation", activationMode),
+            ("layout", layout), ("count", detections.Count), ("truncated", truncated), ("nmsMode", nmsMode),
             ("outsideImageCount", outsideImageCount),
             ("letterbox", letterbox), ("coordinates", coordinates), ("outputShape", shape),
             ("angleUnit", "radian"), ("angleReferenceAxis", "+x-image-axis"), ("angleRange", "[-pi,pi)"),
-            ("scaleX", mapping.ScaleX), ("scaleY", mapping.ScaleY), ("padX", mapping.PadX), ("padY", mapping.PadY));
-        return ValueTask.FromResult(new NodeExecutorResult(
+            ("scaleX", mapping.ScaleX), ("scaleY", mapping.ScaleY), ("padX", mapping.PadX), ("padY", mapping.PadY),
+            ("shadowEnabled", shadowResult?.Enabled ?? false), ("shadowSuccess", shadowResult?.Success));
+        return new NodeExecutorResult(
             new Dictionary<string, VisionValue>
             {
                 ["detections"] = VisionValue.Detections(detections),
@@ -437,12 +558,12 @@ var source = context.RequireImage("image").Mat;
                 ["truncated"] = VisionValue.Boolean(truncated),
                 ["warningCount"] = VisionValue.Integer(outsideImageCount),
                 ["overlay"] = VisionValue.Image(VisionImage.Own(overlay)),
-                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { count = detections.Count, layout, outputShape = shape, nmsApplied = applyNms, outsideImageCount, angleUnit = "radian", angleReferenceAxis = "+x-image-axis", angleRange = "[-pi,pi)", mapping = new { scaleX = mapping.ScaleX, scaleY = mapping.ScaleY, padX = mapping.PadX, padY = mapping.PadY }, detections = payload })),
+                ["result"] = VisionValue.String(JsonSerializer.Serialize(new { modelPackageId = modelIdentity.ModelPackageId, modelVersion = modelIdentity.ModelVersion, modelSha256 = modelIdentity.ModelSha256, executionProvider = net.ExecutionProvider, providerFallbackReason = net.ProviderFallbackReason, timing = new { preprocessMs, inferenceMs, postprocessMs, totalMs }, calibrationMode = calibrator.Mode, shadow = shadowResult, count = detections.Count, layout, outputShape = shape, nmsApplied = applyNms, outsideImageCount, angleUnit = "radian", angleReferenceAxis = "+x-image-axis", angleRange = "[-pi,pi)", mapping = new { scaleX = mapping.ScaleX, scaleY = mapping.ScaleY, padX = mapping.PadX, padY = mapping.PadY }, detections = payload })),
                 ["diagnostics"] = VisionValue.String(diagnostics)
             },
-            new Dictionary<string, object?> { ["count"] = detections.Count, ["layout"] = layout, ["nmsApplied"] = applyNms,
+            new Dictionary<string, object?> { ["modelPackageId"] = modelIdentity.ModelPackageId, ["modelVersion"] = modelIdentity.ModelVersion, ["modelSha256"] = modelIdentity.ModelSha256, ["executionProvider"] = net.ExecutionProvider, ["providerFallbackReason"] = net.ProviderFallbackReason, ["preprocessMs"] = preprocessMs, ["inferenceMs"] = inferenceMs, ["postprocessMs"] = postprocessMs, ["totalMs"] = totalMs, ["calibrationMode"] = calibrator.Mode, ["shadow"] = shadowResult, ["count"] = detections.Count, ["layout"] = layout, ["nmsApplied"] = applyNms,
                 ["warningCount"] = outsideImageCount, ["outsideImageCount"] = outsideImageCount,
-                ["nmsMode"] = nmsMode, ["letterbox"] = letterbox, ["coordinates"] = coordinates, ["outputShape"] = shape, ["diagnostics"] = diagnostics }));
+                ["nmsMode"] = nmsMode, ["letterbox"] = letterbox, ["coordinates"] = coordinates, ["outputShape"] = shape, ["diagnostics"] = diagnostics });
     }
 
     /// <summary>Sutherland–Hodgman clip against the image rectangle; fully outside boxes become empty.</summary>

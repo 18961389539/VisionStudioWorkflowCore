@@ -73,8 +73,22 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         if (sampleKind is not ("defect" or "good" or "uncertain"))
             throw new InvalidOperationException("defect.dataset sampleKind must be defect, good or uncertain.");
         var annotationStatus = (node.GetString("annotationStatus", "unlabeled") ?? "unlabeled").Trim().ToLowerInvariant();
-        if (annotationStatus is not ("unlabeled" or "labeled" or "reviewed" or "rejected"))
-            throw new InvalidOperationException("defect.dataset annotationStatus must be unlabeled, labeled, reviewed or rejected.");
+        if (annotationStatus is not ("unlabeled" or "labeled" or "reviewed" or "rejected" or "needs-review"))
+            throw new InvalidOperationException("defect.dataset annotationStatus must be unlabeled, labeled, reviewed, rejected or needs-review.");
+
+        // 难例自动收集：置信度处于灰区或被标记复核时自动收集为难例样本
+        var autoCollectHardSamples = node.GetBool("autoCollectHardSamples", false);
+        var hardSampleConfidenceMin = node.GetDouble("hardSampleConfidenceMin", 0.35);
+        var hardSampleConfidenceMax = node.GetDouble("hardSampleConfidenceMax", 0.75);
+        if (!double.IsFinite(hardSampleConfidenceMin) || hardSampleConfidenceMin is < 0 or > 1)
+            throw new InvalidOperationException("defect.dataset hardSampleConfidenceMin must be within 0..1.");
+        if (!double.IsFinite(hardSampleConfidenceMax) || hardSampleConfidenceMax is < 0 or > 1 || hardSampleConfidenceMax < hardSampleConfidenceMin)
+            throw new InvalidOperationException("defect.dataset hardSampleConfidenceMax must be within [hardSampleConfidenceMin, 1].");
+        var flagForReview = node.GetBool("flagForReview", false)
+            || (context.TryGetValue("flaggedForReview", out var flagVal) && flagVal.Value is bool fb && fb);
+        var hardSampleKind = (node.GetString("hardSampleKind", "uncertain") ?? "uncertain").Trim().ToLowerInvariant();
+        if (hardSampleKind is not ("uncertain" or "defect"))
+            throw new InvalidOperationException("defect.dataset hardSampleKind must be uncertain or defect.");
 
         // 配方 / 相机 / 工艺元数据
         var recipeVersion = node.GetString("recipeVersion", "") ?? "";
@@ -166,14 +180,38 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         var datasetBytes = conflict == "overwrite" ? 0L : existingBytes;
 
         var extension = format == "png" ? ".png" : ".jpg";
+        var hardSampleReasonsByIndex = new Dictionary<int, string>();
+        var candidateDetections = detections;
+        if (autoCollectHardSamples)
+        {
+            var hardList = new List<VisionDetection>();
+            foreach (var d in detections)
+            {
+                var reasons = new List<string>(3);
+                if (flagForReview) reasons.Add("flagged-for-review");
+                if (d.Confidence is { } conf && conf >= hardSampleConfidenceMin && conf <= hardSampleConfidenceMax)
+                    reasons.Add("uncertain-confidence");
+                if (d.ClassId is null or 0)
+                    reasons.Add("unknown-class");
+                if (reasons.Count > 0)
+                {
+                    hardList.Add(d);
+                    hardSampleReasonsByIndex[d.Index] = string.Join(",", reasons);
+                }
+            }
+            candidateDetections = hardList.ToArray();
+        }
+        var effectiveSampleKind = autoCollectHardSamples ? hardSampleKind : sampleKind;
+        var effectiveAnnotationStatus = autoCollectHardSamples && annotationStatus == "unlabeled" ? "needs-review" : annotationStatus;
+
         var selected = sampling switch
         {
-            "severity" => detections.OrderByDescending(d => d.Area).ThenBy(d => d.Index),
-            "class-stratified" => Stratify(detections),
-            _ => detections
+            "severity" => candidateDetections.OrderByDescending(d => d.Area).ThenBy(d => d.Index),
+            "class-stratified" => Stratify(candidateDetections),
+            _ => candidateDetections
         };
         var selectedDetections = selected.Take(maxSamples).ToArray();
-        var unexportedCount = detections.Length - selectedDetections.Length;
+        var unexportedCount = candidateDetections.Length - selectedDetections.Length;
         Cv2.ImEncode(".png", image.Mat, out var sourceBytes);
         var sourceHash = Convert.ToHexString(SHA256.HashData(sourceBytes)).ToLowerInvariant();
         var samples = new List<object>();
@@ -277,15 +315,24 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 indexSamples.Add(new DatasetIndexSample
                 {
                     File = relativeFile.Replace('\\', '/'), Sha256 = hash, ContentHash = hash,
-                    Width = width, Height = height, SampleKind = sampleKind
+                    Width = width, Height = height, SampleKind = effectiveSampleKind
                 });
+
+                hardSampleReasonsByIndex.TryGetValue(detection.Index, out var hardReason);
 
                 // 附属文件：预处理图 / mask / 轮廓 JSON / 元数据 JSON
                 var sidecarMeta = new Dictionary<string, object?>
                 {
                     ["image"] = new { file = Path.GetFileName(targetPath), sha256 = hash, width, height, format },
                     ["mask"] = (object?)null,
-                    ["annotation"] = new { status = annotationStatus, sampleKind, classId = detection.ClassId },
+                    ["annotation"] = new
+                    {
+                        status = effectiveAnnotationStatus,
+                        sampleKind = effectiveSampleKind,
+                        classId = detection.ClassId,
+                        isHardSample = hardReason is not null,
+                        hardSampleReason = hardReason
+                    },
                     ["recipe"] = new { name = recipeName, version = recipeVersion, nodeParametersJson = desensitizePaths ? Desensitize(nodeParametersJson) : nodeParametersJson },
                     ["camera"] = new
                     {
@@ -347,8 +394,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                     ["sourceSha256"] = sourceHash,
                     ["sourceWidth"] = image.Width,
                     ["sourceHeight"] = image.Height,
-                    ["sampleKind"] = sampleKind,
-                    ["annotationStatus"] = annotationStatus,
+                    ["sampleKind"] = effectiveSampleKind,
+                    ["annotationStatus"] = effectiveAnnotationStatus,
+                    ["isHardSample"] = hardSampleReasonsByIndex.ContainsKey(detection.Index),
+                    ["hardSampleReason"] = hardSampleReasonsByIndex.TryGetValue(detection.Index, out var hr) ? hr : null,
                     ["datasetVersion"] = datasetVersion,
                     ["recipeVersion"] = recipeVersion,
                     ["sidecar"] = sidecarFiles,
@@ -401,6 +450,7 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
         }
 
         skipped = detections.Length - saved;
+        var hardSampleCount = autoCollectHardSamples ? saved : 0;
         timer.Stop();
         var diagnostics = CoordinateValidation.Diagnostics(
             Type, ("savedCount", saved), ("skippedCount", skipped), ("inputCount", detections.Length),
@@ -418,7 +468,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
             ("quotaPolicy", quotaPolicy), ("quotaStopped", quotaStopped),
             ("cropPolicy", cropPolicy), ("clippedSkippedCount", clippedSkipped),
             ("duplicateSkippedCount", duplicateSkipped), ("skipDuplicateHash", skipDuplicateHash),
-            ("sampleKind", sampleKind), ("annotationStatus", annotationStatus),
+            ("sampleKind", effectiveSampleKind), ("annotationStatus", effectiveAnnotationStatus),
+            ("autoCollectHardSamples", autoCollectHardSamples), ("hardSampleCount", hardSampleCount),
+            ("hardSampleConfidenceMin", hardSampleConfidenceMin), ("hardSampleConfidenceMax", hardSampleConfidenceMax),
+            ("flagForReview", flagForReview),
             ("recipeVersion", recipeVersion), ("cameraId", cameraId), ("exposureUs", exposureUs), ("gainDb", gainDb),
             ("desensitizePaths", desensitizePaths),
             ("includeSourceGeometry", includeSourceGeometry), ("includeAbsolutePath", includeAbsolutePath),
@@ -435,8 +488,10 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["samplesJson"] = VisionValue.String(JsonSerializer.Serialize(samples)),
                 ["datasetVersion"] = VisionValue.String(datasetVersion),
                 ["recipeVersion"] = VisionValue.String(recipeVersion),
-                ["sampleKind"] = VisionValue.String(sampleKind),
-                ["annotationStatus"] = VisionValue.String(annotationStatus),
+                ["sampleKind"] = VisionValue.String(effectiveSampleKind),
+                ["annotationStatus"] = VisionValue.String(effectiveAnnotationStatus),
+                ["hardSampleCount"] = VisionValue.Integer(hardSampleCount),
+                ["autoCollectHardSamples"] = VisionValue.Boolean(autoCollectHardSamples),
                 ["duplicateSkippedCount"] = VisionValue.Integer(duplicateSkipped),
                 ["existingChecksumsVerified"] = VisionValue.Boolean(verifyExistingChecksums),
                 ["diskFreeBytes"] = VisionValue.Double(diskFreeBytes),
@@ -460,7 +515,8 @@ public sealed class DefectDatasetNode : IVisionNodeExecutor
                 ["diskFreeBytes"] = diskFreeBytes, ["diskSpaceWarning"] = diskSpaceWarning,
                 ["quotaStopped"] = quotaStopped, ["clippedSkippedCount"] = clippedSkipped,
                 ["duplicateSkippedCount"] = duplicateSkipped,
-                ["sampleKind"] = sampleKind, ["annotationStatus"] = annotationStatus,
+                ["sampleKind"] = effectiveSampleKind, ["annotationStatus"] = effectiveAnnotationStatus,
+                ["autoCollectHardSamples"] = autoCollectHardSamples, ["hardSampleCount"] = hardSampleCount,
                 ["recipeVersion"] = recipeVersion,
                 ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
                 ["algorithmBackend"] = "opencv", ["diagnostics"] = diagnostics

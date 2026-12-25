@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 
 namespace VisionStudio.Algorithms;
 
@@ -139,5 +140,311 @@ public static class OcrTextParsing
                 x, y, right - x, bottom - y);
         }
         return lines;
+    }
+
+    public sealed record OcrExpectedPosition(double X, double Y);
+
+    public sealed record OcrCharAnalysis(
+        int Index,
+        string Text,
+        double X,
+        double Y,
+        double Width,
+        double Height,
+        double Confidence,
+        double CharQualityScore,
+        double Dx,
+        double Dy,
+        double PositionDeviationPx,
+        bool Uncertain,
+        string[] UncertainReasons);
+
+    public sealed record OcrValidationOptions(
+        string AllowedCharset = "",
+        string RegexPattern = "",
+        string PositionalPattern = "",
+        int ExpectedLength = 0,
+        string ExpectedText = "",
+        IReadOnlyList<OcrExpectedPosition>? ExpectedPositions = null,
+        double UncertainCharThreshold = 0.75,
+        double MinCharQuality = 0,
+        double MaxPositionDeviationPx = 0,
+        double SlotTolerancePx = 0);
+
+    public sealed record OcrCharAnalysisReport(
+        OcrCharAnalysis[] Chars,
+        OcrCharAnalysis[] UncertainChars,
+        int[] MissingCharIndices,
+        int MissingCount,
+        bool ConstraintPassed,
+        string[] ConstraintViolations,
+        double MeanCharQualityScore,
+        double MinCharQualityScore,
+        double MaxPositionDeviationPx);
+
+    public static double ComputeCharQualityScore(OcrChar ch, double medianWidth, double medianHeight, double? localContrast = null)
+    {
+        var confidence = double.IsFinite(ch.Confidence) ? Math.Clamp(ch.Confidence, 0, 1) : 0d;
+        if (ch.Width <= 0 || ch.Height <= 0 || !double.IsFinite(ch.Width) || !double.IsFinite(ch.Height))
+            return 0d;
+
+        var heightFactor = 1.0;
+        if (medianHeight > 0 && double.IsFinite(medianHeight))
+        {
+            heightFactor = Math.Min(ch.Height, medianHeight) / Math.Max(ch.Height, medianHeight);
+        }
+
+        var aspect = ch.Width / ch.Height;
+        var aspectFactor = aspect switch
+        {
+            > 4.0 => Math.Clamp(4.0 / aspect, 0.2, 1.0),
+            < 0.12 => Math.Clamp(aspect / 0.12, 0.3, 1.0),
+            _ => 1.0
+        };
+
+        var geomFactor = Math.Clamp(0.65 * heightFactor + 0.35 * aspectFactor, 0, 1);
+        var score = confidence * (0.75 + 0.25 * geomFactor);
+        if (localContrast.HasValue && double.IsFinite(localContrast.Value))
+        {
+            var contrast = Math.Clamp(localContrast.Value, 0, 1);
+            score += 0.10 * (contrast - 0.5) * confidence;
+        }
+        return Math.Clamp(score, 0, 1);
+    }
+
+    public static OcrCharAnalysisReport AnalyzeChars(
+        IReadOnlyList<OcrChar> chars,
+        string recognizedText,
+        OcrValidationOptions? options = null)
+    {
+        options ??= new OcrValidationOptions();
+        var validDims = chars.Where(c => c.Width > 0 && c.Height > 0 && double.IsFinite(c.Width) && double.IsFinite(c.Height)).ToArray();
+        var medianWidth = Median(validDims.Select(c => c.Width));
+        var medianHeight = Median(validDims.Select(c => c.Height));
+        var medianBaselineY = Median(validDims.Select(c => c.Y + c.Height));
+
+        var pitches = new List<double>();
+        for (var i = 1; i < chars.Count; i++)
+        {
+            var step = (chars[i].X + chars[i].Width / 2d) - (chars[i - 1].X + chars[i - 1].Width / 2d);
+            if (step > 0 && (medianWidth <= 0 || step <= 2.0 * medianWidth))
+                pitches.Add(step);
+        }
+        var medianPitch = pitches.Count > 0 ? Median(pitches) : (medianWidth > 0 ? medianWidth * 1.15 : 0d);
+
+        var dxArr = new double[chars.Count];
+        var dyArr = new double[chars.Count];
+        var missingList = new List<int>();
+
+        if (options.ExpectedPositions is { Count: > 0 } expectedPositions)
+        {
+            var slotTol = options.SlotTolerancePx > 0
+                ? options.SlotTolerancePx
+                : Math.Max(medianWidth * 1.25, 12.0);
+            var assignedChars = new HashSet<int>();
+            for (var s = 0; s < expectedPositions.Count; s++)
+            {
+                var exp = expectedPositions[s];
+                var bestIdx = -1;
+                var bestDist = double.MaxValue;
+                for (var c = 0; c < chars.Count; c++)
+                {
+                    if (assignedChars.Contains(c)) continue;
+                    var dx = chars[c].X - exp.X;
+                    var dy = chars[c].Y - exp.Y;
+                    var dist = Math.Sqrt(dx * dx + dy * dy);
+                    if (dist <= slotTol && dist < bestDist)
+                    {
+                        bestDist = dist;
+                        bestIdx = c;
+                    }
+                }
+                if (bestIdx >= 0)
+                {
+                    assignedChars.Add(bestIdx);
+                    dxArr[bestIdx] = chars[bestIdx].X - exp.X;
+                    dyArr[bestIdx] = chars[bestIdx].Y - exp.Y;
+                }
+                else
+                {
+                    missingList.Add(s);
+                }
+            }
+            for (var c = 0; c < chars.Count; c++)
+            {
+                if (assignedChars.Contains(c)) continue;
+                if (c < expectedPositions.Count)
+                {
+                    dxArr[c] = chars[c].X - expectedPositions[c].X;
+                    dyArr[c] = chars[c].Y - expectedPositions[c].Y;
+                }
+            }
+        }
+        else
+        {
+            for (var i = 0; i < chars.Count; i++)
+            {
+                dyArr[i] = validDims.Length > 0 ? (chars[i].Y + chars[i].Height) - medianBaselineY : 0d;
+                if (i > 0 && medianPitch > 0)
+                {
+                    var step = (chars[i].X + chars[i].Width / 2d) - (chars[i - 1].X + chars[i - 1].Width / 2d);
+                    dxArr[i] = (medianWidth <= 0 || step <= 1.8 * Math.Max(medianWidth, medianPitch))
+                        ? step - medianPitch
+                        : 0d;
+                }
+            }
+
+            var targetLen = options.ExpectedLength > 0
+                ? options.ExpectedLength
+                : !string.IsNullOrEmpty(options.ExpectedText)
+                    ? options.ExpectedText.Count(c => !char.IsWhiteSpace(c))
+                    : !string.IsNullOrEmpty(options.PositionalPattern)
+                        ? options.PositionalPattern.Length
+                        : 0;
+
+            if (targetLen > 0 && chars.Count < targetLen)
+            {
+                var needed = targetLen - chars.Count;
+                if (medianPitch > 0)
+                {
+                    for (var i = 1; i < chars.Count && missingList.Count < needed; i++)
+                    {
+                        var step = (chars[i].X + chars[i].Width / 2d) - (chars[i - 1].X + chars[i - 1].Width / 2d);
+                        if (step >= 1.65 * medianPitch)
+                            missingList.Add(i + missingList.Count);
+                    }
+                }
+                while (missingList.Count < needed)
+                    missingList.Add(chars.Count + missingList.Count);
+                missingList.Sort();
+            }
+        }
+
+        // Constraint validation
+        var violations = new List<string>();
+        var violatedCharIndices = new HashSet<int>();
+        var trimmedText = (recognizedText ?? string.Empty).Trim();
+
+        if (!string.IsNullOrEmpty(options.AllowedCharset))
+        {
+            if (chars.Count > 0)
+            {
+                for (var i = 0; i < chars.Count; i++)
+                {
+                    foreach (var ch in chars[i].Text)
+                    {
+                        if (char.IsWhiteSpace(ch)) continue;
+                        if (!options.AllowedCharset.Contains(ch))
+                        {
+                            violations.Add($"charset-violation:index={i},char='{ch}'");
+                            violatedCharIndices.Add(i);
+                        }
+                    }
+                }
+            }
+            else
+            {
+                for (var i = 0; i < trimmedText.Length; i++)
+                {
+                    var ch = trimmedText[i];
+                    if (char.IsWhiteSpace(ch)) continue;
+                    if (!options.AllowedCharset.Contains(ch))
+                        violations.Add($"charset-violation:index={i},char='{ch}'");
+                }
+            }
+        }
+
+        if (!string.IsNullOrEmpty(options.RegexPattern))
+        {
+            if (!Regex.IsMatch(trimmedText, options.RegexPattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)))
+                violations.Add("regex-mismatch");
+        }
+
+        if (!string.IsNullOrEmpty(options.PositionalPattern))
+        {
+            var actual = chars.Count > 0
+                ? chars.SelectMany(c => c.Text.Where(ch => !char.IsWhiteSpace(ch))).ToArray()
+                : trimmedText.Where(ch => !char.IsWhiteSpace(ch)).ToArray();
+
+            if (actual.Length != options.PositionalPattern.Length)
+                violations.Add($"positional-length-mismatch:expected={options.PositionalPattern.Length},actual={actual.Length}");
+
+            var checkLen = Math.Min(actual.Length, options.PositionalPattern.Length);
+            for (var i = 0; i < checkLen; i++)
+            {
+                var p = options.PositionalPattern[i];
+                var a = actual[i];
+                if (!MatchesPositionalMask(p, a))
+                {
+                    violations.Add($"positional-mismatch:index={i},expected='{p}',actual='{a}'");
+                    violatedCharIndices.Add(i);
+                }
+            }
+        }
+
+        var analyzed = new OcrCharAnalysis[chars.Count];
+        for (var i = 0; i < chars.Count; i++)
+        {
+            var ch = chars[i];
+            var quality = ComputeCharQualityScore(ch, medianWidth, medianHeight);
+            var posDev = Math.Sqrt(dxArr[i] * dxArr[i] + dyArr[i] * dyArr[i]);
+            var reasons = new List<string>();
+            if (options.UncertainCharThreshold > 0 && ch.Confidence < options.UncertainCharThreshold)
+                reasons.Add("low-confidence");
+            if (options.MinCharQuality > 0 && quality < options.MinCharQuality)
+                reasons.Add("low-quality");
+            if (options.MaxPositionDeviationPx > 0 && posDev > options.MaxPositionDeviationPx)
+                reasons.Add("position-deviation");
+            if (violatedCharIndices.Contains(i))
+                reasons.Add("constraint-violation");
+
+            analyzed[i] = new OcrCharAnalysis(
+                Index: i,
+                Text: ch.Text,
+                X: ch.X,
+                Y: ch.Y,
+                Width: ch.Width,
+                Height: ch.Height,
+                Confidence: Math.Clamp(ch.Confidence, 0, 1),
+                CharQualityScore: quality,
+                Dx: dxArr[i],
+                Dy: dyArr[i],
+                PositionDeviationPx: posDev,
+                Uncertain: reasons.Count > 0,
+                UncertainReasons: reasons.ToArray());
+        }
+
+        var uncertainChars = analyzed.Where(c => c.Uncertain).ToArray();
+        var meanQuality = analyzed.Length > 0 ? analyzed.Average(c => c.CharQualityScore) : 0d;
+        var minQuality = analyzed.Length > 0 ? analyzed.Min(c => c.CharQualityScore) : 0d;
+        var maxDev = analyzed.Length > 0 ? analyzed.Max(c => c.PositionDeviationPx) : 0d;
+
+        return new OcrCharAnalysisReport(
+            Chars: analyzed,
+            UncertainChars: uncertainChars,
+            MissingCharIndices: missingList.ToArray(),
+            MissingCount: missingList.Count,
+            ConstraintPassed: violations.Count == 0,
+            ConstraintViolations: violations.ToArray(),
+            MeanCharQualityScore: meanQuality,
+            MinCharQualityScore: minQuality,
+            MaxPositionDeviationPx: maxDev);
+    }
+
+    private static bool MatchesPositionalMask(char mask, char actual) => mask switch
+    {
+        'A' or 'L' => char.IsAsciiLetter(actual),
+        '9' or 'D' or '#' => char.IsAsciiDigit(actual),
+        'X' or '*' => char.IsAsciiLetterOrDigit(actual),
+        '?' => !char.IsWhiteSpace(actual),
+        _ => mask == actual
+    };
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Where(double.IsFinite).OrderBy(v => v).ToArray();
+        if (sorted.Length == 0) return 0d;
+        var mid = sorted.Length / 2;
+        return sorted.Length % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2d;
     }
 }

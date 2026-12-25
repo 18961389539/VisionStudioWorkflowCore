@@ -39,9 +39,14 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
         var minimum = SubpixelEdgeCore.RequireFiniteParameter(node, "minWidth", 0);
         var maximum = SubpixelEdgeCore.RequireFiniteParameter(node, "maxWidth", 0);
         var nominal = SubpixelEdgeCore.RequireFiniteParameter(node, "nominalWidth", 20);
-        var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any");
+        var polarity = SubpixelEdgeCore.ChoiceParameter(node, "polarity", "bright", "bright", "dark", "any", "auto");
         var direction = SubpixelEdgeCore.ChoiceParameter(node, "direction", "strongest", "strongest", "firstfromstart", "firstfromend", "closestwidth",
             "continuity", "historical", "nearesttheory");
+        var suppressGlare = node.GetBool("suppressGlare", true);
+        var blurCompensation = node.GetBool("blurCompensation", true);
+        var confidenceLevel = SubpixelEdgeCore.RequireFiniteParameter(node, "confidenceLevel", 0.95);
+        if (confidenceLevel is <= 0 or >= 1)
+            throw new InvalidOperationException("measure.caliperArray confidenceLevel must be within (0, 1).");
         var edgeFitMode = node.GetString("edgeFitMode", "legacy").Trim().ToLowerInvariant();
         if (string.IsNullOrEmpty(edgeFitMode)) edgeFitMode = "legacy";
         if (edgeFitMode is not ("legacy" or "independent" or "jointesf" or "auto"))
@@ -111,6 +116,18 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
             var noPair = 0;
             var rejectedByWidth = 0;
             double? previousWidth = null;
+            var stationUncertainties = new List<double>(caliperCount);
+            var stationConfidences = new List<double>(caliperCount);
+            var stationQualities = new List<double>(caliperCount);
+            var stationBlurSigmas = new List<double>(caliperCount);
+            var glareStations = 0;
+            var glareContaminatedStations = 0;
+            var blurExcessiveStations = 0;
+            var lowContrastStations = 0;
+            var brightVotes = 0;
+            var darkVotes = 0;
+            var polarityConfSum = 0d;
+            var polarityVoteCount = 0;
 
             for (var i = 0; i < caliperCount; i++)
             {
@@ -144,14 +161,24 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     X: profileStart.X, Y: profileStart.Y, X2: profileEnd.X, Y2: profileEnd.Y,
                     Stroke: "#91d5ff", StrokeWidth: 0.8));
 
-                var profile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var spacing, cancellationToken);
+                var rawProfile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var spacing, cancellationToken);
+                var glare = suppressGlare
+                    ? SubpixelEdgeRefinement.SuppressGlare(rawProfile)
+                    : new SubpixelEdgeRefinement.GlareAnalysisResult(rawProfile, false, false, 0, 0, new bool[rawProfile.Length]);
+                if (glare.HasGlare) glareStations++;
+                var profile = glare.SuppressedProfile;
+                var autoPol = SubpixelEdgeRefinement.DetectPairPolarity(profile, threshold);
+                if (autoPol.Polarity == "bright") { brightVotes++; polarityConfSum += autoPol.Confidence; polarityVoteCount++; }
+                else if (autoPol.Polarity == "dark") { darkVotes++; polarityConfSum += autoPol.Confidence; polarityVoteCount++; }
+                var effectivePol = polarity == "auto" ? autoPol.Polarity : polarity;
+
                 var (validSegments, longestSegment) = ProfileSegments(profile);
                 var profileDx = profileEnd.X - profileStart.X;
                 var profileDy = profileEnd.Y - profileStart.Y;
                 var profileLength = MeasurementMath.Hypot(profileDx, profileDy);
                 var directionX = profileLength > 0 ? profileDx / profileLength : 0;
                 var directionY = profileLength > 0 ? profileDy / profileLength : 0;
-                var measurement = JLVisionPairMeasurement.Find(profile, spacing, polarity, threshold, cancellationToken);
+                var measurement = JLVisionPairMeasurement.Find(profile, spacing, effectivePol, threshold, cancellationToken);
                 var qualified = measurement.Pairs.Where(pair => pair.Width >= minimum - 1e-9
                     && (maximum == 0 || pair.Width <= maximum + 1e-9)).ToArray();
                 if (qualified.Length == 0)
@@ -223,12 +250,32 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                     }
                 }
                 previousWidth = selected.Width;
+                if (blurCompensation && edgeModel is "legacy" or "none" && edgeModelUsed != "jointESF")
+                {
+                    var b1 = SubpixelEdgeRefinement.CompensateBlur(profile, selected.First / spacing, spacing);
+                    var b2 = SubpixelEdgeRefinement.CompensateBlur(profile, selected.Second / spacing, spacing);
+                    if ((b1.Compensated || b2.Compensated) && b1.CompensatedPositionIndex < b2.CompensatedPositionIndex)
+                    {
+                        selected = selected with { First = b1.CompensatedPositionIndex * spacing, Second = b2.CompensatedPositionIndex * spacing };
+                    }
+                }
                 var first = SubpixelEdgeCore.Locate(profileStart, profileEnd, selected.First);
                 var second = SubpixelEdgeCore.Locate(profileStart, profileEnd, selected.Second);
                 var center = new VisionPoint2D((first.X + second.X) / 2, (first.Y + second.Y) / 2);
-                var quality1 = CaliperAdvancedMath.EvaluateEdgeQuality(profile, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing);
-                var quality2 = CaliperAdvancedMath.EvaluateEdgeQuality(profile, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing);
-                var weight = Math.Clamp(Math.Min(quality1.Score, quality2.Score), 0, 1);
+                var assess1 = SubpixelEdgeRefinement.AssessEdge(rawProfile, selected.First / spacing, Math.Abs(selected.FirstAmplitude), spacing, glare: glare, minContrast: threshold);
+                var assess2 = SubpixelEdgeRefinement.AssessEdge(rawProfile, selected.Second / spacing, Math.Abs(selected.SecondAmplitude), spacing, glare: glare, minContrast: threshold);
+                var stationQuality = Math.Min(assess1.QualityScore, assess2.QualityScore);
+                var stationConfidence = Math.Min(assess1.Confidence, assess2.Confidence);
+                var stationUncertainty = Math.Sqrt(assess1.PositionUncertaintyPx * assess1.PositionUncertaintyPx + assess2.PositionUncertaintyPx * assess2.PositionUncertaintyPx);
+                var stationBlur = Math.Max(assess1.BlurSigma, assess2.BlurSigma);
+                stationQualities.Add(stationQuality);
+                stationConfidences.Add(stationConfidence);
+                stationUncertainties.Add(stationUncertainty);
+                stationBlurSigmas.Add(stationBlur);
+                if (assess1.GlareContaminated || assess2.GlareContaminated) glareContaminatedStations++;
+                if (assess1.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive || assess2.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive) blurExcessiveStations++;
+                if (assess1.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast || assess2.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast) lowContrastStations++;
+                var weight = Math.Clamp(stationQuality, 0, 1);
                 stations.Add(new CaliperStation(i, true, "ok", selected.Width, selected.Strength, first, second, center,
                     selected.FirstAmplitude, selected.SecondAmplitude, measurement.SampleCount, qualified.Length,
                     measurement.Pairs.Count - qualified.Length, profileClamped,
@@ -298,6 +345,70 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 : rejectedByWidth == caliperCount - outsideImage - shortAfterClip && rejectedByWidth > 0 ? "no-pair-within-width-range"
                 : "no-edge-pair-above-threshold";
 
+            var arrayQualityScore = valid.Length > 0
+                ? Math.Clamp(stationQualities.Average() * Math.Clamp(validRatio, 0.2, 1.0), 0, 1)
+                : 0.0;
+            var arrayConfidence = valid.Length > 0
+                ? Math.Clamp(stationConfidences.Average() * Math.Clamp(validRatio, 0.2, 1.0) * Math.Clamp(coverageRatio, 0.3, 1.0), 0, 1)
+                : 0.0;
+            if (degradedStations > 0 || ambiguousStations > 0)
+                arrayConfidence = Math.Min(arrayConfidence, 0.50);
+            var arrayBlurSigma = stationBlurSigmas.Count > 0 ? stationBlurSigmas.Average() : 0.0;
+
+            string arrayFailureCategory;
+            if (!found)
+            {
+                if (valid.Length == 0)
+                    arrayFailureCategory = glareStations > 0
+                        ? SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare
+                        : SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                else if (stdGateFailed)
+                    arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.FitOutlierExceeded;
+                else
+                    arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.InsufficientValidCalipers;
+            }
+            else if (glareContaminatedStations > valid.Length / 2)
+            {
+                arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+            }
+            else if (blurExcessiveStations > valid.Length / 2)
+            {
+                arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive;
+            }
+            else if (lowContrastStations > valid.Length / 2 || arrayQualityScore < 0.45 || arrayConfidence < 0.50)
+            {
+                arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast;
+            }
+            else
+            {
+                arrayFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.None;
+            }
+
+            var arrayQualityPassed = found && arrayFailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.None;
+            var requiresManualReview = !arrayQualityPassed || needsReview;
+            if (!arrayQualityPassed && found)
+            {
+                reviewReasons.Add(arrayFailureCategory);
+                reviewStatus = "needs-review";
+                needsReview = true;
+            }
+
+            double? arrayUncertainty = null;
+            double? arrayCiLow = null;
+            double? arrayCiHigh = null;
+            if (valid.Length > 0 && widths.Length == stationUncertainties.Count)
+            {
+                var prop = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.PropagateArrayMeanUncertainty(
+                    widths, stationUncertainties, confidenceLevel);
+                arrayUncertainty = prop.CombinedStandardUncertainty;
+                arrayCiLow = prop.LowerBound;
+                arrayCiHigh = prop.UpperBound;
+            }
+            var detectedArrayPolarity = brightVotes == 0 && darkVotes == 0
+                ? "none"
+                : brightVotes >= darkVotes ? "bright" : "dark";
+            var arrayPolarityConf = polarityVoteCount > 0 ? polarityConfSum / polarityVoteCount : 0.0;
+
             if (found && widthMean is not null)
             {
                 var labelCenter = valid.Length > 0
@@ -335,7 +446,26 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["reviewStatus"] = VisionValue.String(reviewStatus),
                 ["needsReview"] = VisionValue.Boolean(needsReview),
                 ["reviewReasonsJson"] = VisionValue.String(JsonSerializer.Serialize(reviewReasons)),
+                ["qualityScore"] = VisionValue.Double(arrayQualityScore),
+                ["confidence"] = VisionValue.Double(arrayConfidence),
+                ["qualityPassed"] = VisionValue.Boolean(arrayQualityPassed),
+                ["requiresManualReview"] = VisionValue.Boolean(requiresManualReview),
+                ["failureCategory"] = VisionValue.String(arrayFailureCategory),
+                ["failureReason"] = VisionValue.String(found && !arrayQualityPassed ? arrayFailureCategory : reason),
+                ["verdict"] = VisionValue.String(arrayQualityPassed ? "Pass" : (found ? "Uncertain" : "Skipped")),
+                ["detectedPolarity"] = VisionValue.String(detectedArrayPolarity),
+                ["polarityConfidence"] = VisionValue.Double(arrayPolarityConf),
+                ["glareDetected"] = VisionValue.Boolean(glareStations > 0),
+                ["blurSigma"] = VisionValue.Double(arrayBlurSigma),
 };
+            if (arrayUncertainty is { } au)
+            {
+                outputs["uncertainty"] = VisionValue.Double(au);
+                outputs["widthUncertainty"] = VisionValue.Double(au);
+                outputs["confidenceIntervalLower"] = VisionValue.Double(arrayCiLow!.Value);
+                outputs["confidenceIntervalUpper"] = VisionValue.Double(arrayCiHigh!.Value);
+                outputs["confidenceLevel"] = VisionValue.Double(confidenceLevel);
+            }
             if (widthMean is not null) outputs["widthMean"] = VisionValue.Double(widthMean.Value);
             if (widthMin is not null) outputs["widthMin"] = VisionValue.Double(widthMin.Value);
             if (widthMax is not null) outputs["widthMax"] = VisionValue.Double(widthMax.Value);
@@ -420,6 +550,19 @@ public sealed class CaliperArrayNode : IVisionNodeExecutor, IVisionNodeDefinitio
                 ["autoGray"] = autoGray,
                 ["roi"] = roi?.Type.ToString() ?? "FullImage",
                 ["unit"] = "px",
+                ["qualityScore"] = Math.Round(arrayQualityScore, 4),
+                ["confidence"] = Math.Round(arrayConfidence, 4),
+                ["uncertainty"] = arrayUncertainty is { } sau ? Math.Round(sau, 6) : null,
+                ["confidenceLevel"] = arrayUncertainty is not null ? confidenceLevel : null,
+                ["confidenceIntervalLower"] = arrayCiLow,
+                ["confidenceIntervalUpper"] = arrayCiHigh,
+                ["qualityPassed"] = arrayQualityPassed,
+                ["requiresManualReview"] = requiresManualReview,
+                ["failureCategory"] = arrayFailureCategory,
+                ["detectedPolarity"] = detectedArrayPolarity,
+                ["polarityConfidence"] = Math.Round(arrayPolarityConf, 4),
+                ["glareDetected"] = glareStations > 0,
+                ["blurSigma"] = Math.Round(arrayBlurSigma, 4),
                 ["limits"] = "No circular station layout; no interactive edge-score curve editor; pair selection matches measure.caliperWidth only."
             }, overlays));
         }

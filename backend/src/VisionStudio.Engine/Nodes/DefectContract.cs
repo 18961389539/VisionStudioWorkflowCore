@@ -45,6 +45,7 @@ internal sealed class DefectContractReport
     public required string NodeType { get; init; }
     public required string AlgorithmBackend { get; init; }
     public string AlgorithmVersion { get; init; } = "1";
+    public string ThresholdVersion { get; init; } = "1";
     public string Schema { get; init; } = DefectContract.Schema;
 
     // 三概念：null 表示由契约根据候选/确认/判定推导。
@@ -86,9 +87,20 @@ internal sealed class DefectContractReport
     public string? PreprocessImageRef { get; init; }
     public string? DefectImageRef { get; init; }
 
-    // 误报 / 漏报统计（有真值或对照时才非 null）。
+    // 误报 / 漏报 / 召回统计（有真值或对照时才非 null）。
+    public long? TruePositiveCount { get; init; }
     public long? FalsePositiveCount { get; init; }
+    public long? TrueNegativeCount { get; init; }
     public long? FalseNegativeCount { get; init; }
+    public double? FalsePositiveRate { get; init; }
+    public double? FalseNegativeRate { get; init; }
+    public double? Recall { get; init; }
+
+    // 面积与分级统计（可选由节点或后处理填充）。
+    public double? CanvasAreaPx { get; init; }
+    public double? ModerateLevelThreshold { get; init; }
+    public double? MajorLevelThreshold { get; init; }
+    public double? CriticalLevelThreshold { get; init; }
 
     public string? SamplePath { get; init; }
     public string? FailureReason { get; init; }
@@ -140,11 +152,46 @@ internal static class DefectContract
         var outputs = new Dictionary<string, VisionValue>(raw.Outputs, StringComparer.OrdinalIgnoreCase);
         var summary = new Dictionary<string, object?>(raw.Summary, StringComparer.OrdinalIgnoreCase);
 
+        var thresholdVersion = ReadString(outputs, summary, "thresholdVersion")
+            ?? NullIfBlank(node.GetString("thresholdVersion", ""))
+            ?? "1";
+        var algorithmVersion = ReadString(outputs, summary, "algorithmVersion")
+            ?? NullIfBlank(node.GetString("algorithmVersion", ""))
+            ?? ResolveAlgorithmVersion(summary);
+        var scale = ReadDouble(outputs, summary, "scale") ?? node.GetDouble("scale", 1d);
+        if (!double.IsFinite(scale) || scale <= 0) scale = 1d;
+        var measurementUnit = ReadString(outputs, summary, "measurementUnit")
+            ?? NullIfBlank(node.GetString("measurementUnit", ""))
+            ?? "px";
+        if (measurementUnit == "px") scale = 1d;
+
+        var canvasWidth = ReadDouble(outputs, summary, "canvasWidth") ?? node.GetDouble("canvasWidth", 0);
+        var canvasHeight = ReadDouble(outputs, summary, "canvasHeight") ?? node.GetDouble("canvasHeight", 0);
+        double? canvasAreaPx = canvasWidth > 0 && canvasHeight > 0 ? canvasWidth * canvasHeight : null;
+
+        var moderateThreshold = node.GetDouble("moderateLevelThreshold", 0);
+        var majorThreshold = node.GetDouble("majorLevelThreshold", 0);
+        var criticalThreshold = node.GetDouble("criticalLevelThreshold", 0);
+
+        var (tp, fp, tn, fn) = ResolveAccuracyCounts(node, outputs, summary);
+
         var report = new DefectContractReport
         {
             NodeType = catalog.Type,
             AlgorithmBackend = ResolveBackend(summary),
-            AlgorithmVersion = ResolveAlgorithmVersion(summary),
+            AlgorithmVersion = algorithmVersion,
+            ThresholdVersion = thresholdVersion,
+            MeasurementUnit = measurementUnit,
+            Unit = measurementUnit,
+            Scale = scale,
+            CanvasAreaPx = canvasAreaPx,
+            ModerateLevelThreshold = moderateThreshold > 0 ? moderateThreshold : null,
+            MajorLevelThreshold = majorThreshold > 0 ? majorThreshold : null,
+            CriticalLevelThreshold = criticalThreshold > 0 ? criticalThreshold : null,
+            TruePositiveCount = tp,
+            FalsePositiveCount = fp,
+            TrueNegativeCount = tn,
+            FalseNegativeCount = fn,
             ElapsedMs = elapsedMs
         };
         Apply(outputs, summary, report);
@@ -218,7 +265,47 @@ internal static class DefectContract
         var boundingBox = report.BoundingBox ?? ResolveBoundingBox(outputs, candidates);
 
         var defectType = report.DefectType ?? ResolveDominantString(candidates, c => c.Type, "unknown");
-        var defectLevel = report.DefectLevel ?? ResolveDominantLevel(candidates, summary);
+        var thresholdVersion = string.IsNullOrWhiteSpace(report.ThresholdVersion)
+            ? ReadString(outputs, summary, "thresholdVersion") ?? "1"
+            : report.ThresholdVersion;
+
+        var unit = string.IsNullOrWhiteSpace(report.Unit) ? "px" : report.Unit;
+        var measurementUnit = string.IsNullOrWhiteSpace(report.MeasurementUnit) ? unit : report.MeasurementUnit;
+        var scale = double.IsFinite(report.Scale) && report.Scale > 0 ? report.Scale : 1d;
+        var coordinateFrame = report.CoordinateFrame
+            ?? ReadString(outputs, summary, "coordinateFrame")
+            ?? "CurrentImage";
+
+        var gradedCandidates = ApplyLevelThresholds(
+            candidates, report.ModerateLevelThreshold, report.MajorLevelThreshold, report.CriticalLevelThreshold);
+        var defectLevel = report.DefectLevel ?? ResolveDominantLevel(gradedCandidates, outputs, summary);
+        var gradeCounts = CountByLevel(gradedCandidates);
+
+        // 像素面积 / 物理面积 / 面积占比
+        var totalAreaPx = ReadDouble(outputs, summary, "totalAreaPx")
+            ?? (candidates.Count > 0 ? Sum(candidates, c => c.Area) : totalArea / Math.Max(scale * scale, 1e-12));
+        var maxAreaPx = ReadDouble(outputs, summary, "maxAreaPx")
+            ?? (candidates.Count > 0 ? Max(candidates, c => c.Area) : maxArea / Math.Max(scale * scale, 1e-12));
+        var totalPhysicalArea = totalAreaPx * scale * scale;
+        var maxPhysicalArea = maxAreaPx * scale * scale;
+        var canvasAreaPx = report.CanvasAreaPx ?? ReadDouble(outputs, summary, "canvasAreaPx");
+        double? areaRatio = canvasAreaPx is > 0 ? Math.Clamp(totalAreaPx / canvasAreaPx.Value, 0d, 1d) : null;
+
+        // 误报率 (FPR) / 漏报率 (FNR) / 召回率 (Recall) 分开统计
+        var tpCount = report.TruePositiveCount ?? ReadNullableLong(outputs, summary, "truePositiveCount");
+        var fpCount = report.FalsePositiveCount ?? ReadNullableLong(outputs, summary, "falsePositiveCount");
+        var tnCount = report.TrueNegativeCount ?? ReadNullableLong(outputs, summary, "trueNegativeCount");
+        var fnCount = report.FalseNegativeCount ?? ReadNullableLong(outputs, summary, "falseNegativeCount");
+        var fpr = report.FalsePositiveRate ?? ReadDouble(outputs, summary, "falsePositiveRate");
+        var fnr = report.FalseNegativeRate ?? ReadDouble(outputs, summary, "falseNegativeRate");
+        var recall = report.Recall ?? ReadDouble(outputs, summary, "recall");
+        if (fpr is null && fpCount is { } fpVal && tnCount is { } tnVal && fpVal + tnVal > 0)
+            fpr = Math.Round(fpVal / (double)(fpVal + tnVal), 6);
+        if (fnr is null && fnCount is { } fnVal && tpCount is { } tpVal && tpVal + fnVal > 0)
+            fnr = Math.Round(fnVal / (double)(tpVal + fnVal), 6);
+        if (recall is null && tpCount is { } tpVal2 && fnCount is { } fnVal2 && tpVal2 + fnVal2 > 0)
+            recall = Math.Round(tpVal2 / (double)(tpVal2 + fnVal2), 6);
+
         var confidence = FirstFinite(report.Confidence,
             ReadDouble(outputs, summary, "confidence"),
             Mean(candidates, c => c.Confidence),
@@ -238,13 +325,6 @@ internal static class DefectContract
             ReadDouble(outputs, summary, "edgeQuality"),
             1d);
         quality = Math.Clamp(quality, 0, 1);
-
-        var unit = string.IsNullOrWhiteSpace(report.Unit) ? "px" : report.Unit;
-        var measurementUnit = string.IsNullOrWhiteSpace(report.MeasurementUnit) ? unit : report.MeasurementUnit;
-        var scale = double.IsFinite(report.Scale) && report.Scale > 0 ? report.Scale : 1d;
-        var coordinateFrame = report.CoordinateFrame
-            ?? ReadString(outputs, summary, "coordinateFrame")
-            ?? "CurrentImage";
 
         // 节点已给出的同名端口保留；否则写入统一值。
         SetIfAbsent(outputs, "found", VisionValue.Boolean(found));
@@ -286,16 +366,28 @@ internal static class DefectContract
         summary["quality"] = quality;
         summary["algorithmBackend"] = report.AlgorithmBackend;
         summary["algorithmVersion"] = report.AlgorithmVersion;
+        summary["thresholdVersion"] = thresholdVersion;
         summary["unit"] = unit;
         summary["measurementUnit"] = measurementUnit;
         summary["scale"] = scale;
         summary["coordinateFrame"] = coordinateFrame;
+        summary["totalAreaPx"] = Math.Round(totalAreaPx, 4);
+        summary["maxAreaPx"] = Math.Round(maxAreaPx, 4);
+        summary["totalPhysicalArea"] = Math.Round(totalPhysicalArea, 4);
+        summary["maxPhysicalArea"] = Math.Round(maxPhysicalArea, 4);
+        if (areaRatio is { } ar) summary["areaRatio"] = Math.Round(ar, 6);
+        summary["gradeCounts"] = gradeCounts;
+        if (fpr is { } fprOut) summary["falsePositiveRate"] = fprOut;
+        if (fnr is { } fnrOut) summary["falseNegativeRate"] = fnrOut;
+        if (recall is { } recOut) summary["recall"] = recOut;
 
         var diagnosticsJson = BuildDiagnosticsJson(
-            report, found, confirmed, passed, defectCount, candidateCount, confirmedCount,
+            report, thresholdVersion, found, confirmed, passed, defectCount, candidateCount, confirmedCount,
             defectType, defectLevel, confidence, totalArea, maxArea, maxLength, maxWidth,
             centroid, boundingBox, severity, quality, unit, measurementUnit, scale,
-            coordinateFrame, candidates, reason);
+            coordinateFrame, gradedCandidates, gradeCounts,
+            totalAreaPx, maxAreaPx, totalPhysicalArea, maxPhysicalArea, areaRatio,
+            tpCount, fpCount, tnCount, fnCount, fpr, fnr, recall, reason);
         // 合并进既有 diagnostics，保留节点自有的 evidence / registration / 门限明细。
         var mergedJson = MergeDiagnostics(outputs, summary, diagnosticsJson);
         outputs["diagnosticsJson"] = VisionValue.String(mergedJson);
@@ -338,13 +430,19 @@ internal static class DefectContract
 
     private static string BuildDiagnosticsJson(
         DefectContractReport report,
+        string thresholdVersion,
         bool found, bool confirmed, bool passed, long defectCount, long candidateCount, long confirmedCount,
         string defectType, string defectLevel, double confidence,
         double totalArea, double maxArea, double maxLength, double maxWidth,
         VisionPoint2D centroid, VisionRectangle2D boundingBox,
         double severity, double quality,
         string unit, string measurementUnit, double scale, string coordinateFrame,
-        IReadOnlyList<DefectCandidateInfo> candidates, string reason)
+        IReadOnlyList<DefectCandidateInfo> candidates,
+        Dictionary<string, int> gradeCounts,
+        double totalAreaPx, double maxAreaPx, double totalPhysicalArea, double maxPhysicalArea, double? areaRatio,
+        long? tpCount, long? fpCount, long? tnCount, long? fnCount,
+        double? fpr, double? fnr, double? recall,
+        string reason)
     {
         var diagnostics = new Dictionary<string, object?>
         {
@@ -352,6 +450,7 @@ internal static class DefectContract
             ["nodeType"] = report.NodeType,
             ["algorithmBackend"] = report.AlgorithmBackend,
             ["algorithmVersion"] = report.AlgorithmVersion,
+            ["thresholdVersion"] = thresholdVersion,
             ["found"] = found,
             ["confirmed"] = confirmed,
             ["passed"] = passed,
@@ -360,9 +459,20 @@ internal static class DefectContract
             ["confirmedCount"] = confirmedCount,
             ["defectType"] = defectType,
             ["defectLevel"] = defectLevel,
+            ["gradeCounts"] = gradeCounts,
             ["confidence"] = confidence,
             ["totalArea"] = totalArea,
             ["maxArea"] = maxArea,
+            ["areaStats"] = new Dictionary<string, object?>
+            {
+                ["totalAreaPx"] = Math.Round(totalAreaPx, 4),
+                ["maxAreaPx"] = Math.Round(maxAreaPx, 4),
+                ["totalPhysicalArea"] = Math.Round(totalPhysicalArea, 4),
+                ["maxPhysicalArea"] = Math.Round(maxPhysicalArea, 4),
+                ["areaRatio"] = areaRatio is { } ratio ? Math.Round(ratio, 6) : null,
+                ["unit"] = measurementUnit,
+                ["scale"] = scale
+            },
             ["maxLength"] = maxLength,
             ["maxWidth"] = maxWidth,
             ["centroid"] = new Dictionary<string, object?> { ["x"] = centroid.X, ["y"] = centroid.Y },
@@ -393,9 +503,18 @@ internal static class DefectContract
             },
             ["accuracy"] = new Dictionary<string, object?>
             {
-                ["falsePositiveCount"] = report.FalsePositiveCount,
-                ["falseNegativeCount"] = report.FalseNegativeCount,
-                ["available"] = report.FalsePositiveCount is not null || report.FalseNegativeCount is not null
+                ["truePositiveCount"] = tpCount,
+                ["falsePositiveCount"] = fpCount,
+                ["trueNegativeCount"] = tnCount,
+                ["falseNegativeCount"] = fnCount,
+                ["falsePositiveRate"] = fpr,
+                ["falseNegativeRate"] = fnr,
+                ["recall"] = recall,
+                ["fprDefined"] = fpr is not null,
+                ["fnrDefined"] = fnr is not null,
+                ["recallDefined"] = recall is not null,
+                ["available"] = fpCount is not null || fnCount is not null || tpCount is not null || tnCount is not null
+                    || fpr is not null || fnr is not null || recall is not null
             },
             ["samples"] = new Dictionary<string, object?>
             {
@@ -562,19 +681,120 @@ internal static class DefectContract
             .First().Key;
     }
 
-    private static string ResolveDominantLevel(IReadOnlyList<DefectCandidateInfo> candidates, Dictionary<string, object?> summary)
+    private static string ResolveDominantLevel(
+        IReadOnlyList<DefectCandidateInfo> candidates,
+        Dictionary<string, VisionValue> outputs,
+        Dictionary<string, object?> summary)
     {
-        if (ReadString(summary, "defectLevel") is { } explicitLevel) return explicitLevel;
+        if (ReadString(outputs, summary, "defectLevel") is { } explicitLevel) return explicitLevel;
         if (candidates.Count == 0) return "none";
-        // 取最高严重度：critical > major > minor。
+        // 取最高严重度：critical > major > moderate > minor。
         static int Rank(string level) => level.ToLowerInvariant() switch
         {
-            "critical" => 3,
-            "major" => 2,
+            "critical" => 4,
+            "major" => 3,
+            "moderate" => 2,
             "minor" => 1,
             _ => 0
         };
         return candidates.OrderByDescending(c => Rank(c.Level)).ThenByDescending(c => c.Severity).First().Level;
+    }
+
+    private static IReadOnlyList<DefectCandidateInfo> ApplyLevelThresholds(
+        IReadOnlyList<DefectCandidateInfo> candidates,
+        double? moderateThreshold,
+        double? majorThreshold,
+        double? criticalThreshold)
+    {
+        if (candidates.Count == 0 || (moderateThreshold is null && majorThreshold is null && criticalThreshold is null))
+            return candidates;
+
+        var result = new List<DefectCandidateInfo>(candidates.Count);
+        foreach (var c in candidates)
+        {
+            var level = c.Level;
+            if (criticalThreshold is { } crit && c.Area >= crit) level = "critical";
+            else if (majorThreshold is { } maj && c.Area >= maj) level = "major";
+            else if (moderateThreshold is { } mod && c.Area >= mod) level = "moderate";
+            else level = "minor";
+            result.Add(c with { Level = level });
+        }
+        return result;
+    }
+
+    private static Dictionary<string, int> CountByLevel(IReadOnlyList<DefectCandidateInfo> candidates)
+    {
+        var counts = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["minor"] = 0,
+            ["moderate"] = 0,
+            ["major"] = 0,
+            ["critical"] = 0
+        };
+        foreach (var c in candidates)
+        {
+            var key = c.Level.ToLowerInvariant();
+            if (counts.ContainsKey(key)) counts[key]++;
+        }
+        return counts;
+    }
+
+    private static (long? Tp, long? Fp, long? Tn, long? Fn) ResolveAccuracyCounts(
+        NodeDefinition node,
+        Dictionary<string, VisionValue> outputs,
+        Dictionary<string, object?> summary)
+    {
+        var tp = ReadNullableLong(outputs, summary, "truePositiveCount");
+        var fp = ReadNullableLong(outputs, summary, "falsePositiveCount");
+        var tn = ReadNullableLong(outputs, summary, "trueNegativeCount");
+        var fn = ReadNullableLong(outputs, summary, "falseNegativeCount");
+
+        if (tp is not null || fp is not null || tn is not null || fn is not null)
+            return (tp, fp, tn, fn);
+
+        if (!node.GetBool("enableAccuracyStats", false))
+            return (null, null, null, null);
+
+        var gtJson = node.GetString("groundTruthJson", "");
+        if (string.IsNullOrWhiteSpace(gtJson))
+            return (null, null, null, null);
+
+        try
+        {
+            using var doc = JsonDocument.Parse(gtJson);
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object)
+            {
+                long? TryGetLong(string prop)
+                    => root.TryGetProperty(prop, out var el) && el.ValueKind == JsonValueKind.Number && el.TryGetInt64(out var val)
+                        ? val : null;
+                return (
+                    TryGetLong("truePositiveCount") ?? TryGetLong("tp"),
+                    TryGetLong("falsePositiveCount") ?? TryGetLong("fp"),
+                    TryGetLong("trueNegativeCount") ?? TryGetLong("tn"),
+                    TryGetLong("falseNegativeCount") ?? TryGetLong("fn"));
+            }
+        }
+        catch (JsonException)
+        {
+            // Invalid groundTruthJson does not crash execution.
+        }
+        return (null, null, null, null);
+    }
+
+    private static long? ReadNullableLong(Dictionary<string, VisionValue> outputs, Dictionary<string, object?> summary, string key)
+    {
+        if (outputs.TryGetValue(key, out var raw) && raw.Value is not null)
+        {
+            var parsed = ToDouble(raw.Value, double.NaN);
+            if (double.IsFinite(parsed)) return (long)Math.Round(parsed);
+        }
+        if (summary.TryGetValue(key, out var s) && s is not null)
+        {
+            var parsed = ToDouble(s, double.NaN);
+            if (double.IsFinite(parsed)) return (long)Math.Round(parsed);
+        }
+        return null;
     }
 
     private static double Sum(IReadOnlyList<DefectCandidateInfo> candidates, Func<DefectCandidateInfo, double> selector)
@@ -671,6 +891,9 @@ internal static class DefectContract
         if (raw.Value is VisionPoint2D typed) { point = typed; return true; }
         return false;
     }
+
+    private static string? NullIfBlank(string? value)
+        => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 
     private static string ResolveBackend(Dictionary<string, object?> summary)
     {

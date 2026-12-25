@@ -60,7 +60,11 @@ public sealed record RunTraceRecord(
     string? ProductCode = null,
     string StorageTier = "Hot",
     DateTimeOffset? ArchivedAt = null,
-    string? ArchiveLocation = null);
+    string? ArchiveLocation = null,
+    string? PreviewSha256 = null,
+    string? ReplaySha256 = null,
+    string? ReplayFrameSetManifestSha256 = null,
+    string? RecordSha256 = null);
 
 public sealed record UpdateDispositionRequest(string Disposition, string? Note = null);
 
@@ -192,6 +196,28 @@ public sealed class TraceRetentionOptions
     }
 }
 
+public sealed record StorageTierBreakdown(
+    int HotCount,
+    long HotBytes,
+    int WarmCount,
+    long WarmBytes,
+    int ColdCount,
+    long ColdBytes,
+    int DeletedCount,
+    long DeletedArtifactBytesFreed);
+
+public sealed record TraceDeletionAuditRecord(
+    string Id,
+    string RunId,
+    DateTimeOffset StartedAt,
+    string Disposition,
+    string PreviousTier,
+    DateTimeOffset DeletedAt,
+    string Reason,
+    string? DeletedBy,
+    string? RecordSha256,
+    long ArtifactBytesFreed);
+
 /// <summary>
 /// 存储状态（/api/storage/status）。F05：SnapshotSkippedPreviews/Replays 暴露在线备份冻结窗口
 /// 期间跳过的附件落盘次数——"跳过是明确的行为变化，其数量必须可见并由现场验收确认"。
@@ -208,7 +234,8 @@ public sealed record TraceStorageStatus(
     SchemaMigrationStatus? Schema = null,
     long SnapshotSkippedPreviews = 0,
     long SnapshotSkippedReplays = 0,
-    int ReplayFrameSetCount = 0);
+    int ReplayFrameSetCount = 0,
+    StorageTierBreakdown? TierBreakdown = null);
 
 /// <summary>
 /// SQLite-backed trace index and structured run payload store.

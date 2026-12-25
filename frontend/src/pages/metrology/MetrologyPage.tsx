@@ -15,6 +15,7 @@ import {
   type UncertaintyBudgetComponentInput,
 } from './metrologyConsole';
 import MetrologyCharts from './MetrologyCharts';
+import AlgorithmGovernancePanel from '../../components/AlgorithmGovernancePanel';
 import './metrology.css';
 
 interface StatisticRow {
@@ -108,6 +109,7 @@ export default function MetrologyPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string>();
   const [createOpen, setCreateOpen] = useState(false);
+  const [governanceOpen, setGovernanceOpen] = useState(false);
   const [detail, setDetail] = useState<MetrologyStudy | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
 
@@ -205,6 +207,7 @@ export default function MetrologyPage() {
       </div>
       <Space>
         <Button onClick={() => void load()} loading={loading}>{text('刷新', 'Refresh')}</Button>
+        <Button onClick={() => setGovernanceOpen(true)}>{text('算法治理', 'Governance')}</Button>
         <Button type="primary" onClick={() => setCreateOpen(true)}>{text('新建能力验证', 'New study')}</Button>
         <Button href="?view=production">{text('返回生产', 'Back to production')}</Button>
       </Space>
@@ -239,6 +242,8 @@ export default function MetrologyPage() {
       {detailLoading && <div className="metrology-loading"><Spin /></div>}
       {detail && <StudyDetail study={detail} />}
     </Drawer>
+
+    <AlgorithmGovernancePanel open={governanceOpen} onClose={() => setGovernanceOpen(false)} />
   </div>;
 }
 

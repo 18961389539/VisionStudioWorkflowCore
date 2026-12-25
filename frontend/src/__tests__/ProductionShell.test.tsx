@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import ProductionShell from '../editor/ProductionShell';
 import { I18nProvider } from '../i18n/provider';
+import { resetStationCatalogCache } from '../services/stationCatalog';
 
 const mockSecurity = vi.fn<() => { enabled: boolean; user?: { role: string; username: string } }>(() => ({ enabled: false, user: undefined }));
 
@@ -23,6 +24,8 @@ function okResponse(data: unknown): Response {
 
 describe('ProductionShell', () => {
   beforeEach(() => {
+    resetStationCatalogCache();
+    window.localStorage.removeItem('visionstudio.production-stations');
     vi.stubGlobal('ResizeObserver', class {
       observe() { /* noop */ }
       unobserve() { /* noop */ }
@@ -119,7 +122,7 @@ describe('ProductionShell', () => {
     expect(screen.queryByText('安全管理')).toBeNull();
   });
 
-  it('renders localized English labels and kiosk read-only status strip', async () => {
+  it('renders localized English labels and kiosk read-only status strip without fetching station list', async () => {
     window.localStorage.setItem('visionstudio.lang', 'en');
     render(
       <I18nProvider>
@@ -132,7 +135,9 @@ describe('ProductionShell', () => {
     });
     expect(document.querySelector('.runtime-only-header')).toBeNull();
     expect(document.querySelector('.runtime-only-kiosk-strip')).not.toBeNull();
-    expect(screen.getByText('B线工位')).toBeTruthy();
+    expect(screen.getByText('line-b')).toBeTruthy();
+    const fetchMock = vi.mocked(fetch);
+    expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/api/production/stations'))).toBe(false);
     window.localStorage.removeItem('visionstudio.lang');
   });
 });

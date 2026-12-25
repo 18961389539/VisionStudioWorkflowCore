@@ -400,7 +400,14 @@ public static partial class MeasurementResultContract
         double? Coverage,
         string? CalibrationId,
         string? CalibrationVersion,
-        string UncertaintyKind);
+        string UncertaintyKind,
+        double? ConfidenceIntervalLower,
+        double? ConfidenceIntervalUpper,
+        double? ConfidenceLevel,
+        bool? ReleaseBlocked,
+        string? ModelVersion,
+        string? TemplateVersion,
+        string? ThresholdVersion);
 
     // ---- 输出/摘要读取辅助 ----
 

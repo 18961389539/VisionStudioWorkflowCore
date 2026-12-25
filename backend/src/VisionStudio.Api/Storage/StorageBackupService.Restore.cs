@@ -336,9 +336,11 @@ public sealed partial class StorageBackupService
                 $"storage restore from backup '{manifest.BackupId}' completed; restart the host to reload device, plugin and configuration state");
 
             try { await _capacity.RefreshAsync(ct); } catch { /* restore already committed; telemetry refresh is best-effort */ }
+            var integrityReport = await RunPostRestoreIntegrityCheckAsync(ct);
             return new StorageRestoreResult(manifest.BackupId, validation.SchemaVersion, _database.CurrentSchemaVersion,
                 request.RestoreArtifacts && manifest.IncludesArtifacts, RestartRecommended: true,
-                SystemAssetsRestored: request.RestoreSystemAssets && manifest.IncludesSystemAssets);
+                SystemAssetsRestored: request.RestoreSystemAssets && manifest.IncludesSystemAssets,
+                IntegrityReport: integrityReport);
         }
         finally
         {
@@ -349,5 +351,100 @@ public sealed partial class StorageBackupService
             }
             _gate.Release();
         }
+    }
+
+    private async Task<PostRestoreIntegrityReport> RunPostRestoreIntegrityCheckAsync(CancellationToken ct)
+    {
+        var issues = new List<string>();
+        var sqliteCheck = "unknown";
+        var fkPassed = true;
+        var checkedTraces = 0;
+        var invalidTraces = 0;
+
+        try
+        {
+            await using var conn = await _database.OpenConnectionAsync(ct);
+            await using (var cmd = conn.CreateCommand())
+            {
+                cmd.CommandText = "PRAGMA integrity_check;";
+                sqliteCheck = Convert.ToString(await cmd.ExecuteScalarAsync(ct), System.Globalization.CultureInfo.InvariantCulture) ?? "unknown";
+                if (!string.Equals(sqliteCheck, "ok", StringComparison.OrdinalIgnoreCase))
+                    issues.Add($"PRAGMA integrity_check returned '{sqliteCheck}'.");
+            }
+
+            await using (var fkCmd = conn.CreateCommand())
+            {
+                fkCmd.CommandText = "PRAGMA foreign_key_check;";
+                await using var reader = await fkCmd.ExecuteReaderAsync(ct);
+                if (await reader.ReadAsync(ct))
+                {
+                    fkPassed = false;
+                    issues.Add("PRAGMA foreign_key_check reported foreign key violations.");
+                }
+            }
+
+            await using var traceCmd = conn.CreateCommand();
+            traceCmd.CommandText = """
+                SELECT run_id, preview_relative_path, preview_sha256, replay_relative_path, replay_sha256
+                FROM run_traces
+                WHERE has_preview = 1 OR has_replay_input = 1
+                ORDER BY started_at DESC
+                LIMIT 200;
+                """;
+            await using var r = await traceCmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                checkedTraces++;
+                var runId = r.GetString(0);
+                var previewRel = r.IsDBNull(1) ? null : r.GetString(1);
+                var previewSha = r.IsDBNull(2) ? null : r.GetString(2);
+                var replayRel = r.IsDBNull(3) ? null : r.GetString(3);
+                var replaySha = r.IsDBNull(4) ? null : r.GetString(4);
+                var rowInvalid = false;
+
+                if (!string.IsNullOrWhiteSpace(previewRel))
+                {
+                    var path = Path.Combine(_artifactRoot, previewRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(path))
+                    {
+                        rowInvalid = true;
+                        issues.Add($"Run '{runId}' missing preview artifact: {previewRel}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(previewSha) && !string.Equals(ComputeFileSha256(path), previewSha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rowInvalid = true;
+                        issues.Add($"Run '{runId}' preview SHA-256 mismatch: {previewRel}");
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(replayRel))
+                {
+                    var path = Path.Combine(_artifactRoot, replayRel.Replace('/', Path.DirectorySeparatorChar));
+                    if (!File.Exists(path))
+                    {
+                        rowInvalid = true;
+                        issues.Add($"Run '{runId}' missing replay artifact: {replayRel}");
+                    }
+                    else if (!string.IsNullOrWhiteSpace(replaySha) && !string.Equals(ComputeFileSha256(path), replaySha, StringComparison.OrdinalIgnoreCase))
+                    {
+                        rowInvalid = true;
+                        issues.Add($"Run '{runId}' replay SHA-256 mismatch: {replayRel}");
+                    }
+                }
+                if (rowInvalid) invalidTraces++;
+            }
+        }
+        catch (Exception ex)
+        {
+            issues.Add($"Post-restore integrity check error: {ex.Message}");
+        }
+
+        return new PostRestoreIntegrityReport(
+            DateTimeOffset.UtcNow,
+            issues.Count == 0,
+            sqliteCheck,
+            fkPassed,
+            checkedTraces,
+            invalidTraces,
+            issues);
     }
 }

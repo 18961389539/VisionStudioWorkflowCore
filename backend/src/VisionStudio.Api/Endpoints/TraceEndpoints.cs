@@ -164,7 +164,7 @@ public static class TraceEndpoints
         {
             AuditContext.SetTarget(http, backupId);
             return Results.Ok(await backups.RunRestoreDrillAsync(backupId, ct));
-        }).RequireAdministrator("storage.backup.drill", "storage").Produces<BackupRestoreDrillReport>();
+        }).RequireAdministrator("storage.backup.drill", "storage").WithIdempotency().Produces<BackupRestoreDrillReport>();
 
         app.MapGet("/api/storage/retention/policies", (Microsoft.Extensions.Options.IOptionsMonitor<TraceRetentionOptions> retention, string? jobId, string? stationId, string? productCode) =>
         {
@@ -178,17 +178,47 @@ public static class TraceEndpoints
 
         app.MapPost("/api/storage/tiering/run", async (ArtifactTieringService tiering, CancellationToken ct) =>
             Results.Ok(await tiering.MigrateAsync(ct)))
-            .RequireAdministrator("storage.tiering.run", "storage").Produces<TieringMigrationSummary>();
+            .RequireAdministrator("storage.tiering.run", "storage").WithIdempotency().Produces<TieringMigrationSummary>();
+
+        app.MapGet("/api/storage/deletion-audits", async (int? take, IVisionStudioDbFactory dbFactory, CancellationToken ct) =>
+        {
+            await using var db = await dbFactory.CreateDbContextAsync(ct);
+            var limit = Math.Clamp(take ?? 100, 1, 500);
+            var rows = await db.TraceDeletionAudits
+                .OrderByDescending(x => x.DeletedAt)
+                .Take(limit)
+                .Select(x => new TraceDeletionAuditRecord(
+                    x.Id, x.RunId, x.StartedAt, x.Disposition, x.PreviousTier,
+                    x.DeletedAt, x.Reason, x.DeletedBy, x.RecordSha256, x.ArtifactBytesFreed))
+                .ToListAsync(ct);
+            return Results.Ok(rows);
+        }).RequireAuthorization(SecurityPolicies.Engineer).Produces<IReadOnlyList<TraceDeletionAuditRecord>>();
 
         app.MapPost("/api/traces/export", async (TraceExportRequest request, TraceArchiveService archives, CancellationToken ct) =>
             Results.Ok(await archives.ExportOrArchiveAsync(request with { MarkAsArchived = false, PurgeLocalArtifactsAfterArchive = false }, ct)))
             .RequireAuthorization(SecurityPolicies.Engineer).Produces<TraceArchiveDescriptor>();
 
+        app.MapPost("/api/traces/{runId}/export", async (string runId, TraceSingleRunExportRequest? request, TraceArchiveService archives, CancellationToken ct) =>
+            Results.Ok(await archives.ExportSingleRunAsync(runId, request, ct)))
+            .RequireAuthorization(SecurityPolicies.Engineer).Produces<TraceArchiveDescriptor>();
+
+        app.MapPost("/api/traces/{runId}/debug-package", async (string runId, TraceDebugPackageRequest? request, TraceDebugPackageService debugPkg, CancellationToken ct) =>
+        {
+            var (bytes, fileName) = await debugPkg.CreateAsync(runId, request, ct);
+            return Results.File(bytes, "application/zip", fileName);
+        }).RequireAuthorization(SecurityPolicies.Engineer);
+
         app.MapPost("/api/traces/archive", async (TraceExportRequest request, HttpContext http, TraceArchiveService archives, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, "trace-archive");
             return Results.Ok(await archives.ExportOrArchiveAsync(request with { MarkAsArchived = true }, ct));
-        }).RequireAdministrator("trace.archive", "trace").Produces<TraceArchiveDescriptor>();
+        }).RequireAdministrator("trace.archive", "trace").WithIdempotency().Produces<TraceArchiveDescriptor>();
+
+        app.MapPost("/api/traces/index/rebuild", async (HttpContext http, TraceFileIndexService indexService, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, "trace-file-index-rebuild");
+            return Results.Ok(await indexService.RebuildIndexAsync(ct));
+        }).RequireAdministrator("trace.index.rebuild", "trace").WithIdempotency().Produces<TraceFileIndexRebuildResult>();
 
         app.MapGet("/api/traces/archives", async (TraceArchiveService archives, CancellationToken ct) =>
             Results.Ok(await archives.ListArchivesAsync(ct)))
@@ -199,6 +229,18 @@ public static class TraceEndpoints
             var path = archives.FindArchivePath(archiveId);
             return path is null ? Results.NotFound() : Results.File(path, "application/zip", $"{archiveId}.vsarchive");
         }).RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/traces/archives/{archiveId}/verify", async (string archiveId, TraceArchiveService archives, CancellationToken ct) =>
+            Results.Ok(await archives.VerifyArchiveAsync(archiveId, ct)))
+            .RequireAuthorization(SecurityPolicies.Engineer).Produces<TraceArchiveVerificationReport>();
+
+        app.MapGet("/api/traces/{runId}/integrity", async (string runId, TraceIntegrityService integrity, CancellationToken ct) =>
+            Results.Ok(await integrity.VerifyRunAsync(runId, ct)))
+            .RequireResultsRead("trace.read", "trace").Produces<RunIntegrityReport>();
+
+        app.MapPost("/api/traces/integrity/verify", async (TraceIntegrityVerifyRequest? request, TraceIntegrityService integrity, CancellationToken ct) =>
+            Results.Ok(await integrity.VerifyBatchAsync(request, ct)))
+            .RequireAuthorization(SecurityPolicies.Engineer).Produces<TraceIntegrityBatchReport>();
 
         // F03：受控恢复入口——失败锁激活时唯一仍可达的维护端点（中间件豁免使其在维护激活时
         // 仍可登录并核对）。Q07：本端点**只做核验与诊断，永不直接清除失败锁**：没有哈希校验的

@@ -139,6 +139,7 @@ export const parameterGroups: Record<string, string> = {
 };
 
 export const portNames: Record<string, string> = {
+  replay: '回放',
   ...jlvision.portNames,
   ...measure.portNames,
   ...geometry.portNames,

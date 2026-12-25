@@ -183,9 +183,28 @@ internal sealed class TraceQueryService
                 PreviewCount = g.Sum(x => x.HasPreview ? 1 : 0),
                 ReplayCount = g.Sum(x => x.HasReplayInput ? 1 : 0),
                 ReplayFrameSetCount = g.Sum(x => x.HasReplayFrameSet ? 1 : 0),
-                ArtifactBytes = g.Sum(x => x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes)
+                ArtifactBytes = g.Sum(x => x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes),
+                HotCount = g.Sum(x => x.StorageTier == "Hot" || x.StorageTier == "" ? 1 : 0),
+                HotBytes = g.Sum(x => x.StorageTier == "Hot" || x.StorageTier == "" ? x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes : 0L),
+                WarmCount = g.Sum(x => x.StorageTier == "Warm" ? 1 : 0),
+                WarmBytes = g.Sum(x => x.StorageTier == "Warm" ? x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes : 0L),
+                ColdCount = g.Sum(x => x.StorageTier == "Cold" ? 1 : 0),
+                ColdBytes = g.Sum(x => x.StorageTier == "Cold" ? x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes : 0L)
             })
             .FirstOrDefaultAsync(ct);
+        var deletedStats = await db.TraceDeletionAudits
+            .GroupBy(_ => 1)
+            .Select(g => new
+            {
+                Count = g.Count(),
+                BytesFreed = g.Sum(x => x.ArtifactBytesFreed)
+            })
+            .FirstOrDefaultAsync(ct);
+        var tierBreakdown = new StorageTierBreakdown(
+            stats?.HotCount ?? 0, stats?.HotBytes ?? 0L,
+            stats?.WarmCount ?? 0, stats?.WarmBytes ?? 0L,
+            stats?.ColdCount ?? 0, stats?.ColdBytes ?? 0L,
+            deletedStats?.Count ?? 0, deletedStats?.BytesFreed ?? 0L);
         static long Size(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
         var databaseBytes = Size(_db.DatabasePath) + Size(_db.DatabasePath + "-wal") + Size(_db.DatabasePath + "-shm");
         var capacity = _capacity is null ? null : await _capacity.RefreshAsync(ct);
@@ -194,7 +213,8 @@ internal sealed class TraceQueryService
             stats?.PreviewCount ?? 0, stats?.ReplayCount ?? 0, stats?.ArtifactBytes ?? 0,
             _retentionMonitor.CurrentValue, capacity, schema,
             _artifacts.SnapshotSkippedPreviews, _artifacts.SnapshotSkippedReplays,
-            ReplayFrameSetCount: stats?.ReplayFrameSetCount ?? 0);
+            ReplayFrameSetCount: stats?.ReplayFrameSetCount ?? 0,
+            TierBreakdown: tierBreakdown);
     }
 
     private RunTraceRecord ToRecord(RunTraceEntity e, bool includeReports = true)
@@ -214,7 +234,8 @@ internal sealed class TraceQueryService
             e.ReviewedDisposition, e.ReviewedAt, e.ReviewedBy, e.ReviewNote, reviewHistory,
             e.HasReplayFrameSet, e.ReplayFrameSetSourceNodeId,
             e.StationId, e.ProductCode, string.IsNullOrWhiteSpace(e.StorageTier) ? "Hot" : e.StorageTier,
-            e.ArchivedAt, e.ArchiveLocation);
+            e.ArchivedAt, e.ArchiveLocation,
+            e.PreviewSha256, e.ReplaySha256, e.ReplayFrameSetManifestSha256, e.RecordSha256);
     }
 
     private static IQueryable<RunTraceEntity> ApplyTraceFilter(IQueryable<RunTraceEntity> source, TraceQuery query)

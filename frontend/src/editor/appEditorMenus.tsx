@@ -24,6 +24,7 @@ export type PanelOpeners = {
   setOpticalTuningOpen?: (value: boolean) => void;
   setFailureAnalysisOpen?: (value: boolean) => void;
   setAcceptanceReportOpen?: (value: boolean) => void;
+  setAlgorithmGovernanceOpen?: (value: boolean) => void;
   setAiOpen: (value: boolean) => void;
   setModulesOpen: (value: boolean) => void;
   setCamerasOpen: (value: boolean) => void;
@@ -93,6 +94,7 @@ export function buildPaletteTargets(focusMode: boolean, lang: Lang = 'zh'): Pale
     { key: 'panel:optical-tuning', title: text('多光源自动调试', 'Optical tuning workspace'), group: 'panel', keywords: 'optical light exposure focus polarization 光学 光源 曝光 对焦 偏振' },
     { key: 'panel:failure-analysis', title: text('检测失败分析中心', 'Failure analysis center'), group: 'panel', keywords: 'failure false positive miss 误检 漏检 分析' },
     { key: 'panel:acceptance-report', title: text('客户验收报告', 'Customer acceptance report'), group: 'panel', keywords: 'acceptance report pdf excel 验收 报告 交付' },
+    { key: 'panel:algorithm-governance', title: text('算法治理与版本中心', 'Algorithm governance'), group: 'panel', keywords: 'defect threshold ocr template onnx rollback shadow 3d 阈值 模板 模型 治理' },
     { key: 'panel:ai', title: text('AI 视觉调试助手', 'AI vision debug assistant'), group: 'panel', keywords: 'ai diagnose workflow optimization' },
     { key: 'panel:modules', title: text('可复用模块', 'Reusable modules'), group: 'panel', keywords: 'module' },
     { key: 'panel:cameras', title: text('相机采集', 'Cameras'), group: 'panel', keywords: 'camera' },
@@ -139,6 +141,7 @@ export function runPaletteCommand(key: string, context: PaletteContext): void {
     case 'panel:optical-tuning': context.setOpticalTuningOpen?.(true); return;
     case 'panel:failure-analysis': context.setFailureAnalysisOpen?.(true); return;
     case 'panel:acceptance-report': context.setAcceptanceReportOpen?.(true); return;
+    case 'panel:algorithm-governance': context.setAlgorithmGovernanceOpen?.(true); return;
     case 'panel:ai': context.setAiOpen(true); return;
     case 'panel:modules': context.setModulesOpen(true); return;
     case 'panel:cameras': context.setCamerasOpen(true); return;
@@ -308,6 +311,7 @@ export function buildToolMenuItems(context: ToolMenuContext, openers: PanelOpene
     { key: 'optical-tuning', label: text('多光源自动调试', 'Optical tuning workspace'), onClick: () => openers.setOpticalTuningOpen?.(true) },
     { key: 'failure-analysis', label: text('检测失败分析中心', 'Failure analysis center'), onClick: () => openers.setFailureAnalysisOpen?.(true) },
     { key: 'acceptance-report', label: text('客户验收报告', 'Customer acceptance report'), onClick: () => openers.setAcceptanceReportOpen?.(true) },
+    { key: 'algorithm-governance', label: text('算法治理与版本中心', 'Algorithm governance'), onClick: () => openers.setAlgorithmGovernanceOpen?.(true) },
     { key: 'ai', label: text('AI 视觉调试助手', 'AI vision debug assistant'), onClick: () => openers.setAiOpen(true) },
     { key: 'model-packages', label: text('外部训练包', 'Model packages'), onClick: () => openers.setModelPackagesOpen(true) },
     { key: 'model-assets', label: text('模型资产', 'Model assets'), onClick: () => openers.setModelAssetsOpen(true) },

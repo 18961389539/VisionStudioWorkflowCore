@@ -97,6 +97,15 @@ public static partial class MeasurementResultContract
     public const string UncertaintyAlgorithmEstimate = "AlgorithmEstimate";
     public const string UncertaintyNotAvailable = "NotAvailable";
 
+    // ---- 置信区间、放行拦截与版本追溯扩展（2026-12：算法节点改进）----
+    public const string ConfidenceIntervalLower = "confidenceIntervalLower";
+    public const string ConfidenceIntervalUpper = "confidenceIntervalUpper";
+    public const string ConfidenceLevel = "confidenceLevel";
+    public const string ReleaseBlocked = "releaseBlocked";
+    public const string ModelVersion = "modelVersion";
+    public const string TemplateVersion = "templateVersion";
+    public const string ThresholdVersion = "thresholdVersion";
+
     /// <summary>统一结果模型的完整字段顺序（目录端口与摘要键均按此顺序补齐）。</summary>
     public static IReadOnlyList<string> FieldNames { get; } =
     [
@@ -104,7 +113,9 @@ public static partial class MeasurementResultContract
         Confidence, SampleCount, InlierCount, OutlierCount, AlgorithmBackend, DiagnosticsJson,
         QualityGrade, ReasonCode, ResidualRms, CoverageRatio, QualityScore, CalibrationStatus,
         Decision, IsReliable, ConditionsMet, RequiresManualReview, FailureReason,
-        FitResidual, InlierRatio, EdgeStrength, Coverage, CalibrationId, CalibrationVersion, UncertaintyKind
+        FitResidual, InlierRatio, EdgeStrength, Coverage, CalibrationId, CalibrationVersion, UncertaintyKind,
+        ConfidenceIntervalLower, ConfidenceIntervalUpper, ConfidenceLevel, ReleaseBlocked,
+        ModelVersion, TemplateVersion, ThresholdVersion
     ];
 
     private static readonly PortDescriptor[] UnifiedPorts =
@@ -141,7 +152,14 @@ public static partial class MeasurementResultContract
         new(Coverage, VisionDataType.Double, Required: false),
         new(CalibrationId, VisionDataType.String, Required: false),
         new(CalibrationVersion, VisionDataType.String, Required: false),
-        new(UncertaintyKind, VisionDataType.String, Required: true)
+        new(UncertaintyKind, VisionDataType.String, Required: true),
+        new(ConfidenceIntervalLower, VisionDataType.Double, Required: false),
+        new(ConfidenceIntervalUpper, VisionDataType.Double, Required: false),
+        new(ConfidenceLevel, VisionDataType.Double, Required: false),
+        new(ReleaseBlocked, VisionDataType.Boolean, Required: false),
+        new(ModelVersion, VisionDataType.String, Required: false),
+        new(TemplateVersion, VisionDataType.String, Required: false),
+        new(ThresholdVersion, VisionDataType.String, Required: false)
     ];
 
     /// <summary>内置测量节点范围：measure.*、tolerance.* 以及 jlvision.measure1d。</summary>
@@ -246,6 +264,13 @@ public static partial class MeasurementResultContract
         AddText(CalibrationId, fields.CalibrationId);
         AddText(CalibrationVersion, fields.CalibrationVersion);
         SetOutput(UncertaintyKind, VisionValue.String(string.IsNullOrWhiteSpace(fields.UncertaintyKind) ? UncertaintyNotAvailable : fields.UncertaintyKind));
+        AddFinite(ConfidenceIntervalLower, fields.ConfidenceIntervalLower);
+        AddFinite(ConfidenceIntervalUpper, fields.ConfidenceIntervalUpper);
+        AddFinite(ConfidenceLevel, fields.ConfidenceLevel);
+        if (fields.ReleaseBlocked is { } blocked) SetOutput(ReleaseBlocked, VisionValue.Boolean(blocked));
+        AddText(ModelVersion, fields.ModelVersion);
+        AddText(TemplateVersion, fields.TemplateVersion);
+        AddText(ThresholdVersion, fields.ThresholdVersion);
         // diagnosticsJson 合并了节点原有诊断与统一字段；若别的统一契约（如 Defect）已写过该端口，
         // 用合并后的内容替换而不是保留缺测量字段的旧值。
         if (!(TryGet(result.Outputs, DiagnosticsJson, out var currentDiagnostics)
@@ -307,6 +332,13 @@ public static partial class MeasurementResultContract
         SetSummary(CalibrationId, fields.CalibrationId);
         SetSummary(CalibrationVersion, fields.CalibrationVersion);
         SetSummary(UncertaintyKind, fields.UncertaintyKind);
+        SetSummary(ConfidenceIntervalLower, fields.ConfidenceIntervalLower);
+        SetSummary(ConfidenceIntervalUpper, fields.ConfidenceIntervalUpper);
+        SetSummary(ConfidenceLevel, fields.ConfidenceLevel);
+        SetSummary(ReleaseBlocked, fields.ReleaseBlocked);
+        SetSummary(ModelVersion, fields.ModelVersion);
+        SetSummary(TemplateVersion, fields.TemplateVersion);
+        SetSummary(ThresholdVersion, fields.ThresholdVersion);
 
         void SetSummary(string name, object? value)
         {
@@ -361,5 +393,12 @@ public static partial class MeasurementResultContract
         public string? UncertaintyKind;
         public string? UncertaintySource;
         public IReadOnlyList<string> UnmetConditions = [];
+        public double? ConfidenceIntervalLower;
+        public double? ConfidenceIntervalUpper;
+        public double? ConfidenceLevel;
+        public bool? ReleaseBlocked;
+        public string? ModelVersion;
+        public string? TemplateVersion;
+        public string? ThresholdVersion;
     }
 }

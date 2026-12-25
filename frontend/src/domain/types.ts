@@ -449,6 +449,87 @@ export type RunTraceRecord = {
   errorCode?: string | null;
   note?: string | null;
   nodeReports: NodeRunReport[];
+  storageTier?: string | null;
+  archivedAt?: string | null;
+  archiveLocation?: string | null;
+  previewSha256?: string | null;
+  replaySha256?: string | null;
+  replayFrameSetManifestSha256?: string | null;
+  recordSha256?: string | null;
+};
+
+export type StorageTierBreakdown = {
+  hotCount: number;
+  hotBytes: number;
+  warmCount: number;
+  warmBytes: number;
+  coldCount: number;
+  coldBytes: number;
+  deletedCount: number;
+  deletedArtifactBytesFreed: number;
+};
+
+export type RunIntegrityIssue = {
+  code: string;
+  severity: string;
+  message: string;
+};
+
+export type RunIntegrityReport = {
+  runId: string;
+  isValid: boolean;
+  recordHashPresent: boolean;
+  recordHashValid: boolean;
+  previewValid: boolean;
+  replayValid: boolean;
+  replayFrameSetValid: boolean;
+  storageTier: string;
+  issues: RunIntegrityIssue[];
+};
+
+export type TraceIntegrityBatchReport = {
+  checkedAt: string;
+  checkedCount: number;
+  validCount: number;
+  invalidCount: number;
+  missingRecordHashCount: number;
+  brokenArtifactLinksCount: number;
+  hashMismatchCount: number;
+  orphanArtifactCount: number;
+  failedRuns: RunIntegrityReport[];
+  orphanArtifactPaths: string[];
+};
+
+export type TraceArchiveDescriptor = {
+  archiveId: string;
+  createdAt: string;
+  traceCount: number;
+  archiveBytes: number;
+  includesArtifacts: boolean;
+  markedArchived: boolean;
+  sha256: string;
+  relativePath: string;
+  redacted?: boolean;
+  exportMode?: string | null;
+};
+
+export type TraceArchiveVerificationReport = {
+  archiveId: string;
+  isValid: boolean;
+  archiveSha256: string;
+  verifiedEntries: number;
+  failedEntries: number;
+  errors: string[];
+};
+
+export type PostRestoreIntegrityReport = {
+  checkedAt: string;
+  passed: boolean;
+  sqliteIntegrityCheck: string;
+  foreignKeyCheckPassed: boolean;
+  checkedTraces: number;
+  invalidTraces: number;
+  issues: string[];
 };
 
 /** UI 视图：phase 收窄为 Warmup/Run 封闭联合。 */
@@ -984,26 +1065,4 @@ export type LogLevelConfiguration = {
   categoryOverrides: Record<string, LogLevelName>;
 };
 
-export type FieldObservabilityReport = {
-  sampledAt: string;
-  resources: {
-    memoryBytes: number;
-    managedHeapBytes: number;
-    cpuUsagePercent?: number;
-    totalProcessorTimeSeconds?: number;
-    sqliteWalBytes: number;
-    diskFreeBytes: number;
-  };
-  quality: {
-    falsePositivesSinceStart: number;
-    falseNegativesSinceStart?: number;
-    manualReviewsSinceStart: number;
-  };
-  signals: {
-    deviceTimeouts?: Record<string, number>;
-    traceWriteFailures?: Record<string, number>;
-    aiOperations?: Record<string, number>;
-    queueLastWaitMs?: Record<string, number>;
-    queueDepths?: Record<string, number>;
-  };
-};
+export type FieldObservabilityReport = ContractDto<'FieldObservabilityReport'>;

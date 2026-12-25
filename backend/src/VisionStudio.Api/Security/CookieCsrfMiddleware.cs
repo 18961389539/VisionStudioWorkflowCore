@@ -35,7 +35,7 @@ public sealed class CookieCsrfMiddleware(RequestDelegate next, IOptions<Security
             Status = StatusCodes.Status403Forbidden,
             Title = "Cross-origin cookie request blocked",
             Detail = "Cookie-authenticated mutations must originate from the same scheme, host and port.",
-            Type = "https://httpstatuses.com/403",
+            Type = ApiExceptionHandler.ProblemTypeFor(StatusCodes.Status403Forbidden, "csrf_origin_rejected"),
             Instance = request.Path
         };
         details.Extensions["code"] = "csrf_origin_rejected";

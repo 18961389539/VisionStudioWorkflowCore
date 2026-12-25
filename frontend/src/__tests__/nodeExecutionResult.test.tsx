@@ -279,6 +279,33 @@ describe('NodeExecutionResult measurement status', () => {
     expect(screen.getByLabelText('关键测量结果').textContent).toContain('连续采样不足卡尺数 12');
   });
 
+  it('surfaces confidence, CI, uncertainty, failureReason, releaseBlocked, and version metadata', () => {
+    const run = result(true, 'low-confidence');
+    run.nodeReports[0].summary = {
+      found: true,
+      confidence: 0.42,
+      confidenceIntervalLower: 11.98,
+      confidenceIntervalUpper: 12.04,
+      uncertainty: 0.03,
+      failureReason: 'low_confidence',
+      releaseBlocked: true,
+      modelVersion: 'onnx-v2.1',
+      templateVersion: 'tpl-v3',
+      thresholdVersion: 'thr-v4'
+    };
+    mount('measure.caliperCircle', run);
+
+    const meta = screen.getByLabelText('算法质量与版本');
+    expect(meta.textContent).toContain('阻断放行');
+    expect(meta.textContent).toContain('失败原因: low_confidence');
+    expect(meta.textContent).toContain('42.0%');
+    expect(meta.textContent).toContain('[11.9800, 12.0400]');
+    expect(meta.textContent).toContain('±0.0300');
+    expect(meta.textContent).toContain('模型 onnx-v2.1');
+    expect(meta.textContent).toContain('模板 tpl-v3');
+    expect(meta.textContent).toContain('阈值 thr-v4');
+  });
+
   it('explains when the search geometry is clipped or excluded by the ROI', () => {
     mount(catalog.type, result(false, 'search-region-clipped-too-short'));
     expect(screen.getByText(/平行搜索剖面与图像相交的部分不足 2 px/)).toBeTruthy();

@@ -55,6 +55,8 @@ public partial class VisionStudioDbContext
     public DbSet<ShapeModelBlobEntity> ShapeModelBlobs => Set<ShapeModelBlobEntity>();
 
     public DbSet<RunTraceEntity> RunTraces => Set<RunTraceEntity>();
+    public DbSet<TraceDeletionAuditEntity> TraceDeletionAudits => Set<TraceDeletionAuditEntity>();
+    public DbSet<TraceFileIndexEntity> TraceFiles => Set<TraceFileIndexEntity>();
     public DbSet<RunNodeObservationEntity> RunNodeObservations => Set<RunNodeObservationEntity>();
     public DbSet<InvestigationCaseEntity> InvestigationCases => Set<InvestigationCaseEntity>();
     public DbSet<InvestigationCaseRunEntity> InvestigationCaseRuns => Set<InvestigationCaseRunEntity>();
@@ -70,4 +72,11 @@ public partial class VisionStudioDbContext
     public DbSet<ValidationResultEntity> ValidationResults => Set<ValidationResultEntity>();
     public DbSet<PluginBenchmarkRunEntity> PluginBenchmarkRuns => Set<PluginBenchmarkRunEntity>();
     public DbSet<PluginBenchmarkPoolResultEntity> PluginBenchmarkPoolResults => Set<PluginBenchmarkPoolResultEntity>();
+
+    public DbSet<DefectThresholdVersionEntity> DefectThresholdVersions => Set<DefectThresholdVersionEntity>();
+    public DbSet<DefectThresholdAuditEntity> DefectThresholdAudits => Set<DefectThresholdAuditEntity>();
+    public DbSet<DefectReviewItemEntity> DefectReviewItems => Set<DefectReviewItemEntity>();
+    public DbSet<OcrTemplateVersionEntity> OcrTemplateVersions => Set<OcrTemplateVersionEntity>();
+    public DbSet<OnnxModelVersionEntity> OnnxModelVersions => Set<OnnxModelVersionEntity>();
+    public DbSet<OnnxShadowComparisonEntity> OnnxShadowComparisons => Set<OnnxShadowComparisonEntity>();
 }

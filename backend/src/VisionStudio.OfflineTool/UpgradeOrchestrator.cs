@@ -20,6 +20,7 @@ public sealed record UpgradeExecutionOptions(
     int HealthTimeoutSeconds = 90,
     bool CheckFrontend = true,
     bool CheckAuth401 = false,
+    bool AllowDowngrade = false,
     string? StopCommand = null,
     string? StartCommand = null,
     Action? StopHook = null,
@@ -37,7 +38,8 @@ public static class UpgradeOrchestrator
         string? trustedThumbprint = null,
         bool allowUnsigned = false,
         bool requireAssemblyAllowlist = false,
-        int minFreeMb = 512)
+        int minFreeMb = 512,
+        bool allowDowngrade = false)
     {
         var steps = new List<PreflightStepResult>();
         var fullInstall = Path.GetFullPath(installDir);
@@ -47,7 +49,8 @@ public static class UpgradeOrchestrator
         var pathOk = CheckPathsSeparated(fullInstall, fullData, out var pathDetail);
         steps.Add(new PreflightStepResult("PathSeparation", pathOk, true, pathDetail));
 
-        // 2) Bundle integrity + signature + SBOM
+        // 2) Bundle integrity + signature + SBOM + anti-rollback + component manifest
+        ReleaseManifest? parsedManifest = null;
         if (!string.IsNullOrWhiteSpace(bundleDir))
         {
             var fullBundle = Path.GetFullPath(bundleDir);
@@ -63,16 +66,22 @@ public static class UpgradeOrchestrator
             {
                 try
                 {
-                    var manifest = JsonSerializer.Deserialize<ReleaseManifest>(File.ReadAllBytes(manifestPath), OfflineJson.Options);
+                    parsedManifest = JsonSerializer.Deserialize<ReleaseManifest>(File.ReadAllBytes(manifestPath), OfflineJson.Options);
                     var appRoot = Directory.Exists(Path.Combine(fullBundle, "app")) ? Path.Combine(fullBundle, "app") : fullBundle;
-                    var missing = (manifest?.RequiredAssets ?? [])
+                    var missing = (parsedManifest?.RequiredAssets ?? [])
                         .Where(a => !File.Exists(Path.Combine(appRoot, a.Replace('/', Path.DirectorySeparatorChar))))
                         .ToArray();
                     steps.Add(new PreflightStepResult(
                         "ReleaseManifestAssets",
-                        manifest is not null && missing.Length == 0,
+                        parsedManifest is not null && missing.Length == 0,
                         true,
-                        missing.Length == 0 ? $"Release manifest v{manifest?.Version} assets complete." : $"Missing required assets: {string.Join(", ", missing)}"));
+                        missing.Length == 0 ? $"Release manifest v{parsedManifest?.Version} assets complete." : $"Missing required assets: {string.Join(", ", missing)}"));
+
+                    if (parsedManifest?.Components is { Count: > 0 } comps)
+                    {
+                        var compSummary = string.Join(", ", comps.Take(6).Select(c => $"{c.Name}={c.Version}"));
+                        steps.Add(new PreflightStepResult("ComponentManifest", true, false, $"Components ({comps.Count}): {compSummary}"));
+                    }
                 }
                 catch (Exception ex) when (ex is JsonException or IOException)
                 {
@@ -82,6 +91,26 @@ public static class UpgradeOrchestrator
             else
             {
                 steps.Add(new PreflightStepResult("ReleaseManifestAssets", false, true, "manifest.json is missing from offline bundle."));
+            }
+
+            // Anti-rollback version policy
+            var currentInstalledVer = ReadVersionFromBuildInfo(fullInstall);
+            var floor = ReadVersionFloor(fullData);
+            var effectiveFloorVer = MaxSemVer(currentInstalledVer, floor?.HighestVersion);
+            if (parsedManifest is not null && !string.IsNullOrWhiteSpace(effectiveFloorVer))
+            {
+                var cmp = CompareSemVer(parsedManifest.Version, effectiveFloorVer);
+                var versionOk = cmp >= 0 || allowDowngrade;
+                var detail = cmp >= 0
+                    ? $"Target v{parsedManifest.Version} >= floor v{effectiveFloorVer}."
+                    : allowDowngrade
+                        ? $"Target v{parsedManifest.Version} < floor v{effectiveFloorVer} (explicit --allow-downgrade override)."
+                        : $"Anti-rollback blocked downgrade from v{effectiveFloorVer} to v{parsedManifest.Version}.";
+                steps.Add(new PreflightStepResult("AntiRollbackVersion", versionOk, true, detail));
+            }
+            else
+            {
+                steps.Add(new PreflightStepResult("AntiRollbackVersion", true, false, "No prior version floor recorded; anti-rollback check passed."));
             }
 
             var sbomPath = Path.Combine(fullBundle, "sbom.cdx.json");
@@ -113,7 +142,7 @@ public static class UpgradeOrchestrator
             }
         }
 
-        // 4) Offline SQLite database check
+        // 4) Offline SQLite database check + explicit migration version compatibility
         var liveDb = Path.Combine(fullData, "visionstudio.db");
         if (File.Exists(liveDb))
         {
@@ -122,6 +151,16 @@ public static class UpgradeOrchestrator
                 var (schemaVer, integrity) = ConfigDataBackup.ValidateSqliteSnapshot(liveDb);
                 var ok = string.Equals(integrity, "ok", StringComparison.OrdinalIgnoreCase);
                 steps.Add(new PreflightStepResult("DatabaseIntegrity", ok, true, $"SQLite schema=v{schemaVer}, integrity={integrity}."));
+
+                if (parsedManifest?.TargetDbSchemaVersion is { } targetSchema)
+                {
+                    var minSchema = parsedManifest.MinDbSchemaVersion ?? 0;
+                    var schemaCompat = schemaVer <= targetSchema && schemaVer >= minSchema;
+                    var schemaDetail = schemaCompat
+                        ? $"Live DB schema v{schemaVer} is compatible with target bundle [v{minSchema}..v{targetSchema}]."
+                        : $"Live DB schema v{schemaVer} is incompatible with target bundle [v{minSchema}..v{targetSchema}].";
+                    steps.Add(new PreflightStepResult("DatabaseMigrationVersion", schemaCompat, true, schemaDetail));
+                }
             }
             catch (Exception ex)
             {
@@ -287,7 +326,8 @@ public static class UpgradeOrchestrator
             options.TrustedThumbprint,
             options.AllowUnsigned,
             options.RequireAssemblyAllowlist,
-            options.MinFreeMb);
+            options.MinFreeMb,
+            options.AllowDowngrade);
 
         if (!preflight.Passed)
         {
@@ -355,6 +395,8 @@ public static class UpgradeOrchestrator
                 if (!health.Healthy)
                     throw new InvalidOperationException($"Post-upgrade health check failed: {health.Detail}");
             }
+
+            UpdateVersionFloor(fullData, targetVersion, ReadTargetDbSchemaFromManifest(fullBundle), upgradeId);
 
             var successReport = new OfflineUpgradeReport(
                 upgradeId, startedAt, DateTimeOffset.UtcNow, "Succeeded",
@@ -700,5 +742,80 @@ public static class UpgradeOrchestrator
             return doc.RootElement.TryGetProperty("version", out var v) ? v.GetString() : null;
         }
         catch { return null; }
+    }
+
+    private static int? ReadTargetDbSchemaFromManifest(string bundleDir)
+    {
+        var path = Path.Combine(bundleDir, "manifest.json");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<ReleaseManifest>(File.ReadAllBytes(path), OfflineJson.Options)?.TargetDbSchemaVersion;
+        }
+        catch { return null; }
+    }
+
+    internal static VersionFloorRecord? ReadVersionFloor(string dataRoot)
+    {
+        var path = Path.Combine(dataRoot, "version-floor.json");
+        if (!File.Exists(path)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<VersionFloorRecord>(File.ReadAllBytes(path), OfflineJson.Options);
+        }
+        catch { return null; }
+    }
+
+    internal static void UpdateVersionFloor(string dataRoot, string? newVersion, int? newDbSchemaVersion, string upgradeId)
+    {
+        if (string.IsNullOrWhiteSpace(newVersion)) return;
+        try
+        {
+            var current = ReadVersionFloor(dataRoot);
+            var highestVersion = MaxSemVer(current?.HighestVersion, newVersion) ?? newVersion;
+            var highestSchema = Math.Max(current?.HighestDbSchemaVersion ?? 0, newDbSchemaVersion ?? 0);
+            var record = new VersionFloorRecord(highestVersion, highestSchema, DateTimeOffset.UtcNow, upgradeId);
+            Directory.CreateDirectory(dataRoot);
+            File.WriteAllText(
+                Path.Combine(dataRoot, "version-floor.json"),
+                JsonSerializer.Serialize(record, OfflineJson.Options),
+                new UTF8Encoding(false));
+        }
+        catch { /* best-effort */ }
+    }
+
+    internal static string? MaxSemVer(string? a, string? b)
+    {
+        if (string.IsNullOrWhiteSpace(a)) return b;
+        if (string.IsNullOrWhiteSpace(b)) return a;
+        return CompareSemVer(a, b) >= 0 ? a : b;
+    }
+
+    internal static int CompareSemVer(string? a, string? b)
+    {
+        var (va, preA) = ParseSemVer(a);
+        var (vb, preB) = ParseSemVer(b);
+        var cmp = va.CompareTo(vb);
+        if (cmp != 0) return cmp;
+        if (string.IsNullOrEmpty(preA) && string.IsNullOrEmpty(preB)) return 0;
+        if (string.IsNullOrEmpty(preA)) return 1;
+        if (string.IsNullOrEmpty(preB)) return -1;
+        return string.Compare(preA, preB, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static (Version Core, string Pre) ParseSemVer(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return (new Version(0, 0, 0), string.Empty);
+        var trimmed = raw.Trim().TrimStart('v', 'V');
+        var plusIdx = trimmed.IndexOf('+');
+        if (plusIdx >= 0) trimmed = trimmed[..plusIdx];
+        var dashIdx = trimmed.IndexOf('-');
+        var coreStr = dashIdx >= 0 ? trimmed[..dashIdx] : trimmed;
+        var pre = dashIdx >= 0 ? trimmed[(dashIdx + 1)..] : string.Empty;
+        var parts = coreStr.Split('.', StringSplitOptions.RemoveEmptyEntries);
+        var major = parts.Length > 0 && int.TryParse(parts[0], out var m) ? m : 0;
+        var minor = parts.Length > 1 && int.TryParse(parts[1], out var n) ? n : 0;
+        var patch = parts.Length > 2 && int.TryParse(parts[2], out var p) ? p : 0;
+        return (new Version(major, minor, patch), pre);
     }
 }

@@ -130,14 +130,16 @@ describe('调优候选归属', () => {
   it('源流程修改后拒绝旧候选，重新从设计器还原后才可应用', async () => {
     const { apply, warning, onApplied, change } = mount('tuning');
     await screen.findByRole('button', { name: '应用到设计器' });
+    fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '300' } });
     change({ ...workflow, name: 'New designer edit' });
-    fireEvent.click(screen.getByRole('button', { name: '应用到设计器' }));
+    fireEvent.click(screen.getByRole('button', { name: /^应用到设计器/ }));
     await flush();
     expect(apply).not.toHaveBeenCalled();
     expect(onApplied).not.toHaveBeenCalled();
     expect(warning).toHaveBeenCalledWith(expect.stringContaining('设计器已改变'));
     fireEvent.click(screen.getByRole('button', { name: '还原为设计器版本' }));
-    fireEvent.click(screen.getByRole('button', { name: '应用到设计器' }));
+    fireEvent.change(screen.getAllByRole('spinbutton')[0], { target: { value: '300' } });
+    fireEvent.click(screen.getByRole('button', { name: /^应用到设计器/ }));
     await waitFor(() => expect(onApplied).toHaveBeenCalledOnce());
     expect(apply).toHaveBeenCalledWith(expect.objectContaining({ name: 'New designer edit' }), expect.objectContaining({ mode: 'edit', markClean: false }));
   });

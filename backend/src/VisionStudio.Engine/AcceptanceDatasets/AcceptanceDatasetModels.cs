@@ -15,6 +15,19 @@ public static class AcceptanceDatasetConditions
         "scale",
         "camera_lens"
     ];
+
+    public static readonly IReadOnlyList<string> Extended =
+    [
+        "overexposed",
+        "low_contrast",
+        "specular_reflection",
+        "occlusion",
+        "clutter",
+        "dot_matrix",
+        "laser_marked",
+        "pointcloud_missing",
+        "registration_failed"
+    ];
 }
 
 public sealed record AcceptanceDatasetMetadata(
@@ -97,6 +110,10 @@ public sealed record AcceptanceCategoryMetrics(
     double? HeightErrorMm = null,
     double? VolumeErrorRatio = null,
     double? PointCloudMissingRate = null,
+    double? RegistrationFailureRate = null,
+    double? ConfidenceCalibrationError = null,
+    double? UncertainCharRecall = null,
+    double? CpuGpuMaxDiff = null,
     double? SingleImageLatencyMs = null,
     double? ThroughputFps = null,
     double? PeakMemoryDeltaMb = null);

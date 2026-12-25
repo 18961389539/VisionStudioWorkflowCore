@@ -1,4 +1,3 @@
-using Microsoft.AspNetCore.ResponseCompression;
 using VisionStudio.Api; using VisionStudio.Api.Endpoints;
 using VisionStudio.Api.Hosting;
 using VisionStudio.Api.Infrastructure;
@@ -7,17 +6,6 @@ using VisionStudio.Api.Diagnostics;
 
 var builder = WebApplication.CreateBuilder(args);
 if (OperatingSystem.IsWindows()) builder.Host.UseWindowsService();
-
-// 首屏与目录接口的传输体积（2026-11-13）：/api/catalog 冷启动约 1.65 MB JSON，
-// 前端 index/vendor chunk 合计约 2.9 MB；这里统一开 Brotli/Gzip（默认 MIME 已含
-// application/json、JS、CSS、SVG）。部署在 TLS 终止代理后时，宿主看到的是 HTTP；
-// 代理若已压缩，ResponseCompression 会识别已有 Content-Encoding 并跳过。
-builder.Services.AddResponseCompression(options =>
-{
-    options.EnableForHttps = true;
-    options.MimeTypes = ResponseCompressionDefaults.MimeTypes.Concat(
-        ["application/json", "application/problem+json", "image/svg+xml"]);
-});
 
 // F06：站点配置源（数据根 site-config/appsettings.site.json）——现场策略覆盖内容根 appsettings、
 // 被环境变量/命令行覆盖；该文件随系统备份往返，恢复数据根即恢复"实际生效的配置"。
@@ -45,31 +33,7 @@ app.UseResponseCompression();
 // 异常处理只覆盖注册在它之后的中间件（2026-12-01）：此前位于 AuditMiddleware 之后，
 // 前面几层（CORS/审计/限流）抛出的异常会漏成裸 500——没有 problem+json、没有 correlation id。
 app.UseExceptionHandler();
-// 统一状态码错误结构：对 /api 路径下未写入正文的 4xx/5xx（如 bare Results.NotFound() / 401 / 403）补齐规范 ProblemDetails。
-app.UseStatusCodePages(async statusCodeContext =>
-{
-    var httpContext = statusCodeContext.HttpContext;
-    if (!httpContext.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
-        return;
-    if (httpContext.Response.HasStarted || httpContext.Response.ContentLength > 0)
-        return;
-
-    var problemDetailsService = httpContext.RequestServices.GetService<IProblemDetailsService>();
-    if (problemDetailsService is null)
-        return;
-
-    var status = httpContext.Response.StatusCode;
-    await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
-    {
-        HttpContext = httpContext,
-        ProblemDetails = new Microsoft.AspNetCore.Mvc.ProblemDetails
-        {
-            Status = status,
-            Title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
-            Instance = httpContext.Request.Path
-        }
-    });
-});
+app.UseApiStatusCodeProblemDetails();
 // API 版本协商与兼容响应头（必须在 UseExceptionHandler 之后、AuditMiddleware 之前）。
 app.UseMiddleware<ApiVersionMiddleware>();
 // 静态资源：.webmanifest / .svg 要显式 MIME（默认表缺 .webmanifest，会按 octet-stream 发出，

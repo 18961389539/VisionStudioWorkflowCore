@@ -53,6 +53,10 @@ internal sealed class RunTraceConfiguration : IEntityTypeConfiguration<RunTraceE
         b.Property(x => x.StorageTier).HasColumnName("storage_tier").HasDefaultValue("Hot");
         b.Property(x => x.ArchivedAt).HasColumnName("archived_at");
         b.Property(x => x.ArchiveLocation).HasColumnName("archive_location");
+        b.Property(x => x.PreviewSha256).HasColumnName("preview_sha256");
+        b.Property(x => x.ReplaySha256).HasColumnName("replay_sha256");
+        b.Property(x => x.ReplayFrameSetManifestSha256).HasColumnName("replay_frameset_manifest_sha256");
+        b.Property(x => x.RecordSha256).HasColumnName("record_sha256");
 
         b.HasIndex(x => x.StartedAt).HasDatabaseName("ix_run_traces_started").IsDescending();
         b.HasIndex(x => new { x.JobId, x.StartedAt }).HasDatabaseName("ix_run_traces_job_started").IsDescending(false, true);
@@ -66,6 +70,28 @@ internal sealed class RunTraceConfiguration : IEntityTypeConfiguration<RunTraceE
             .HasDatabaseName("ix_run_traces_operator_ng_preview")
             .IsDescending(false, false, true, true)
             .HasFilter("source='ProductionRuntime' AND has_preview=1 AND disposition='NG' COLLATE NOCASE");
+    }
+}
+
+internal sealed class TraceDeletionAuditConfiguration : IEntityTypeConfiguration<TraceDeletionAuditEntity>
+{
+    public void Configure(EntityTypeBuilder<TraceDeletionAuditEntity> b)
+    {
+        b.ToTable("trace_deletion_audits");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.RunId).HasColumnName("run_id");
+        b.Property(x => x.StartedAt).HasColumnName("started_at");
+        b.Property(x => x.Disposition).HasColumnName("disposition");
+        b.Property(x => x.PreviousTier).HasColumnName("previous_tier");
+        b.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+        b.Property(x => x.Reason).HasColumnName("reason");
+        b.Property(x => x.DeletedBy).HasColumnName("deleted_by");
+        b.Property(x => x.RecordSha256).HasColumnName("record_sha256");
+        b.Property(x => x.ArtifactBytesFreed).HasColumnName("artifact_bytes_freed").HasDefaultValue(0L);
+
+        b.HasIndex(x => x.DeletedAt).HasDatabaseName("ix_trace_deletion_audits_deleted_at").IsDescending();
+        b.HasIndex(x => x.RunId).HasDatabaseName("ix_trace_deletion_audits_run_id");
     }
 }
 
@@ -286,5 +312,28 @@ internal sealed class OperatorHandoffNoteConfiguration : IEntityTypeConfiguratio
         b.HasIndex(x => new { x.StationId, x.CreatedAt })
             .HasDatabaseName("ix_operator_handoff_notes_station_created_at")
             .IsDescending(false, true);
+    }
+}
+
+internal sealed class TraceFileIndexConfiguration : IEntityTypeConfiguration<TraceFileIndexEntity>
+{
+    public void Configure(EntityTypeBuilder<TraceFileIndexEntity> b)
+    {
+        b.ToTable("trace_files");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.RunId).HasColumnName("run_id");
+        b.Property(x => x.RelativePath).HasColumnName("relative_path");
+        b.Property(x => x.ContentHash).HasColumnName("content_hash");
+        b.Property(x => x.Size).HasColumnName("size").HasDefaultValue(0L);
+        b.Property(x => x.MediaType).HasColumnName("media_type");
+        b.Property(x => x.RetentionTier).HasColumnName("retention_tier").HasDefaultValue("Hot");
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.ArchivedAt).HasColumnName("archived_at");
+        b.Property(x => x.DeletedAt).HasColumnName("deleted_at");
+
+        b.HasIndex(x => new { x.RunId, x.RelativePath }).HasDatabaseName("ux_trace_files_run_path").IsUnique();
+        b.HasIndex(x => new { x.RetentionTier, x.CreatedAt }).HasDatabaseName("ix_trace_files_tier_created").IsDescending(false, true);
+        b.HasIndex(x => x.RelativePath).HasDatabaseName("ix_trace_files_relpath");
     }
 }

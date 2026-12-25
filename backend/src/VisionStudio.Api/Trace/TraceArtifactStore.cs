@@ -93,14 +93,17 @@ internal sealed class TraceArtifactStore
             File.Move(temp, absolute, true);
             temp = null;
 
+            var previewSha256 = TraceRecordHashHelper.ComputeFileSha256(jpeg);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await db.RunTraces
                 .Where(x => x.RunId == record.RunId)
                 .ExecuteUpdateAsync(s => s
                     .SetProperty(x => x.HasPreview, true)
                     .SetProperty(x => x.PreviewRelativePath, previewRelativePath)
-                    .SetProperty(x => x.PreviewBytes, jpeg.LongLength), ct);
-            return record with { HasPreview = true };
+                    .SetProperty(x => x.PreviewBytes, jpeg.LongLength)
+                    .SetProperty(x => x.PreviewSha256, previewSha256), ct);
+            await TraceIntegrityService.RecomputeAndPersistRecordHashAsync(db, record.RunId, ct);
+            return record with { HasPreview = true, PreviewSha256 = previewSha256 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException)
         {
@@ -149,6 +152,7 @@ internal sealed class TraceArtifactStore
             File.Move(temp, absolute, true);
             temp = null;
 
+            var replaySha256 = TraceRecordHashHelper.ComputeFileSha256(replay.Png);
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await db.RunTraces
                 .Where(x => x.RunId == record.RunId)
@@ -156,8 +160,10 @@ internal sealed class TraceArtifactStore
                     .SetProperty(x => x.HasReplayInput, true)
                     .SetProperty(x => x.ReplayRelativePath, relative)
                     .SetProperty(x => x.ReplayBytes, replay.Png.LongLength)
-                    .SetProperty(x => x.ReplaySourceNodeId, replay.SourceNodeId), ct);
-            return record with { HasReplayInput = true, ReplaySourceNodeId = replay.SourceNodeId };
+                    .SetProperty(x => x.ReplaySourceNodeId, replay.SourceNodeId)
+                    .SetProperty(x => x.ReplaySha256, replaySha256), ct);
+            await TraceIntegrityService.RecomputeAndPersistRecordHashAsync(db, record.RunId, ct);
+            return record with { HasReplayInput = true, ReplaySourceNodeId = replay.SourceNodeId, ReplaySha256 = replaySha256 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException)
         {
@@ -293,6 +299,7 @@ internal sealed class TraceArtifactStore
             if (Directory.Exists(finalDirectory)) Directory.Delete(finalDirectory, true);
             Directory.Move(stagingDirectory, finalDirectory);
 
+            var manifestSha256 = TraceRecordHashHelper.ComputeFileSha256(System.Text.Encoding.UTF8.GetBytes(manifestJson));
             await using var db = await _dbFactory.CreateDbContextAsync(ct);
             await db.RunTraces
                 .Where(x => x.RunId == record.RunId)
@@ -300,8 +307,10 @@ internal sealed class TraceArtifactStore
                     .SetProperty(x => x.HasReplayFrameSet, true)
                     .SetProperty(x => x.ReplayFrameSetRelativePath, relative)
                     .SetProperty(x => x.ReplayFrameSetBytes, totalBytes)
-                    .SetProperty(x => x.ReplayFrameSetSourceNodeId, replay.SourceNodeId), ct);
-            return record with { HasReplayFrameSet = true, ReplayFrameSetSourceNodeId = replay.SourceNodeId };
+                    .SetProperty(x => x.ReplayFrameSetSourceNodeId, replay.SourceNodeId)
+                    .SetProperty(x => x.ReplayFrameSetManifestSha256, manifestSha256), ct);
+            await TraceIntegrityService.RecomputeAndPersistRecordHashAsync(db, record.RunId, ct);
+            return record with { HasReplayFrameSet = true, ReplayFrameSetSourceNodeId = replay.SourceNodeId, ReplayFrameSetManifestSha256 = manifestSha256 };
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SqliteException or DbUpdateException)
         {
