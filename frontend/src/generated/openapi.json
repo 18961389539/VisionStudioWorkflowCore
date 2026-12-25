@@ -47314,6 +47314,15 @@
               "string"
             ]
           },
+          "hasReplayFrameSet": {
+            "type": "boolean"
+          },
+          "replayFrameSetSourceNodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
+          },
           "error": {
             "type": [
               "null",

@@ -51,7 +51,9 @@ public sealed record RunTraceRecord(
     DateTimeOffset? ReviewedAt = null,
     string? ReviewedBy = null,
     string? ReviewNote = null,
-    IReadOnlyList<TraceReviewEntry>? ReviewHistory = null);
+    IReadOnlyList<TraceReviewEntry>? ReviewHistory = null,
+    bool HasReplayFrameSet = false,
+    string? ReplayFrameSetSourceNodeId = null);
 
 public sealed record UpdateDispositionRequest(string Disposition, string? Note = null);
 
@@ -130,7 +132,8 @@ public sealed record TraceStorageStatus(
     StorageCapacityStatus? Capacity = null,
     SchemaMigrationStatus? Schema = null,
     long SnapshotSkippedPreviews = 0,
-    long SnapshotSkippedReplays = 0);
+    long SnapshotSkippedReplays = 0,
+    int ReplayFrameSetCount = 0);
 
 /// <summary>
 /// SQLite-backed trace index and structured run payload store.

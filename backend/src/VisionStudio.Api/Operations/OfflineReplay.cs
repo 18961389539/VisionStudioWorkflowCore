@@ -12,6 +12,7 @@ public sealed record OfflineReplayContext(
     bool Replayable,
     string? BlockReason,
     bool HasReplayInput,
+    bool HasReplayFrameSet,
     string? ReplaySourceNodeId,
     IReadOnlyList<string> OrderedNodeIds,
     string ExecutionModel);
@@ -53,9 +54,8 @@ public sealed record OfflineReplayResult(
     string ExecutionModel);
 
 /// <summary>
-/// Deterministic offline replay over persisted trace input evidence. V0.47 deliberately
-/// supports single-image acquisition workflows and deterministic software-only workflows.
-/// Synchronized multi-camera FrameSet replay requires a future multi-image artifact format.
+/// Deterministic offline replay over persisted trace input evidence: single-image acquisition,
+/// synchronized FrameSet acquisition (manifest + raw frames) and deterministic software-only workflows.
 /// </summary>
 public sealed class OfflineReplayService(
     TraceabilityStore traces,
@@ -85,6 +85,7 @@ public sealed class OfflineReplayService(
             capability.Replayable,
             capability.Reason,
             trace.HasReplayInput,
+            trace.HasReplayFrameSet,
             trace.ReplaySourceNodeId,
             compiled.OrderedNodeIds,
             "Deterministic re-execution: Run Node / Run From Here warm up predecessors from the persisted replay input; no suspended native process state is retained.");
@@ -160,7 +161,7 @@ public sealed class OfflineReplayService(
         await dependencies.ValidateCalibrationBindingsAsync(expanded.Workflow, ct);
         var executableWorkflow = expanded.Workflow;
         if (executableWorkflow.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture)))
-            throw new ApiConflictException("Dataset image validation does not support synchronized FrameSet acquisition yet.");
+            throw new ApiConflictException("Media-library validation requires a single-image workflow; synchronized FrameSet datasets must use persisted trace items.");
         var acquisitionNodes = executableWorkflow.Nodes.Where(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.ImageAcquire)).ToArray();
         if (acquisitionNodes.Length != 1)
             throw new ApiConflictException("Media-library validation requires exactly one image.acquire node in the candidate workflow.");
@@ -203,10 +204,18 @@ public sealed class OfflineReplayService(
 
     private (bool Replayable, string? Reason) EvaluateCapability(RunTraceRecord trace, WorkflowDefinition workflow)
     {
-        if (workflow.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture)))
-            return (false, "V0.47 does not replay synchronized FrameSet acquisition. Use single-image traces for offline replay; multi-camera replay will require persisted FrameSet artifacts.");
-
+        var syncCaptureNodes = workflow.Nodes.Where(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture)).ToArray();
         var acquisitionNodes = workflow.Nodes.Where(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.ImageAcquire)).ToArray();
+        if (syncCaptureNodes.Length > 1)
+            return (false, "Offline replay supports one camera.syncCapture source per replay workflow.");
+        if (syncCaptureNodes.Length == 1)
+        {
+            if (acquisitionNodes.Length > 0)
+                return (false, "Offline replay cannot mix camera.syncCapture with image.acquire in one workflow.");
+            if (!trace.HasReplayFrameSet)
+                return (false, "This trace has no persisted synchronized FrameSet replay manifest. Run the workflow again to capture a FrameSet artifact.");
+            return (true, null);
+        }
         if (acquisitionNodes.Length > 1)
             return (false, "V0.47 supports one image.acquire source per replay workflow.");
         if (acquisitionNodes.Length == 1 && !trace.HasReplayInput)
@@ -216,6 +225,23 @@ public sealed class OfflineReplayService(
 
     private WorkflowDefinition PrepareExecutableWorkflow(string sourceRunId, WorkflowDefinition workflow, RunTraceRecord baseline)
     {
+        var syncCapture = workflow.Nodes.FirstOrDefault(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture));
+        if (syncCapture is not null)
+        {
+            var manifestPath = traces.FindReplayFrameSetManifestPath(sourceRunId)
+                ?? throw new ApiConflictException("FrameSet replay manifest has expired or is unavailable.");
+            var nodesWithManifest = workflow.Nodes.Select(node =>
+            {
+                if (!node.Id.Equals(syncCapture.Id, StringComparison.OrdinalIgnoreCase)) return node;
+                var parameters = node.Parameters is null
+                    ? new Dictionary<string, JsonElement>(StringComparer.OrdinalIgnoreCase)
+                    : new Dictionary<string, JsonElement>(node.Parameters, StringComparer.OrdinalIgnoreCase);
+                parameters["__replayFrameSetManifestPath"] = JsonSerializer.SerializeToElement(manifestPath, _json);
+                return node with { Parameters = parameters };
+            }).ToArray();
+            return workflow with { Nodes = nodesWithManifest };
+        }
+
         var acquisition = workflow.Nodes.FirstOrDefault(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.ImageAcquire));
         if (acquisition is null) return workflow;
 

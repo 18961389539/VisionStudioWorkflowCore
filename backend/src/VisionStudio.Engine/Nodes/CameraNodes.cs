@@ -322,7 +322,7 @@ public sealed class AcquireImageNode(CameraManager cameraManager, IReplayInputRe
     }
 }
 
-public sealed class SynchronizedCaptureNode(ISynchronizedFrameSetService synchronization) : IVisionNodeExecutor
+public sealed class SynchronizedCaptureNode(ISynchronizedFrameSetService synchronization, IReplayInputResolver? replayInput = null) : IVisionNodeExecutor
 {
     public string Type => "camera.syncCapture";
 
@@ -353,42 +353,68 @@ if (context is null) throw new ArgumentNullException(nameof(context));
         var captureAttempts = node.GetInt("captureAttempts", 3);
         if (captureAttempts is < 1 or > 10) throw new InvalidOperationException("camera.syncCapture captureAttempts must be between 1 and 10.");
         var requireGroupedTrigger = node.GetBool("requireGroupedTrigger", true);
+        var replayManifestPath = node.GetString("__replayFrameSetManifestPath", string.Empty);
+        var replaying = !string.IsNullOrWhiteSpace(replayManifestPath);
         VisionFrameSet? frameSet = null;
         string? consistencyFailure = null;
         var attemptsUsed = 0;
-        for (var attempt = 1; attempt <= captureAttempts; attempt++)
+        if (replaying)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            attemptsUsed = attempt;
-            VisionFrameSet candidate;
-            try
-            {
-                candidate = await synchronization.CaptureAsync(new SynchronizedFrameSetCaptureRequest(
-                    groupId, scheduled, leadTimeMs, timeoutMs), cancellationToken);
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
+            // 离线回放由宿主授权并注入清单；这条路径绝不调用同步采集服务，避免回放触发硬件。
+            if (replayInput is null)
                 throw new InvalidOperationException(
-                    $"camera.syncCapture failed for group '{groupId}' (scheduled={scheduled}, leadTimeMs={leadTimeMs}, frameTimeoutMs={timeoutMs}): {ex.Message}", ex);
-            }
+                    "camera.syncCapture offline replay is not authorized for this run. __replayFrameSetManifestPath is injected by the host replay pipeline; a workflow document cannot enable local file reads.");
+            var (resolvedManifestPath, manifest) = await ReplayFrameSetManifest.ReadAsync(replayManifestPath, replayInput, cancellationToken);
+            var manifestRoot = Path.GetDirectoryName(resolvedManifestPath);
+            if (string.IsNullOrWhiteSpace(manifestRoot))
+                throw new InvalidOperationException("camera.syncCapture.framesetManifest[unauthorized]: replay manifest root could not be resolved.");
+            var candidate = await ReplayFrameSetManifest.LoadFrameSetAsync(manifestRoot, manifest, replayInput, cancellationToken);
+            attemptsUsed = 1;
             consistencyFailure = ValidateGroupConsistency(candidate, requireGroupedTrigger);
-            if (consistencyFailure is null) { frameSet = candidate; break; }
-            candidate.Dispose();
+            if (consistencyFailure is not null)
+            {
+                candidate.Dispose();
+                throw new InvalidOperationException(
+                    $"camera.syncCapture.framesetReplay[mixed-part]: group '{manifest.GroupId}' failed grouped-frame consistency: {consistencyFailure}.");
+            }
+            frameSet = candidate;
+        }
+        else
+        {
+            for (var attempt = 1; attempt <= captureAttempts; attempt++)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                attemptsUsed = attempt;
+                VisionFrameSet candidate;
+                try
+                {
+                    candidate = await synchronization.CaptureAsync(new SynchronizedFrameSetCaptureRequest(
+                        groupId, scheduled, leadTimeMs, timeoutMs), cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    throw new InvalidOperationException(
+                        $"camera.syncCapture failed for group '{groupId}' (scheduled={scheduled}, leadTimeMs={leadTimeMs}, frameTimeoutMs={timeoutMs}): {ex.Message}", ex);
+                }
+                consistencyFailure = ValidateGroupConsistency(candidate, requireGroupedTrigger);
+                if (consistencyFailure is null) { frameSet = candidate; break; }
+                candidate.Dispose();
+            }
         }
         if (frameSet is null)
-            throw new InvalidOperationException($"camera.syncCapture group '{groupId}' failed grouped-frame consistency after {captureAttempts} attempt(s): {consistencyFailure}.");
+            throw new InvalidOperationException($"camera.syncCapture.framesetReplay[mixed-part]: group '{groupId}' failed grouped-frame consistency after {captureAttempts} attempt(s): {consistencyFailure}.");
 
         var frameSetTransferred = false;
         try
         {
         var cameraCount = frameSet.Images.Count;
         if (cameraCount == 0)
-            throw new InvalidOperationException($"camera.syncCapture group '{frameSet.GroupId}' returned no frames.");
+            throw new InvalidOperationException($"camera.syncCapture.framesetReplay[missing-frame]: group '{frameSet.GroupId}' returned no frames.");
         if (cameraCount < minCameraCount)
             throw new InvalidOperationException(
-                $"camera.syncCapture group '{frameSet.GroupId}' returned {cameraCount} camera(s); minCameraCount={minCameraCount}. Partial capture is treated as failure.");
+                $"camera.syncCapture.framesetReplay[missing-frame]: group '{frameSet.GroupId}' returned {cameraCount} camera(s); minCameraCount={minCameraCount}. Partial capture is treated as failure.");
         if (!double.IsFinite(frameSet.TriggerSkewUs) || frameSet.TriggerSkewUs < 0)
-            throw new InvalidOperationException($"camera.syncCapture group '{frameSet.GroupId}' returned invalid skew '{frameSet.TriggerSkewUs}'.");
+            throw new InvalidOperationException($"camera.syncCapture.framesetReplay[motion-skew]: group '{frameSet.GroupId}' returned invalid skew '{frameSet.TriggerSkewUs}'.");
         var cameraTiming = BuildCameraTiming(frameSet);
         var overTolerance = maxSkewUs > 0
             ? cameraTiming.Where(x => x.DeviationFromMeanUs is { } deviation && Math.Abs(deviation) > maxSkewUs).ToArray()
@@ -398,10 +424,10 @@ if (context is null) throw new ArgumentNullException(nameof(context));
             : string.Join(",", overTolerance.Select(x => $"{x.CameraId}:{x.DeviationFromMeanUs:0.###}us"));
         if (maxSkewUs > 0 && frameSet.TriggerSkewUs > maxSkewUs)
             throw new InvalidOperationException(
-                $"camera.syncCapture group '{frameSet.GroupId}' skew {frameSet.TriggerSkewUs:0.###} us exceeds maxSkewUs {maxSkewUs:0.###} us; overToleranceCameras={overToleranceText}.");
+                $"camera.syncCapture.framesetReplay[motion-skew]: group '{frameSet.GroupId}' skew {frameSet.TriggerSkewUs:0.###} us exceeds maxSkewUs {maxSkewUs:0.###} us; overToleranceCameras={overToleranceText}.");
         if (requireWithinTolerance && !frameSet.WithinTolerance)
             throw new InvalidOperationException(
-                $"camera.syncCapture group '{frameSet.GroupId}' skew {frameSet.TriggerSkewUs:0.###} us exceeds the configured sync tolerance (requireWithinTolerance=true); overToleranceCameras={overToleranceText}.");
+                $"camera.syncCapture.framesetReplay[motion-skew]: group '{frameSet.GroupId}' skew {frameSet.TriggerSkewUs:0.###} us exceeds the configured sync tolerance (requireWithinTolerance=true); overToleranceCameras={overToleranceText}.");
 
         var warningCount = frameSet.WithinTolerance ? 0 : 1;
         var diag = CoordinateValidation.Diagnostics(Type,
@@ -411,7 +437,7 @@ if (context is null) throw new ArgumentNullException(nameof(context));
             ("requireWithinTolerance", requireWithinTolerance), ("minCameraCount", minCameraCount),
             ("maxSkewUs", maxSkewUs), ("overToleranceCameras", overToleranceText),
             ("cameraTiming", cameraTiming), ("captureAttempts", attemptsUsed),
-            ("requireGroupedTrigger", requireGroupedTrigger),
+            ("requireGroupedTrigger", requireGroupedTrigger), ("replay", replaying),
             ("cameras", string.Join(",", frameSet.Frames.Keys.Order())));
 
         frameSetTransferred = true;
@@ -428,6 +454,7 @@ if (context is null) throw new ArgumentNullException(nameof(context));
                 ["groupId"] = VisionValue.String(groupId),
                 ["warningCount"] = VisionValue.Integer(warningCount),
                 ["attemptCount"] = VisionValue.Integer(attemptsUsed),
+                ["replay"] = VisionValue.Boolean(replaying),
                 ["diagnostics"] = VisionValue.String(diag)
             },
             new Dictionary<string, object?>
@@ -439,6 +466,7 @@ if (context is null) throw new ArgumentNullException(nameof(context));
                 ["withinTolerance"] = frameSet.WithinTolerance,
                 ["warningCount"] = warningCount,
                 ["attemptCount"] = attemptsUsed,
+                ["replay"] = replaying,
                 ["overToleranceCameras"] = overToleranceText,
                 ["cameras"] = cameraTiming,
                 ["diagnostics"] = diag

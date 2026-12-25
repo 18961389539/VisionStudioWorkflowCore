@@ -29,7 +29,8 @@ public sealed partial class TraceabilityStore
             e.TotalDurationMs, e.NodeCount, e.OverlayCount, e.HasPreview, e.HasReplayInput,
             e.ReplaySourceNodeId, e.Error, e.Note, nodeReports, e.ErrorCode,
             e.InitialDisposition ?? (e.Disposition == "PENDING" ? null : e.Disposition),
-            e.ReviewedDisposition, e.ReviewedAt, e.ReviewedBy, e.ReviewNote, reviewHistory);
+            e.ReviewedDisposition, e.ReviewedAt, e.ReviewedBy, e.ReviewNote, reviewHistory,
+            e.HasReplayFrameSet, e.ReplayFrameSetSourceNodeId);
     }
 
     private static string Sanitize(string id) => string.Concat(id.Where(c => char.IsLetterOrDigit(c) || c is '-' or '_'));

@@ -58,7 +58,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const detailDatasetId = useRef<string | undefined>(undefined);
   const autoLinkedRunRef = useRef<string | undefined>(undefined);
 
-  const replayableTraces = useMemo(() => traces.filter((x) => x.hasReplayInput && !x.nodeReports.some((r) => r.nodeType === 'camera.syncCapture')), [traces]);
+  const replayableTraces = useMemo(() => traces.filter((x) => x.hasReplayInput || x.hasReplayFrameSet), [traces]);
   const labeledMediaItems = useMemo(() => mediaItems.filter((x) => x.label === 'OK' || x.label === 'NG'), [mediaItems]);
   const baseline = runs.find((x) => x.runId === baselineRunId)?.summary;
   const candidate = runs.find((x) => x.runId === candidateRunId)?.summary;

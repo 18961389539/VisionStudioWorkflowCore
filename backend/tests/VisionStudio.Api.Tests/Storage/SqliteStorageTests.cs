@@ -4,9 +4,11 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using OpenCvSharp;
 using VisionStudio.Api;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Engine;
+using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Api.Tests;
 
@@ -158,6 +160,65 @@ VALUES($run,$started,'Test','job-a',1,'wf','WF','hash','Complete',$disp,2.0,1,0,
 
         await using var connection = await db.OpenConnectionAsync();
         Assert.Equal(1L, await ScalarLongAsync(connection, "SELECT has_replay_input FROM run_traces WHERE run_id='replay-artifact';"));
+    }
+
+    [Fact]
+    public async Task SynchronizedFrameSet_IsPersistedAsManifestAndFrames_AndCleanupRemovesBundle()
+    {
+        using var env = new TempWebHostEnvironment();
+        var db = new SqliteMetadataDatabase(env);
+        var options = new TraceRetentionOptions
+        {
+            OkReplaySampleEvery = 1,
+            OkPreviewSampleEvery = 1000,
+            OkArtifactRetentionDays = 30,
+            MetadataRetentionDays = 3650
+        };
+        var store = Store(db, env, options);
+        var workflow = Workflow(1);
+        var now = DateTimeOffset.UtcNow;
+        using var first = new Mat(4, 5, MatType.CV_8UC1, Scalar.All(10));
+        using var second = new Mat(4, 5, MatType.CV_8UC1, Scalar.All(20));
+        Cv2.ImEncode(".png", first, out var firstPng);
+        Cv2.ImEncode(".png", second, out var secondPng);
+        var artifact = new ReplayFrameSetArtifact("n1", "group-1", "device-ptp", 4.5, true,
+            ["cam-a", "cam-b"],
+            [
+                new(firstPng, "cam-a", 1, now, 1000, 9, "Mono8", 5, 4),
+                new(secondPng, "cam-b", 2, now.AddMicroseconds(4), 1004, 9, "Mono8", 5, 4)
+            ]);
+        var result = Result("frameset-run", "OK", Array.Empty<byte>()) with { ReplayFrameSet = artifact };
+
+        var trace = await store.RecordAsync(result, workflow, new RunTraceContext("AdHoc"), default);
+        Assert.True(trace.HasReplayFrameSet);
+        Assert.Equal("n1", trace.ReplayFrameSetSourceNodeId);
+        var manifestPath = store.FindReplayFrameSetManifestPath("frameset-run");
+        Assert.NotNull(manifestPath);
+        var artifactsRoot = Path.Combine(env.ContentRootPath, "data", "artifacts");
+        var manifest = await ReplayFrameSetManifest.ValidateStoredAsync(manifestPath!, artifactsRoot, default);
+        Assert.Equal(["cam-a", "cam-b"], manifest.CameraOrder);
+        Assert.Equal(2, manifest.Frames.Length);
+        Assert.True(File.Exists(Path.Combine(Path.GetDirectoryName(manifestPath!)!, "frames", "0001-cam-b.png")));
+
+        // 模拟重启后的新 store：manifest 与逐帧内容仍可读，统计包含 FrameSet。
+        var restarted = Store(db, env, options);
+        Assert.NotNull(restarted.FindReplayFrameSetManifestPath("frameset-run"));
+        Assert.Equal(1, (await restarted.StorageStatusAsync(default)).ReplayFrameSetCount);
+
+        // 保留期到点：整组目录被删除，DB 字段清空。
+        var expiring = Store(db, env, new TraceRetentionOptions
+        {
+            OkReplaySampleEvery = 1,
+            OkArtifactRetentionDays = 0,
+            MetadataRetentionDays = 3650
+        });
+        var changed = await expiring.CleanupAsync(default);
+        Assert.True(changed >= 1);
+        var cleared = await expiring.GetAsync("frameset-run", default);
+        Assert.NotNull(cleared);
+        Assert.False(cleared!.HasReplayFrameSet);
+        Assert.Null(expiring.FindReplayFrameSetManifestPath("frameset-run"));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(manifestPath!)!));
     }
 
     [Fact]

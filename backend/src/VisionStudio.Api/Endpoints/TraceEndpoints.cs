@@ -3,6 +3,7 @@ using VisionStudio.Abstractions;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
 using VisionStudio.Api.Storage.EfCore;
+using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Api.Endpoints;
 
@@ -225,7 +226,11 @@ public static class TraceEndpoints
                         .Where(x => x.HasReplayInput && x.ReplayRelativePath != null)
                         .Select(x => x.ReplayRelativePath!)
                         .ToListAsync(ct);
-                    var allPaths = previewPaths.Concat(replayPaths).OrderBy(x => x, StringComparer.Ordinal).ToList();
+                    var framesetPaths = await db.RunTraces
+                        .Where(x => x.HasReplayFrameSet && x.ReplayFrameSetRelativePath != null)
+                        .Select(x => x.ReplayFrameSetRelativePath!)
+                        .ToListAsync(ct);
+                    var allPaths = previewPaths.Concat(replayPaths).Concat(framesetPaths).OrderBy(x => x, StringComparer.Ordinal).ToList();
                     var checkedCount = 0;
                     var missing = new List<string>();
                     foreach (var relative in allPaths)
@@ -249,6 +254,24 @@ public static class TraceEndpoints
                     if (missing.Count > 0)
                         problems.Add($"{missing.Count} of {checkedCount} artifact references point to files that do not exist " +
                                      $"(e.g. '{missing[0]}'); the database and on-disk assets are not the same restored generation");
+
+                    var artifactsPrefix = Path.GetFullPath(artifactsRoot) + Path.DirectorySeparatorChar;
+                    foreach (var relative in framesetPaths)
+                    {
+                        var normalized = relative.Replace('\\', '/');
+                        if (Path.IsPathRooted(normalized) || normalized.Split('/').Any(part => part is ".." or ".")) continue;
+                        var candidate = Path.GetFullPath(Path.Combine(artifactsRoot,
+                            normalized.Replace('/', Path.DirectorySeparatorChar)));
+                        if (!candidate.StartsWith(artifactsPrefix, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate)) continue;
+                        try
+                        {
+                            await ReplayFrameSetManifest.ValidateStoredAsync(candidate, artifactsRoot, ct);
+                        }
+                        catch (Exception ex) when (ex is not OperationCanceledException)
+                        {
+                            problems.Add($"FrameSet evidence '{relative}' failed integrity verification: {ex.Message}");
+                        }
+                    }
                 }
                 catch (Exception ex)
                 {

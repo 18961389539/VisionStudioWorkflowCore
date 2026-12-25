@@ -7,6 +7,7 @@ public sealed class ProductionTraceOptions
 {
     public int QueueCapacity { get; set; } = 8;
     public long MaxRawArtifactBytesPerRun { get; set; } = 32L * 1024 * 1024;
+    public long MaxFrameSetRawArtifactBytesPerRun { get; set; } = 256L * 1024 * 1024;
     /// <summary>
     /// R05（2026-10-12 复审）：单次生产追溯提交（含图像编码、文件 I/O、数据库提交）的等待预算。
     /// 超限后循环停止进入 Faulted 并保留设备动作意图，直到在途提交排空——不允许"超时返回继续生产"。
@@ -45,7 +46,7 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
         // 纯计算周期的耐久强度由调用方按副作用显式传入，见 EnqueueCoreAsync。
         : this((result, workflow, context, strongDurability, ct) =>
             traces.RecordAsync(result, workflow, context, ct, strongDurability: strongDurability),
-            runs, options, logger, traces.GetArtifactOptions(options.MaxRawArtifactBytesPerRun)) { }
+            runs, options, logger, traces.GetArtifactOptions(options.MaxRawArtifactBytesPerRun, options.MaxFrameSetRawArtifactBytesPerRun)) { }
 
     public ProductionTraceWriter(
         Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, bool, CancellationToken, Task> persist,
@@ -53,11 +54,14 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
     {
         if (options.QueueCapacity is < 1 or > 1024) throw new ArgumentOutOfRangeException(nameof(options.QueueCapacity));
         if (options.MaxRawArtifactBytesPerRun <= 0) throw new ArgumentOutOfRangeException(nameof(options.MaxRawArtifactBytesPerRun));
+        if (options.MaxFrameSetRawArtifactBytesPerRun <= 0) throw new ArgumentOutOfRangeException(nameof(options.MaxFrameSetRawArtifactBytesPerRun));
         _persist = persist;
         _runs = runs;
         _logger = logger;
         _options = options;
-        ArtifactOptions = artifacts ?? new RunArtifactOptions(DeferEncoding: true, MaxRawBytes: options.MaxRawArtifactBytesPerRun);
+        ArtifactOptions = artifacts ?? new RunArtifactOptions(DeferEncoding: true,
+            MaxRawBytes: options.MaxRawArtifactBytesPerRun,
+            MaxFrameSetRawBytes: options.MaxFrameSetRawArtifactBytesPerRun);
         _queue = Channel.CreateBounded<Item>(new BoundedChannelOptions(options.QueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,

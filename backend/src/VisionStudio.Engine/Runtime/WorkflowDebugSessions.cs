@@ -353,7 +353,8 @@ public sealed class WorkflowDebugSessionService(
             data.HaltReason,
             data.QualityDisposition,
             data.SnapshotControlFlowDecisions(),
-            data.BuildReplayInput())
+            data.BuildReplayInput(),
+            data.BuildReplayFrameSet())
         {
             StartedAt = startedAt,
             NodeImages = data.SnapshotNodeImages(),

@@ -1,7 +1,9 @@
 using OpenCvSharp;
 using Microsoft.Extensions.DependencyInjection;
+using VisionStudio.Abstractions;
 using VisionStudio.Engine.Camera;
 using VisionStudio.Engine.Runtime;
+using VisionStudio.Imaging;
 
 namespace VisionStudio.Engine.Tests;
 
@@ -49,6 +51,46 @@ public sealed class RunArtifactTests
         Assert.NotEmpty(jpeg);
         Assert.Equal(PreviewEncoding.MaxEdge, width);
         Assert.Equal(512, height);
+    }
+
+    [Fact]
+    public void FrameSetBudgetIsIndependentFromPreviewBudget()
+    {
+        using var data = new VisionWorkflowData();
+        var image = VisionImage.Own(new Mat(12, 16, MatType.CV_8UC1, Scalar.All(100)));
+        var outputs = new Dictionary<string, VisionValue> { ["image"] = VisionValue.Image(image) };
+        data.OutputsByNode["image"] = outputs;
+        data.TrackOutputs(outputs);
+        data.AddReport(new("image", "test.image", true, 1, new Dictionary<string, object?>()));
+
+        var now = DateTimeOffset.UtcNow;
+        var frameSet = new VisionFrameSet(
+            "group-1", "device-ptp", 1, true,
+            new Dictionary<string, IVisionImage>
+            {
+                ["cam-a"] = VisionImage.Own(new Mat(12, 16, MatType.CV_8UC1, Scalar.All(10))),
+                ["cam-b"] = VisionImage.Own(new Mat(12, 16, MatType.CV_8UC1, Scalar.All(30)))
+            },
+            new Dictionary<string, VisionFrameSetFrameInfo>
+            {
+                ["cam-a"] = new("cam-a", 1, now, 1000, 7, "Mono8"),
+                ["cam-b"] = new("cam-b", 2, now.AddMicroseconds(1), 1001, 7, "Mono8")
+            });
+        var frames = new Dictionary<string, VisionValue> { ["frameSet"] = VisionValue.FrameSet(frameSet) };
+        data.OutputsByNode["sync"] = frames;
+        data.TrackOutputs(frames);
+        data.AddReport(new("sync", "camera.syncCapture", true, 1, new Dictionary<string, object?>()));
+
+        using var captured = data.CaptureArtifacts("budget", "NG",
+            new(DeferEncoding: true, MaxRawBytes: 1, MaxFrameSetRawBytes: 1024 * 1024));
+        Assert.Contains("Sampled image artifacts omitted", captured.Warning);
+        Assert.DoesNotContain("FrameSet artifacts omitted", captured.Warning);
+        var encoded = captured.Encode(Result("budget"));
+        Assert.Null(encoded.PreviewJpeg);
+        Assert.Null(encoded.ReplayInput);
+        Assert.NotNull(encoded.ReplayFrameSet);
+        Assert.Equal(2, encoded.ReplayFrameSet!.Frames.Count);
+        Assert.All(encoded.ReplayFrameSet.Frames, frame => Assert.NotEmpty(frame.Png));
     }
 
     [Fact]

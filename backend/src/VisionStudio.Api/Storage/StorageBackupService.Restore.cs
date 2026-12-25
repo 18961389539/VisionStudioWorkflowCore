@@ -4,6 +4,7 @@ using System.Text.Json;
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
 using VisionStudio.Api.Infrastructure;
+using VisionStudio.Engine.Nodes;
 
 namespace VisionStudio.Api;
 
@@ -481,19 +482,31 @@ public sealed partial class StorageBackupService
         }.ToString());
         await connection.OpenAsync(ct);
         await using var command = connection.CreateCommand();
-        command.CommandText = "SELECT artifact FROM (" +
-            "SELECT preview_relative_path AS artifact FROM run_traces WHERE has_preview=1 AND preview_relative_path IS NOT NULL " +
-            "UNION ALL SELECT replay_relative_path FROM run_traces WHERE has_replay_input=1 AND replay_relative_path IS NOT NULL);";
+        command.CommandText = "SELECT kind, artifact FROM (" +
+            "SELECT 'preview' AS kind, preview_relative_path AS artifact FROM run_traces WHERE has_preview=1 AND preview_relative_path IS NOT NULL " +
+            "UNION ALL SELECT 'replay', replay_relative_path FROM run_traces WHERE has_replay_input=1 AND replay_relative_path IS NOT NULL " +
+            "UNION ALL SELECT 'frameset', replay_frameset_relative_path FROM run_traces WHERE has_replay_frameset=1 AND replay_frameset_relative_path IS NOT NULL);";
         await using var reader = await command.ExecuteReaderAsync(ct);
         var root = Path.GetFullPath(artifactsRoot);
         while (await reader.ReadAsync(ct))
         {
-            var relative = reader.GetString(0).Replace('\\', '/');
+            var kind = reader.GetString(0);
+            var relative = reader.GetString(1).Replace('\\', '/');
             if (Path.IsPathRooted(relative) || relative.Split('/').Any(part => part is ".." or "."))
                 throw new ApiValidationException($"Backup contains unsafe artifact reference '{relative}'.");
             var candidate = Path.GetFullPath(Path.Combine(root, relative.Replace('/', Path.DirectorySeparatorChar)));
             if (!candidate.StartsWith(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) || !File.Exists(candidate))
                 throw new ApiValidationException($"Database artifact reference '{relative}' has no file in the restored asset set.");
+            if (kind != "frameset") continue;
+            try
+            {
+                await ReplayFrameSetManifest.ValidateStoredAsync(candidate, root, ct);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new ApiValidationException(
+                    $"Database FrameSet evidence '{relative}' failed integrity verification in the restored asset set: {ex.Message}");
+            }
         }
     }
 }

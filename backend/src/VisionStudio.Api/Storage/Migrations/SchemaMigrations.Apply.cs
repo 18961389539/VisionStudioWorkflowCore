@@ -33,6 +33,15 @@ public sealed partial class SqliteSchemaMigrationRunner
         await EnsureColumnAsync(connection, tx, "run_traces", "replay_source_node_id", "TEXT NULL", ct);
     }
 
+    private static async Task ApplyOfflineReplayFrameSetArtifactsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, tx, "run_traces", ct)) return;
+        await EnsureColumnAsync(connection, tx, "run_traces", "has_replay_frameset", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "replay_frameset_relative_path", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "replay_frameset_bytes", "INTEGER NOT NULL DEFAULT 0", ct);
+        await EnsureColumnAsync(connection, tx, "run_traces", "replay_frameset_source_node_id", "TEXT NULL", ct);
+    }
+
     private static async Task ApplyRunTraceLifecycleColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
     {
         await EnsureColumnAsync(connection, tx, "run_traces", "error_code", "TEXT NULL", ct);

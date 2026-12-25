@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "ae6fdba776c220eb3b42252fe8f2f7d510aeb44e9324c17dae31ccf963991ded",
+  "hash": "12dc0a660b0c60563a3c03604276bd97e372b126d9e42fb9635b91aae725a0e4",
   "items": [
     {
       "type": "image.acquire",
@@ -907,6 +907,14 @@
           "step": 1,
           "group": "Synchronization",
           "description": "Maximum attempts when duplicate frame storage or triggerId grouping is inconsistent."
+        },
+        {
+          "name": "__replayFrameSetManifestPath",
+          "label": "Replay FrameSet Manifest Path",
+          "type": "text",
+          "group": "Offline Replay",
+          "description": "Host-injected offline replay manifest path for synchronized FrameSet capture. Authorization is enforced by the host replay resolver; workflow documents cannot enable it.",
+          "internal": true
         }
       ],
       "description": "Issue one synchronization-group Action Command, collect one new frame from every member camera, and output a workflow-owned FrameSet with measured skew, strict parameter checks, partial-capture gating and diagnostics.",
@@ -122292,6 +122300,28 @@
           "group": "Quality",
           "description": "Input bit depth override (0 = auto from frame set).",
           "integer": true
+        },
+        {
+          "name": "uint16Alignment",
+          "label": "UInt16 Alignment",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto (metadata first)",
+              "value": "auto"
+            },
+            {
+              "label": "Low / LSB aligned",
+              "value": "low"
+            },
+            {
+              "label": "High / MSB aligned",
+              "value": "high"
+            }
+          ],
+          "group": "Quality",
+          "description": "Alignment of 10/12-bit camera data stored in a 16-bit container. Auto prefers frame/image metadata and falls back to low alignment."
         },
         {
           "name": "roi",

@@ -110,7 +110,11 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 2026-12-23（P0 影子复核）：未确认/非真值样本必须可落库为 UNLABELED，且旧标签、索引与外键
         // 在事务内重建后逐行核对；任何不一致直接抛错让 runner 回滚。
         new(48, "Dataset item UNLABELED disposition support", "", ApplyDatasetItemExpectedDispositionRebuildAsync,
-            "validation_dataset_items expected_disposition check includes UNLABELED (transactional rebuild)")
+            "validation_dataset_items expected_disposition check includes UNLABELED (transactional rebuild)"),
+        // 2026-12-23（L02/L05 同步帧组回放）：多帧原始图像组按 manifest + frames/ 目录落盘，
+        // 追溯行记录清单路径、总字节与来源节点，支持数据集导入、批量回放与过期清理。
+        new(49, "Offline synchronized FrameSet replay artifacts", "", ApplyOfflineReplayFrameSetArtifactsAsync,
+            "run_traces replay frameset artifact metadata columns")
     ];
 
     private sealed class Migration

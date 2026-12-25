@@ -23,6 +23,10 @@ public sealed class RunTraceEntity
     public string? ReplayRelativePath { get; set; }
     public long ReplayBytes { get; set; }
     public string? ReplaySourceNodeId { get; set; }
+    public bool HasReplayFrameSet { get; set; }
+    public string? ReplayFrameSetRelativePath { get; set; }
+    public long ReplayFrameSetBytes { get; set; }
+    public string? ReplayFrameSetSourceNodeId { get; set; }
     public string? Error { get; set; }
     public string? Note { get; set; }
     public string NodeReportsJson { get; set; } = "[]";

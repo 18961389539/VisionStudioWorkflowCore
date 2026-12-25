@@ -14,6 +14,7 @@ function replayContext(runId: string, nodeId: string): OfflineReplayContext {
     workflow: { id: `wf-${runId}`, name: runId, nodes: [{ id: nodeId, name: nodeId, type: 'image.synthetic' }], edges: [] },
     replayable: true,
     hasReplayInput: true,
+    hasReplayFrameSet: false,
     orderedNodeIds: [nodeId],
     executionModel: 'offline'
   };

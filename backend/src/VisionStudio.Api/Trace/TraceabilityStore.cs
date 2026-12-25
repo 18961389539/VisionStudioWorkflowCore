@@ -6,6 +6,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Options;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Diagnostics;
+using VisionStudio.Engine.Nodes;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Storage.EfCore;
 using VisionStudio.Api.Storage.EfCore.Entities;
@@ -241,6 +242,9 @@ public sealed partial class TraceabilityStore
 
         if (result.ReplayInput is { Png.Length: > 0 } replay && ShouldPersistReplayInput(result.RunId, disposition, record.Source))
             record = await PersistReplayInputAsync(record, replay, startedAt, ct);
+
+        if (result.ReplayFrameSet is { Frames.Count: > 0 } replayFrameSet && ShouldPersistReplayInput(result.RunId, disposition, record.Source))
+            record = await PersistReplayFrameSetAsync(record, replayFrameSet, startedAt, ct);
 
         if (!wantsPreview || result.PreviewJpeg is not { Length: > 0 } jpeg) return record;
 
@@ -549,6 +553,18 @@ public sealed partial class TraceabilityStore
         return File.Exists(path) ? path : null;
     }
 
+    public string? FindReplayFrameSetManifestPath(string runId)
+    {
+        using var db = _dbFactory.CreateDbContext();
+        var relative = db.RunTraces
+            .Where(x => x.RunId == runId && x.HasReplayFrameSet)
+            .Select(x => x.ReplayFrameSetRelativePath)
+            .FirstOrDefault();
+        if (string.IsNullOrWhiteSpace(relative)) return null;
+        var path = ArtifactPath(relative);
+        return File.Exists(path) ? path : null;
+    }
+
     public async Task<TraceStorageStatus> StorageStatusAsync(CancellationToken ct)
     {
         await using var db = await _dbFactory.CreateDbContextAsync(ct);
@@ -559,7 +575,8 @@ public sealed partial class TraceabilityStore
                 Total = g.Count(),
                 PreviewCount = g.Sum(x => x.HasPreview ? 1 : 0),
                 ReplayCount = g.Sum(x => x.HasReplayInput ? 1 : 0),
-                ArtifactBytes = g.Sum(x => x.PreviewBytes + x.ReplayBytes)
+                ReplayFrameSetCount = g.Sum(x => x.HasReplayFrameSet ? 1 : 0),
+                ArtifactBytes = g.Sum(x => x.PreviewBytes + x.ReplayBytes + x.ReplayFrameSetBytes)
             })
             .FirstOrDefaultAsync(ct);
         static long Size(string path) => File.Exists(path) ? new FileInfo(path).Length : 0;
@@ -568,6 +585,7 @@ public sealed partial class TraceabilityStore
         var schema = await _db.GetSchemaStatusAsync(ct);
         return new TraceStorageStatus(Path.GetFileName(_db.DatabasePath), databaseBytes, stats?.Total ?? 0,
             stats?.PreviewCount ?? 0, stats?.ReplayCount ?? 0, stats?.ArtifactBytes ?? 0,
-            _retention, capacity, schema, SnapshotSkippedPreviews, SnapshotSkippedReplays);
+            _retention, capacity, schema, SnapshotSkippedPreviews, SnapshotSkippedReplays,
+            ReplayFrameSetCount: stats?.ReplayFrameSetCount ?? 0);
     }
 }

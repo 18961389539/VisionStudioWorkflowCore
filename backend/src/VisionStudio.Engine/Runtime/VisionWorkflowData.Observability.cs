@@ -148,12 +148,40 @@ public sealed partial class VisionWorkflowData
         return null;
     }
 
+    public ReplayFrameSetArtifact? BuildReplayFrameSet()
+    {
+        var reports = SnapshotReports();
+        foreach (var report in reports)
+        {
+            if (!OutputsByNode.TryGetValue(report.NodeId, out var outputs)) continue;
+            if (!outputs.TryGetValue("frameSet", out var value) || value.Value is not IVisionFrameSet frameSet) continue;
+            var frames = new List<ReplayFrameSetFrameArtifact>(frameSet.Frames.Count);
+            var cameraOrder = new List<string>(frameSet.Frames.Count);
+            foreach (var (cameraId, info) in frameSet.Frames)
+            {
+                if (!frameSet.Images.TryGetValue(cameraId, out var image)) continue;
+                if (image.NativeImage is not Mat mat) continue;
+                Cv2.ImEncode(".png", mat, out var png);
+                cameraOrder.Add(cameraId);
+                frames.Add(new ReplayFrameSetFrameArtifact(
+                    png, info.CameraId, info.Sequence, info.HostTimestamp, info.DeviceTimestampNs,
+                    info.TriggerId, info.PixelFormat, mat.Cols, mat.Rows));
+            }
+            if (frames.Count == 0) continue;
+            return new ReplayFrameSetArtifact(
+                report.NodeId, frameSet.GroupId, frameSet.TimestampBasis, frameSet.TriggerSkewUs,
+                frameSet.WithinTolerance, cameraOrder, frames);
+        }
+        return null;
+    }
+
     public RunImageArtifacts CaptureArtifacts(string runId, string disposition, RunArtifactOptions options)
     {
         var reports = SnapshotReports();
         Mat? preview = null;
         Mat? replay = null;
         string? source = null;
+        RunFrameSetSource? frameSet = null;
         if (RunArtifactSampling.Include(runId, disposition, options.PreviewSampleEvery))
         {
             foreach (var report in reports.Reverse())
@@ -169,14 +197,40 @@ public sealed partial class VisionWorkflowData
                 replay = ImageForNode(report.NodeId);
                 if (replay is not null) { source = report.NodeId; break; }
             }
+            foreach (var report in reports)
+            {
+                frameSet = FrameSetForNode(report.NodeId);
+                if (frameSet is not null) break;
+            }
         }
-        return RunImageArtifacts.Capture(preview, replay, source, options.MaxRawBytes);
+        return RunImageArtifacts.Capture(preview, replay, source, options.MaxRawBytes, frameSet, options.MaxFrameSetRawBytes);
     }
 
     private Mat? ImageForNode(string id)
         => OutputsByNode.TryGetValue(id, out var outputs) && outputs.TryGetValue("image", out var value)
             && value.Type == VisionDataType.Image && value.Value is IVisionImage image
                 ? image.NativeImage as Mat : null;
+
+    private RunFrameSetSource? FrameSetForNode(string id)
+    {
+        if (!OutputsByNode.TryGetValue(id, out var outputs)) return null;
+        if (!outputs.TryGetValue("frameSet", out var value) || value.Value is not IVisionFrameSet frameSet) return null;
+        var cameraOrder = new List<string>(frameSet.Frames.Count);
+        var frames = new List<RunFrameSetFrameSource>(frameSet.Frames.Count);
+        foreach (var (cameraId, info) in frameSet.Frames)
+        {
+            if (!frameSet.Images.TryGetValue(cameraId, out var image)) return null;
+            if (image.NativeImage is not Mat mat) return null;
+            cameraOrder.Add(cameraId);
+            frames.Add(new RunFrameSetFrameSource(
+                info.CameraId, info.Sequence, info.HostTimestamp, info.DeviceTimestampNs,
+                info.TriggerId, info.PixelFormat, mat));
+        }
+        if (frames.Count == 0) return null;
+        return new RunFrameSetSource(
+            id, frameSet.GroupId, frameSet.TimestampBasis, frameSet.TriggerSkewUs,
+            frameSet.WithinTolerance, cameraOrder, frames);
+    }
 
     public VisionPreview? BuildPreview()
     {

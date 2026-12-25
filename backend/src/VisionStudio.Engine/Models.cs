@@ -122,6 +122,26 @@ public sealed record ReplayInputArtifact(
     int Width,
     int Height);
 
+public sealed record ReplayFrameSetFrameArtifact(
+    byte[] Png,
+    string CameraId,
+    long Sequence,
+    DateTimeOffset HostTimestamp,
+    long? DeviceTimestampNs,
+    long? TriggerId,
+    string PixelFormat,
+    int Width,
+    int Height);
+
+public sealed record ReplayFrameSetArtifact(
+    string SourceNodeId,
+    string GroupId,
+    string TimestampBasis,
+    double TriggerSkewUs,
+    bool WithinTolerance,
+    IReadOnlyList<string> CameraOrder,
+    IReadOnlyList<ReplayFrameSetFrameArtifact> Frames);
+
 /// <summary>
 /// One image output port captured while a run executes (interactive debugging support).
 /// Encoded at capture time because live Mats are disposed with the run data; masks are kept lossless.
@@ -150,7 +170,8 @@ public sealed record WorkflowRunResult(
     string? HaltReason = null,
     string? QualityDisposition = null,
     IReadOnlyList<ControlFlowDecision>? ControlFlowDecisions = null,
-    ReplayInputArtifact? ReplayInput = null)
+    ReplayInputArtifact? ReplayInput = null,
+    ReplayFrameSetArtifact? ReplayFrameSet = null)
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public RunImageArtifacts? DeferredArtifacts { get; init; }

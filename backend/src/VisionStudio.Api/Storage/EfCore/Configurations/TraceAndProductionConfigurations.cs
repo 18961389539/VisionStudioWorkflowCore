@@ -32,6 +32,10 @@ internal sealed class RunTraceConfiguration : IEntityTypeConfiguration<RunTraceE
         b.Property(x => x.ReplayRelativePath).HasColumnName("replay_relative_path");
         b.Property(x => x.ReplayBytes).HasColumnName("replay_bytes").HasDefaultValue(0L);
         b.Property(x => x.ReplaySourceNodeId).HasColumnName("replay_source_node_id");
+        b.Property(x => x.HasReplayFrameSet).HasColumnName("has_replay_frameset").HasConversion<int>().HasDefaultValue(false);
+        b.Property(x => x.ReplayFrameSetRelativePath).HasColumnName("replay_frameset_relative_path");
+        b.Property(x => x.ReplayFrameSetBytes).HasColumnName("replay_frameset_bytes").HasDefaultValue(0L);
+        b.Property(x => x.ReplayFrameSetSourceNodeId).HasColumnName("replay_frameset_source_node_id");
         b.Property(x => x.Error).HasColumnName("error");
         b.Property(x => x.Note).HasColumnName("note");
         b.Property(x => x.NodeReportsJson).HasColumnName("node_reports_json");

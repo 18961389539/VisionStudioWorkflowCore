@@ -138,7 +138,9 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
       {!context ? <Alert type="info" showIcon title="正在加载回放上下文…" /> : <>
         <Alert
           type={context.replayable ? 'success' : 'warning'} showIcon
-          title={context.replayable ? `回放已就绪 · 输入${context.hasReplayInput ? '已保存' : '非必需'}` : '此追溯记录无法离线回放'}
+          title={context.replayable
+            ? `回放已就绪 · 输入${context.hasReplayFrameSet ? '（同步帧组已保存）' : context.hasReplayInput ? '已保存' : '非必需'}`
+            : '此追溯记录无法离线回放'}
           description={context.blockReason ?? context.executionModel}
           style={{ marginBottom: 12 }}
         />

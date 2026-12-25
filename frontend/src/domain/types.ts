@@ -423,6 +423,8 @@ export type RunTraceRecord = {
   hasPreview: boolean;
   hasReplayInput: boolean;
   replaySourceNodeId?: string | null;
+  hasReplayFrameSet?: boolean;
+  replayFrameSetSourceNodeId?: string | null;
   error?: string | null;
   errorCode?: string | null;
   note?: string | null;
@@ -512,6 +514,7 @@ export type OfflineReplayContext = {
   replayable: boolean;
   blockReason?: string | null;
   hasReplayInput: boolean;
+  hasReplayFrameSet: boolean;
   replaySourceNodeId?: string | null;
   orderedNodeIds: string[];
   executionModel: string;

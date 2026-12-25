@@ -65,6 +65,7 @@ public static partial class BuiltInNodeCatalog
                 new("skewMs", VisionDataType.Double),
                 new("groupId", VisionDataType.String),
                 new("diagnostics", VisionDataType.String), new("warningCount", VisionDataType.Integer), new("attemptCount", VisionDataType.Integer),
+                new("replay", VisionDataType.Boolean),
                 Next
             ],
             [
@@ -76,7 +77,9 @@ public static partial class BuiltInNodeCatalog
                 new("minCameraCount", "Minimum Cameras", "number", 1, 1, 64, 1, Group: "Synchronization", Description: "Partial captures below this count fail instead of returning a thin FrameSet."),
                 new("maxSkewUs", "Max Skew (us, 0=off)", "number", 0, 0, 100000000, 10, Group: "Synchronization", Description: "Fail when the measured trigger skew exceeds this many microseconds; 0 disables this explicit gate (requireWithinTolerance uses the service tolerance)."),
                 new("requireGroupedTrigger", "Require Grouped Trigger", "boolean", true, Group: "Synchronization", Description: "Require every member to expose the same non-null triggerId when any member provides one; inconsistent groups are recaptured."),
-                new("captureAttempts", "Capture Attempts", "number", 3, 1, 10, 1, Group: "Synchronization", Description: "Maximum attempts when duplicate frame storage or triggerId grouping is inconsistent.")
+                new("captureAttempts", "Capture Attempts", "number", 3, 1, 10, 1, Group: "Synchronization", Description: "Maximum attempts when duplicate frame storage or triggerId grouping is inconsistent."),
+                new("__replayFrameSetManifestPath", "Replay FrameSet Manifest Path", "text", null, Group: "Offline Replay", Internal: true,
+                    Description: "Host-injected offline replay manifest path for synchronized FrameSet capture. Authorization is enforced by the host replay resolver; workflow documents cannot enable it.")
             ,
 
 

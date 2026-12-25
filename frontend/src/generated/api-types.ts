@@ -19650,6 +19650,8 @@ export interface components {
             hasPreview: boolean;
             hasReplayInput: boolean;
             replaySourceNodeId: null | string;
+            hasReplayFrameSet?: boolean;
+            replayFrameSetSourceNodeId?: null | string;
             error: null | string;
             note: null | string;
             nodeReports: components["schemas"]["NodeRunReport"][];

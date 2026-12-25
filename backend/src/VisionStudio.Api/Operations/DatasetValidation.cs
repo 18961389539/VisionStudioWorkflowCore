@@ -141,7 +141,8 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
             if (row.SourceKind == "TRACE")
             {
                 var trace = await traces.GetAsync(row.SourceRef, ct);
-                items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", trace?.HasReplayInput ?? false, defectAnnotations));
+                var replayReady = trace is not null && (trace.HasReplayInput || trace.HasReplayFrameSet);
+                items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", replayReady, defectAnnotations));
             }
             else
             {
@@ -184,9 +185,12 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
             if (kind == "TRACE")
             {
                 var trace = await traces.GetAsync(sourceRef, ct) ?? throw new ApiNotFoundException($"Trace '{sourceRef}' was not found.");
-                if (!trace.HasReplayInput) throw new ApiConflictException($"Trace '{sourceRef}' has no persisted replay input.");
                 var workflow = await traces.GetWorkflowSnapshotAsync(sourceRef, ct) ?? throw new ApiConflictException($"Trace '{sourceRef}' has no workflow snapshot.");
-                if (workflow.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture))) throw new ApiConflictException("Synchronized FrameSet traces are not supported by V0.48 batch validation.");
+                var requiresFrameSet = workflow.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture));
+                if (requiresFrameSet && !trace.HasReplayFrameSet)
+                    throw new ApiConflictException($"Trace '{sourceRef}' has no persisted synchronized FrameSet replay manifest.");
+                if (!requiresFrameSet && !trace.HasReplayInput)
+                    throw new ApiConflictException($"Trace '{sourceRef}' has no persisted replay input.");
                 var itemTopology = TopologyHash(workflow);
                 if (topology is null) topology = itemTopology;
                 if (!string.Equals(topology, itemTopology, StringComparison.OrdinalIgnoreCase)) throw new ApiConflictException($"Trace '{sourceRef}' has a different workflow topology from this dataset.");
@@ -541,9 +545,10 @@ public sealed class DatasetValidationService(DatasetValidationStore store, Trace
             candidate = await traces.GetWorkflowSnapshotAsync(sourceWorkflowRunId, ct)
                 ?? throw new ApiNotFoundException($"Workflow source trace '{sourceWorkflowRunId}' was not found. Supply an explicit candidate Workflow for a Media-only dataset.");
         }
-        if (candidate.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture))) throw new ApiConflictException("V0.48 does not batch-validate synchronized FrameSet workflows yet.");
-        if (dataset.Items.Any(x => x.SourceKind == "MEDIA") && candidate.Nodes.Count(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.ImageAcquire)) != 1)
-            throw new ApiConflictException("A Dataset containing Media Library images requires exactly one image.acquire node in the candidate workflow.");
+        if (dataset.Items.Any(x => x.SourceKind == "MEDIA") &&
+            (candidate.Nodes.Count(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.ImageAcquire)) != 1 ||
+             candidate.Nodes.Any(x => BuiltInNodeTypes.Is(x, BuiltInNodeTypes.CameraSyncCapture))))
+            throw new ApiConflictException("A Dataset containing Media Library images requires a single-image candidate workflow with exactly one image.acquire node.");
         var topology = DatasetValidationStore.TopologyHash(candidate);
         await store.EnsureTopologyAsync(datasetId, topology, ct);
         dataset = await store.GetDatasetAsync(datasetId, ct);
