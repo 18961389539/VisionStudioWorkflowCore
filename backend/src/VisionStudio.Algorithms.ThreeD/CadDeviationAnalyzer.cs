@@ -29,6 +29,22 @@ public sealed record SurfaceHeatmapPayload(
     int SampledPointCount,
     IReadOnlyList<HeatmapVertex3D> Points);
 
+public sealed record HeightMapPayload(
+    string GenerationMethod,
+    string VoidFillMethod,
+    string Unit,
+    int GridWidth,
+    int GridHeight,
+    double GridResolution,
+    double OriginX,
+    double OriginY,
+    double MinValue,
+    double MaxValue,
+    int ValidCellCount,
+    int TotalCellCount,
+    double ValidCellRatio,
+    double?[] GridValues);
+
 public sealed record CadDeviationResult(
     int SampleCount,
     double MaxDeviation,
@@ -46,7 +62,8 @@ public sealed record CadDeviationResult(
     double PassRate,
     bool Passed,
     IReadOnlyList<DeviationAnomalyRegion> AnomalyRegions,
-    SurfaceHeatmapPayload Heatmap);
+    SurfaceHeatmapPayload Heatmap,
+    [property: System.Text.Json.Serialization.JsonIgnore] IReadOnlyList<double>? SignedDeviations = null);
 
 public static class CadDeviationAnalyzer
 {
@@ -213,7 +230,8 @@ public static class CadDeviationAnalyzer
             PassRate: passRate,
             Passed: passed,
             AnomalyRegions: anomalyRegions,
-            Heatmap: heatmap);
+            Heatmap: heatmap,
+            SignedDeviations: signedDistances);
     }
 
     private static List<DeviationAnomalyRegion> ClusterAnomalies(
@@ -321,4 +339,201 @@ public static class CadDeviationAnalyzer
     private static CadDeviationResult EmptyResult(double tolerance, string colorScale) =>
         new(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, tolerance, 0, 0, 0, false, [],
             new SurfaceHeatmapPayload(colorScale, -tolerance, tolerance, tolerance, 0, 0, []));
+
+    public static HeightMapPayload BuildHeightMap(
+        PointCloud3D cloud,
+        string generationMethod = "cadNormalDeviation",
+        double gridResolution = 0.0,
+        string voidFillMethod = "none",
+        string unit = "mm",
+        IReadOnlyList<double>? signedDeviations = null)
+    {
+        var method = string.IsNullOrWhiteSpace(generationMethod) ? "cadNormalDeviation" : generationMethod.Trim();
+        var fill = string.IsNullOrWhiteSpace(voidFillMethod) ? "none" : voidFillMethod.Trim();
+        if (cloud is null || cloud.IsEmpty)
+        {
+            return new HeightMapPayload(method, fill, unit, 0, 0, gridResolution, 0, 0, 0, 0, 0, 0, 0, []);
+        }
+
+        var pts = cloud.Points;
+        var n = pts.Count;
+        var values = new double[n];
+
+        if (method.Equals("orthographicZ", StringComparison.OrdinalIgnoreCase))
+        {
+            for (var i = 0; i < n; i++) values[i] = pts[i].Z;
+        }
+        else if (method.Equals("planeFitRelative", StringComparison.OrdinalIgnoreCase))
+        {
+            var (a, b, c) = FitPlaneZ(pts);
+            for (var i = 0; i < n; i++) values[i] = pts[i].Z - (a * pts[i].X + b * pts[i].Y + c);
+        }
+        else
+        {
+            if (signedDeviations is not null && signedDeviations.Count == n)
+            {
+                for (var i = 0; i < n; i++) values[i] = signedDeviations[i];
+            }
+            else
+            {
+                for (var i = 0; i < n; i++) values[i] = pts[i].Z;
+            }
+        }
+
+        var bounds = cloud.Bounds;
+        var spanX = Math.Max(1e-6, bounds.Max.X - bounds.Min.X);
+        var spanY = Math.Max(1e-6, bounds.Max.Y - bounds.Min.Y);
+        var res = gridResolution > 1e-9
+            ? gridResolution
+            : Math.Max(spanX, spanY) / 32.0;
+        if (res < 1e-6) res = 1e-6;
+
+        var width = Math.Clamp((int)Math.Ceiling(spanX / res) + 1, 1, 128);
+        var height = Math.Clamp((int)Math.Ceiling(spanY / res) + 1, 1, 128);
+        res = Math.Max(res, Math.Max(spanX / 127.0, spanY / 127.0));
+
+        var sums = new double[width * height];
+        var counts = new int[width * height];
+        for (var i = 0; i < n; i++)
+        {
+            var gx = Math.Clamp((int)Math.Floor((pts[i].X - bounds.Min.X) / res), 0, width - 1);
+            var gy = Math.Clamp((int)Math.Floor((pts[i].Y - bounds.Min.Y) / res), 0, height - 1);
+            var cell = gy * width + gx;
+            sums[cell] += values[i];
+            counts[cell]++;
+        }
+
+        var grid = new double?[width * height];
+        var populated = new List<(int X, int Y, double Val)>();
+        for (var y = 0; y < height; y++)
+        {
+            for (var x = 0; x < width; x++)
+            {
+                var idx = y * width + x;
+                if (counts[idx] > 0)
+                {
+                    var v = sums[idx] / counts[idx];
+                    grid[idx] = v;
+                    populated.Add((x, y, v));
+                }
+            }
+        }
+
+        if (populated.Count > 0 && !fill.Equals("none", StringComparison.OrdinalIgnoreCase))
+        {
+            var useIdw = fill.Equals("idw", StringComparison.OrdinalIgnoreCase);
+            for (var y = 0; y < height; y++)
+            {
+                for (var x = 0; x < width; x++)
+                {
+                    var idx = y * width + x;
+                    if (grid[idx].HasValue) continue;
+
+                    if (useIdw)
+                    {
+                        double wSum = 0;
+                        double vSum = 0;
+                        foreach (var p in populated)
+                        {
+                            var d2 = (p.X - x) * (p.X - x) + (p.Y - y) * (p.Y - y);
+                            if (d2 > 64) continue;
+                            var w = 1.0 / d2;
+                            wSum += w;
+                            vSum += w * p.Val;
+                        }
+                        if (wSum > 0) grid[idx] = vSum / wSum;
+                    }
+                    else
+                    {
+                        double bestD2 = double.MaxValue;
+                        double? bestVal = null;
+                        foreach (var p in populated)
+                        {
+                            var d2 = (p.X - x) * (p.X - x) + (p.Y - y) * (p.Y - y);
+                            if (d2 < bestD2)
+                            {
+                                bestD2 = d2;
+                                bestVal = p.Val;
+                            }
+                        }
+                        if (bestVal.HasValue && bestD2 <= 64) grid[idx] = bestVal.Value;
+                    }
+                }
+            }
+        }
+
+        var validCells = 0;
+        var minVal = double.PositiveInfinity;
+        var maxVal = double.NegativeInfinity;
+        for (var i = 0; i < grid.Length; i++)
+        {
+            if (grid[i] is { } v)
+            {
+                validCells++;
+                if (v < minVal) minVal = v;
+                if (v > maxVal) maxVal = v;
+            }
+        }
+        if (validCells == 0)
+        {
+            minVal = 0;
+            maxVal = 0;
+        }
+
+        return new HeightMapPayload(
+            GenerationMethod: method,
+            VoidFillMethod: fill,
+            Unit: unit,
+            GridWidth: width,
+            GridHeight: height,
+            GridResolution: res,
+            OriginX: bounds.Min.X,
+            OriginY: bounds.Min.Y,
+            MinValue: minVal,
+            MaxValue: maxVal,
+            ValidCellCount: validCells,
+            TotalCellCount: grid.Length,
+            ValidCellRatio: grid.Length > 0 ? Math.Round((double)validCells / grid.Length, 4) : 0,
+            GridValues: grid);
+    }
+
+    private static (double A, double B, double C) FitPlaneZ(IReadOnlyList<Vec3d> pts)
+    {
+        var n = pts.Count;
+        if (n < 3) return (0, 0, n > 0 ? pts.Average(p => p.Z) : 0);
+
+        double sxx = 0, sxy = 0, sx = 0, syy = 0, sy = 0, sxz = 0, syz = 0, sz = 0;
+        for (var i = 0; i < n; i++)
+        {
+            var p = pts[i];
+            sxx += p.X * p.X;
+            sxy += p.X * p.Y;
+            sx += p.X;
+            syy += p.Y * p.Y;
+            sy += p.Y;
+            sxz += p.X * p.Z;
+            syz += p.Y * p.Z;
+            sz += p.Z;
+        }
+
+        // Solve 3x3 system via Cramer's rule
+        double[,] m =
+        {
+            { sxx, sxy, sx },
+            { sxy, syy, sy },
+            { sx, sy, n }
+        };
+        var det = Det3(m);
+        if (Math.Abs(det) < 1e-12) return (0, 0, sz / n);
+
+        double[,] ma = { { sxz, sxy, sx }, { syz, syy, sy }, { sz, sy, n } };
+        double[,] mb = { { sxx, sxz, sx }, { sxy, syz, sy }, { sx, sz, n } };
+        double[,] mc = { { sxx, sxy, sxz }, { sxy, syy, syz }, { sx, sy, sz } };
+        return (Det3(ma) / det, Det3(mb) / det, Det3(mc) / det);
+    }
+
+    private static double Det3(double[,] m) =>
+        m[0, 0] * (m[1, 1] * m[2, 2] - m[1, 2] * m[2, 1]) -
+        m[0, 1] * (m[1, 0] * m[2, 2] - m[1, 2] * m[2, 0]) +
+        m[0, 2] * (m[1, 0] * m[2, 1] - m[1, 1] * m[2, 0]);
 }

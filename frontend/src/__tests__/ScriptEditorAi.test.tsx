@@ -67,7 +67,7 @@ describe('ScriptEditor AI assistant integration', () => {
 
     const onChange = vi.fn();
     render(
-      <I18nProvider initialLang="zh">
+      <I18nProvider>
         <ThemeProvider>
           <ScriptEditor
             value="Output.Number = 1;"
@@ -132,7 +132,7 @@ describe('ScriptEditor AI assistant integration', () => {
 
     const onChange = vi.fn();
     render(
-      <I18nProvider initialLang="zh">
+      <I18nProvider>
         <ThemeProvider>
           <ScriptEditor
             value="Output.Number = 42"
@@ -188,7 +188,7 @@ describe('ScriptEditor AI assistant integration', () => {
     }));
 
     render(
-      <I18nProvider initialLang="zh">
+      <I18nProvider>
         <ThemeProvider>
           <ScriptEditor
             value="System.Threading.Thread.Sleep(100);"

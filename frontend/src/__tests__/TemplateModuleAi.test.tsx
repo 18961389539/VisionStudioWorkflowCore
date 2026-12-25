@@ -130,6 +130,7 @@ describe('Template & Module AI recommendation UI', () => {
     const prepareWorkflowChange = vi.fn(() => ({
       apply: vi.fn(async () => true),
       cancel: vi.fn(),
+      isCurrent: vi.fn(() => true),
       isSameDocument: vi.fn(() => true)
     }));
 

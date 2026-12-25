@@ -25,6 +25,11 @@ export const optionLabelsInference: Record<string, Record<string, Record<string,
       "probability": "选项：Probabilities",
       "logits": "选项：Logits / scores",
     },
+    "activation": {
+      "none": "无",
+      "sigmoid": "Sigmoid 激活",
+      "softmax": "Softmax 归一化",
+    },
   },
   "inference.detection": {
     "coordinates": {
@@ -102,6 +107,10 @@ export const optionLabelsInference: Record<string, Record<string, Record<string,
     },
   },
   'inference.obb': {
+    'activation': {
+      'none': '无',
+      'sigmoid': 'Sigmoid 激活',
+    },
     'coordinates': {
       'normalized': '归一化 0–1',
       'pixels': '输入像素',

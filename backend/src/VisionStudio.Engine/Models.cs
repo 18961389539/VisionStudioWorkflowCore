@@ -61,7 +61,37 @@ public sealed record BreakpointCondition(
     string NodeId,
     string Field,
     string Operator,
-    string Value);
+    string Value)
+{
+    private static readonly string[] SupportedOperators = ["!=", ">=", "<=", "==", ">", "<", "=", "contains"];
+
+    public static bool TryParseExpression(string expression, out BreakpointCondition? condition, string defaultNodeId = "*")
+    {
+        condition = null;
+        if (string.IsNullOrWhiteSpace(expression)) return false;
+        var text = expression.Trim();
+        foreach (var op in SupportedOperators)
+        {
+            var idx = op == "contains"
+                ? text.IndexOf(" contains ", StringComparison.OrdinalIgnoreCase)
+                : text.IndexOf(op, StringComparison.Ordinal);
+            if (idx <= 0) continue;
+
+            var field = text[..idx].Trim();
+            var valueOffset = op == "contains" ? idx + " contains ".Length : idx + op.Length;
+            var value = text[valueOffset..].Trim().Trim('"', '\'');
+            if (string.IsNullOrEmpty(field) || string.IsNullOrEmpty(value)) return false;
+
+            var targetNodeId = defaultNodeId;
+            if (string.Equals(field, "nodeId", StringComparison.OrdinalIgnoreCase) && (op == "==" || op == "="))
+                targetNodeId = value;
+
+            condition = new BreakpointCondition(targetNodeId, field, op == "=" ? "==" : op, value);
+            return true;
+        }
+        return false;
+    }
+}
 
 public sealed record VisionRunOptions(
     DebugRunMode Mode = DebugRunMode.Full,
@@ -79,6 +109,10 @@ public sealed record VisionRunOptions(
     /// <summary>可选的节点中间结果与诊断缓存（用于调试/调参预览时跳过未受影响的上游节点）。</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public NodeIntermediateCache? IntermediateCache { get; init; }
+
+    /// <summary>可选的跨运行缓存上下文（节点/标定/模型/后端版本与运行环境）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public NodeCacheContext? CacheContext { get; init; }
     /// <summary>
     /// Whether an inline run encodes the full-resolution PNG replay input. Preview-only runs
     /// (tuning previews, dataset validation, plugin benchmarks) turn this off. Editor ad-hoc/debug

@@ -15,6 +15,7 @@ public sealed partial class VisionWorkflowData
     private IReadOnlyList<BreakpointCondition> _conditionalBreakpoints = [];
     private string? _explicitSingleNodeId;
     public NodeIntermediateCache? IntermediateCache { get; private set; }
+    public NodeCacheContext? CacheContext { get; private set; }
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _nodeCacheKeys =
         new(StringComparer.OrdinalIgnoreCase);
     public bool Halted { get; private set; }
@@ -42,6 +43,7 @@ public sealed partial class VisionWorkflowData
             ? options.ConditionalBreakpoints
             : [];
         IntermediateCache = options.IntermediateCache;
+        CacheContext = options.CacheContext;
         _nodeCacheKeys.Clear();
         ReportStartReached = DebugMode is not (DebugRunMode.RunFromNode or DebugRunMode.RunNode);
         CaptureNodeImages = options.CaptureNodeImages;
@@ -253,9 +255,26 @@ public sealed partial class VisionWorkflowData
             return false;
         }
 
+        if (string.Equals(trimmed, "nodeId", StringComparison.OrdinalIgnoreCase))
+        {
+            value = node.Id;
+            return true;
+        }
+        if (string.Equals(trimmed, "nodeType", StringComparison.OrdinalIgnoreCase))
+        {
+            value = node.Type;
+            return true;
+        }
+        if (string.Equals(trimmed, "output", StringComparison.OrdinalIgnoreCase))
+        {
+            return summary.TryGetValue("disposition", out value) || summary.TryGetValue("output", out value);
+        }
+
         var summaryKey = trimmed.StartsWith("summary.", StringComparison.OrdinalIgnoreCase)
             ? trimmed["summary.".Length..]
-            : trimmed;
+            : trimmed.StartsWith("result.", StringComparison.OrdinalIgnoreCase)
+                ? trimmed["result.".Length..]
+                : trimmed;
         return summary.TryGetValue(summaryKey, out value);
     }
 

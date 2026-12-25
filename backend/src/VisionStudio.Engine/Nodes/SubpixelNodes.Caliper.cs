@@ -72,6 +72,7 @@ var sourceImage = context.RequireImage("image");
         var confidenceLevel = SubpixelEdgeCore.RequireFiniteParameter(node, "confidenceLevel", 0.95);
         if (confidenceLevel is <= 0 or >= 1)
             throw new InvalidOperationException("measure.caliperLine confidenceLevel must be within (0, 1).");
+        var cal = CaliperCalibrationContext.Resolve(context, node, Type);
         var roi = ContourNodesHelper.ResolveRoi(context, node);
 
         Mat? mask = null;
@@ -95,6 +96,14 @@ var sourceImage = context.RequireImage("image");
                 var stationAssessments = new List<SubpixelEdgeRefinement.EdgeAssessment>(caliperCount);
                 var glareStations = 0;
                 var maxSaturatedRatio = 0d;
+                var exposureAnomalyStations = 0;
+                var severeExposureStations = 0;
+                var underexposureStations = 0;
+                var overexposureStations = 0;
+                var exposureAnomalyReason = "ok";
+                var worstExposureRank = 0;
+                var blurCompensatedStations = 0;
+                var totalCandidates = 0;
                 var risingVotes = 0;
                 var fallingVotes = 0;
                 var polarityConfSum = 0d;
@@ -139,6 +148,22 @@ var sourceImage = context.RequireImage("image");
                         X: profileStart.X, Y: profileStart.Y, X2: profileEnd.X, Y2: profileEnd.Y,
                         Stroke: "#91d5ff", StrokeWidth: 0.8));
                     var rawProfile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var lineSpacing, cancellationToken);
+                    var exposure = SubpixelEdgeRefinement.AnalyzeLocalExposure(rawProfile);
+                    if (exposure.HasExposureAnomaly)
+                    {
+                        exposureAnomalyStations++;
+                        if (exposure.SevereExposureAnomaly) severeExposureStations++;
+                        if (exposure.HasUnderexposure) underexposureStations++;
+                        if (exposure.HasOverexposure) overexposureStations++;
+                        var rank = (exposure.SevereExposureAnomaly ? 10 : 0)
+                            + (exposure.AnomalyReason == "over-and-underexposed" ? 4
+                                : exposure.AnomalyReason is "overexposed-glare" or "underexposed-dark" ? 3 : 1);
+                        if (rank > worstExposureRank)
+                        {
+                            worstExposureRank = rank;
+                            exposureAnomalyReason = exposure.AnomalyReason;
+                        }
+                    }
                     var glare = suppressGlare
                         ? SubpixelEdgeRefinement.SuppressGlare(rawProfile)
                         : new SubpixelEdgeRefinement.GlareAnalysisResult(rawProfile, false, false, 0, 0, new bool[rawProfile.Length]);
@@ -152,6 +177,7 @@ var sourceImage = context.RequireImage("image");
 
                     var stationCandidates = new List<CaliperEdgeCandidate>();
                     var edge = SubpixelEdgeCore.FindEdge(profile, lineSpacing, effectivePol, minContrast, direction, refine, sigma, cancellationToken, stationCandidates);
+                    totalCandidates += stationCandidates.Count;
                     if (!edge.Found)
                     {
                         failures++;
@@ -164,11 +190,14 @@ var sourceImage = context.RequireImage("image");
                     {
                         var blurComp = SubpixelEdgeRefinement.CompensateBlur(profile, edge.Position / lineSpacing, lineSpacing);
                         if (blurComp.Compensated)
+                        {
                             edge = edge with { Position = blurComp.CompensatedPositionIndex * lineSpacing };
+                            blurCompensatedStations++;
+                        }
                     }
                     var stationAssess = SubpixelEdgeRefinement.AssessEdge(
                         rawProfile, edge.Position / lineSpacing, edge.Strength, lineSpacing,
-                        edge.FitError, glare: glare, minContrast: minContrast);
+                        edge.FitError, glare: glare, minContrast: minContrast, exposure: exposure);
                     stationAssessments.Add(stationAssess);
                     points.Add(SubpixelEdgeCore.Locate(profileStart, profileEnd, edge.Position));
                     pointStations.Add(i);
@@ -201,6 +230,10 @@ var sourceImage = context.RequireImage("image");
                 var found = geometryFound && axialCoverageOk;
                 var reportedSearchLine = baseIntersects ? new VisionLine2D(start, end) : search;
 
+                var convertedFitSpan = found && fit is not null
+                    ? cal.MeasureDistance(fit.Line.Start, fit.Line.End)
+                    : cal.ConvertLength(fitSpan);
+                var convertedLineSpan = convertedFitSpan + cal.ConvertLength(2 * extrapolatePx);
                 var outputs = new Dictionary<string, VisionValue>
                 {
                     ["image"] = VisionValue.Image(sourceImage.CloneOwned()),
@@ -214,8 +247,8 @@ var sourceImage = context.RequireImage("image");
                     ["minAxialCoverageRatio"] = VisionValue.Double(minAxialCoverageRatio),
                     // 拟合线只覆盖保留点的投影范围：把请求跨度和实际跨度分开，避免下游把外推段当真实量测。
                     ["requestedSpan"] = VisionValue.Double(span),
-                    ["fitSpan"] = VisionValue.Double(fitSpan),
-                    ["lineSpan"] = VisionValue.Double(lineSpan),
+                    ["fitSpan"] = VisionValue.Double(found ? convertedFitSpan : fitSpan),
+                    ["lineSpan"] = VisionValue.Double(found ? convertedLineSpan : lineSpan),
                     ["extrapolatePx"] = VisionValue.Double(extrapolatePx),
                     ["caliperDiagnosticsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(stationDiagnostics)),
                     ["caliperDiagnosticsTruncated"] = VisionValue.Boolean(caliperCount > stationDiagnostics.Count),
@@ -230,7 +263,8 @@ var sourceImage = context.RequireImage("image");
                     var usedStrengths = fit.UsedIndices.Select(index => strengths[index]).ToArray();
                     // Keep the computed fit-quality metric available for downstream diagnostics
                     // even when the acceptance gate rejects the geometry.
-                    outputs["fitError"] = VisionValue.Double(fit.Error);
+                    var reportedFitError = found ? cal.ConvertLength(fit.Error) : fit.Error;
+                    outputs["fitError"] = VisionValue.Double(reportedFitError);
                     outputs["allRms"] = VisionValue.Double(allRms!.Value);
                     outputs["allMaxResidual"] = VisionValue.Double(allMax!.Value);
                     outputs["robustRms"] = VisionValue.Double(fit.Error);
@@ -238,6 +272,7 @@ var sourceImage = context.RequireImage("image");
                     outputs["ignoredStationsJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(fit.IgnoredIndices.Select(index => pointStations[index])));
                     if (found)
                     {
+                        outputs["value"] = VisionValue.Double(convertedLineSpan);
                         outputs["point"] = VisionValue.Point(fit.Point);
                         outputs["line"] = VisionValue.Line(fit.Line);
                         outputs["strength"] = VisionValue.Double(usedStrengths.Average());
@@ -292,6 +327,7 @@ var sourceImage = context.RequireImage("image");
                     ? fit.UsedIndices.Select(idx => stationAssessments[idx]).ToArray()
                     : stationAssessments.ToArray();
                 var meanEdgeQuality = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.QualityScore) : 0.0;
+                var minEdgeQuality = usedAssessments.Length > 0 ? usedAssessments.Min(a => a.QualityScore) : 0.0;
                 var meanConfidence = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.Confidence) : 0.0;
                 var meanBlurSigma = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.BlurSigma) : 0.0;
                 var glareContaminatedCount = usedAssessments.Count(a => a.GlareContaminated);
@@ -304,65 +340,104 @@ var sourceImage = context.RequireImage("image");
                 var lineQualityScore = found
                     ? Math.Clamp(meanEdgeQuality * Math.Clamp(inlierRatio, 0.2, 1.0), 0, 1)
                     : 0.0;
+                var edgeStrengthScore = found && usedAssessments.Length > 0
+                    ? Math.Clamp(minEdgeQuality, 0, 1)
+                    : 0.0;
+                var candidateCountOut = totalCandidates > 0 ? totalCandidates : points.Count;
+                var selectedCandidateOut = found && fit is not null && fit.UsedIndices.Length > 0
+                    ? pointStations[fit.UsedIndices.MaxBy(idx => Math.Abs(strengths[idx]))] + 1
+                    : 0;
 
                 string lineFailureCategory;
+                string lineFailureReason;
                 if (!found)
                 {
                     if (glareStations > 0 && maxSaturatedRatio >= 0.25)
+                    {
                         lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+                        lineFailureReason = "overexposed-glare";
+                    }
+                    else if (severeExposureStations > 0 && underexposureStations > overexposureStations)
+                    {
+                        lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.UnderexposedDark;
+                        lineFailureReason = "underexposed-dark";
+                    }
                     else if (fitErrorExceedsLimit || (fit is not null && fit.IgnoredIndices.Length > maxFitOutliers))
+                    {
                         lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.FitOutlierExceeded;
+                        lineFailureReason = fitErrorExceedsLimit ? "fit-error-exceeded" : reason;
+                    }
                     else if (points.Count > 0 && (points.Count < minValidCalipers || !axialCoverageOk || points.Count < 3 || (fit is not null && fit.UsedIndices.Length < minValidCalipers)))
+                    {
                         lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.InsufficientValidCalipers;
+                        lineFailureReason = "insufficient-valid-calipers";
+                    }
                     else
+                    {
                         lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                        lineFailureReason = reason;
+                    }
                 }
                 else if (glareContaminatedCount > usedAssessments.Length / 2)
                 {
                     lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+                    lineFailureReason = lineFailureCategory;
                 }
                 else if (blurExcessiveCount > usedAssessments.Length / 2)
                 {
                     lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive;
+                    lineFailureReason = lineFailureCategory;
                 }
                 else if (lowContrastCount > usedAssessments.Length / 2 || lineQualityScore < 0.45 || lineConfidence < 0.50)
                 {
                     lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast;
+                    lineFailureReason = lineFailureCategory;
                 }
                 else
                 {
                     lineFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.None;
+                    lineFailureReason = "ok";
                 }
 
                 var qualityPassed = found && lineFailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.None;
-                var requiresManualReview = !qualityPassed;
+                var requiresManualReview = !found || !qualityPassed;
                 var detectedLinePolarity = risingVotes == 0 && fallingVotes == 0
                     ? "none"
                     : risingVotes >= fallingVotes ? "rising" : "falling";
                 var linePolarityConf = polarityVoteCount > 0 ? polarityConfSum / polarityVoteCount : 0.0;
 
+                if (!found)
+                    outputs.Remove("value");
                 outputs["edgeQuality"] = VisionValue.Double(lineQualityScore);
+                outputs["edgeStrength"] = VisionValue.Double(edgeStrengthScore);
                 outputs["qualityScore"] = VisionValue.Double(lineQualityScore);
                 outputs["confidence"] = VisionValue.Double(lineConfidence);
                 outputs["qualityPassed"] = VisionValue.Boolean(qualityPassed);
                 outputs["requiresManualReview"] = VisionValue.Boolean(requiresManualReview);
                 outputs["failureCategory"] = VisionValue.String(lineFailureCategory);
-                outputs["failureReason"] = VisionValue.String(found && !qualityPassed ? lineFailureCategory : reason);
+                outputs["failureReason"] = VisionValue.String(lineFailureReason);
                 outputs["verdict"] = VisionValue.String(qualityPassed ? "Pass" : (found ? "Uncertain" : "Skipped"));
                 outputs["detectedPolarity"] = VisionValue.String(detectedLinePolarity);
                 outputs["polarityConfidence"] = VisionValue.Double(linePolarityConf);
                 outputs["glareDetected"] = VisionValue.Boolean(glareStations > 0);
+                outputs["exposureAnomalyDetected"] = VisionValue.Boolean(exposureAnomalyStations > 0);
+                outputs["exposureAnomalyStations"] = VisionValue.Integer(exposureAnomalyStations);
+                outputs["exposureAnomalyReason"] = VisionValue.String(exposureAnomalyReason);
+                outputs["blurCompensated"] = VisionValue.Boolean(blurCompensatedStations > 0);
                 outputs["blurSigma"] = VisionValue.Double(meanBlurSigma);
+                outputs["candidateCount"] = VisionValue.Integer(candidateCountOut);
+                outputs["selectedCandidate"] = VisionValue.Integer(selectedCandidateOut);
 
                 double? lineUncertainty = null;
                 double? lineCiLow = null;
                 double? lineCiHigh = null;
                 if (found && usedAssessments.Length > 0)
                 {
-                    var u = Math.Sqrt(usedAssessments.Sum(a => a.PositionUncertaintyPx * a.PositionUncertaintyPx) / usedAssessments.Length
+                    var uPx = Math.Sqrt(usedAssessments.Sum(a => a.PositionUncertaintyPx * a.PositionUncertaintyPx) / usedAssessments.Length
                         + (fit is not null ? fit.Error * fit.Error / Math.Max(1, usedAssessments.Length) : 0));
+                    var u = cal.ConvertLength(uPx);
                     lineUncertainty = u;
-                    var ci = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.ComputeConfidenceInterval(lineSpan, u, confidenceLevel);
+                    var ci = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.ComputeConfidenceInterval(convertedLineSpan, u, confidenceLevel);
                     lineCiLow = ci.Lower;
                     lineCiHigh = ci.Upper;
                     outputs["uncertainty"] = VisionValue.Double(u);
@@ -371,73 +446,83 @@ var sourceImage = context.RequireImage("image");
                     outputs["confidenceLevel"] = VisionValue.Double(ci.Level);
                 }
 
-                return ValueTask.FromResult(new NodeExecutorResult(
-                    outputs,
-                    new Dictionary<string, object?>
-                    {
-                        ["found"] = found,
-                        ["reason"] = reason,
-                        ["edgeX"] = fit is not null ? Math.Round(fit.Point.X, 3) : null,
-                        ["edgeY"] = fit is not null ? Math.Round(fit.Point.Y, 3) : null,
-                        ["strength"] = fit is not null ? Math.Round(fit.UsedIndices.Select(index => strengths[index]).Average(), 3) : null,
-                        ["fitError"] = fit is not null ? Math.Round(fit.Error, 4) : null,
-                        ["sampleCount"] = fit?.UsedIndices.Length ?? points.Count,
-                        ["fitPoints"] = fit?.UsedIndices.Length ?? 0,
-                        ["ignoredByFit"] = fit?.IgnoredIndices.Length ?? 0,
-                        ["caliperCount"] = caliperCount,
-                        ["minContrast"] = minContrast,
-                        ["edgeLength"] = edgeLength,
-                        ["effectiveCaliperSpan"] = span,
-                        ["requestedSpan"] = span,
-                        ["fitSpan"] = fitSpan,
-                        ["lineSpan"] = lineSpan,
-                        ["extrapolatePx"] = extrapolatePx,
-                        ["angleUncertaintyDeg"] = angleUncertaintyDeg,
-                        ["angleUncertaintyAvailable"] = angleUncertaintyDeg is not null,
-                        ["angleUncertaintyKind"] = "conditional-standard-error; degenerate support returns null",
-                        ["caliperDiagnosticsJson"] = System.Text.Json.JsonSerializer.Serialize(stationDiagnostics),
-                        ["caliperDiagnosticsTruncated"] = caliperCount > stationDiagnostics.Count,
-                        ["rejectedCalipers"] = failures,
-                        ["maxFitOutliers"] = maxFitOutliers,
-                        ["fitOutlierThreshold"] = fitOutlierThreshold,
-                        ["maxFitError"] = maxFitError,
-                        ["acceptanceMetric"] = acceptanceMetric,
-                        ["axialSpanUsed"] = Math.Round(axialSpanUsed, 4),
-                        ["axialCoverageRatio"] = Math.Round(axialCoverageRatio, 4),
-                        ["minAxialCoverageRatio"] = minAxialCoverageRatio,
-                        ["allRms"] = allRms, ["allMaxResidual"] = allMax,
-                        ["robustRms"] = fit?.Error,
-                        ["robustMaxResidual"] = fit is not null ? LineResiduals(fit.UsedIndices, points, fit.Line).Max() : null,
-                        ["minValidCalipers"] = minValidCalipers,
-                        ["sampleWidth"] = sampleWidth,
-                        ["polarity"] = polarity,
-                        ["direction"] = direction,
-                        ["refine"] = refine,
-                        ["sigma"] = sigma,
-                        ["lineClampedToImage"] = baseClamped || anyProfileClipped,
-                        ["profilesIntersectingImage"] = caliperCount - outsideImage,
-                        ["profilesOutsideImage"] = outsideImage,
-                        ["profilesClippedToImage"] = profilesClipped,
-                        ["profilesTooShortAfterClip"] = shortAfterClip,
-                        ["profilesWithoutFiniteSamples"] = profilesWithoutFiniteSamples,
-                        ["profilesWithInsufficientContiguousSamples"] = profilesWithInsufficientContiguousSamples,
-                        ["autoGray"] = autoGray,
-                        ["roi"] = roi?.Type.ToString() ?? "FullImage",
-                        ["qualityScore"] = Math.Round(lineQualityScore, 4),
-                        ["confidence"] = Math.Round(lineConfidence, 4),
-                        ["uncertainty"] = lineUncertainty is { } lu ? Math.Round(lu, 6) : null,
-                        ["confidenceLevel"] = lineUncertainty is not null ? confidenceLevel : null,
-                        ["confidenceIntervalLower"] = lineCiLow,
-                        ["confidenceIntervalUpper"] = lineCiHigh,
-                        ["qualityPassed"] = qualityPassed,
-                        ["requiresManualReview"] = requiresManualReview,
-                        ["failureCategory"] = lineFailureCategory,
-                        ["detectedPolarity"] = detectedLinePolarity,
-                        ["polarityConfidence"] = Math.Round(linePolarityConf, 4),
-                        ["glareDetected"] = glareStations > 0,
-                        ["blurSigma"] = Math.Round(meanBlurSigma, 4)
-                    },
-                    overlays));
+                var summary = new Dictionary<string, object?>
+                {
+                    ["found"] = found,
+                    ["reason"] = reason,
+                    ["value"] = found ? Math.Round(convertedLineSpan, 6) : null,
+                    ["edgeX"] = fit is not null ? Math.Round(fit.Point.X, 3) : null,
+                    ["edgeY"] = fit is not null ? Math.Round(fit.Point.Y, 3) : null,
+                    ["strength"] = fit is not null ? Math.Round(fit.UsedIndices.Select(index => strengths[index]).Average(), 3) : null,
+                    ["fitError"] = fit is not null ? Math.Round(found ? cal.ConvertLength(fit.Error) : fit.Error, 4) : null,
+                    ["sampleCount"] = fit?.UsedIndices.Length ?? points.Count,
+                    ["fitPoints"] = fit?.UsedIndices.Length ?? 0,
+                    ["ignoredByFit"] = fit?.IgnoredIndices.Length ?? 0,
+                    ["caliperCount"] = caliperCount,
+                    ["candidateCount"] = candidateCountOut,
+                    ["selectedCandidate"] = selectedCandidateOut,
+                    ["minContrast"] = minContrast,
+                    ["edgeLength"] = edgeLength,
+                    ["effectiveCaliperSpan"] = span,
+                    ["requestedSpan"] = span,
+                    ["fitSpan"] = found ? convertedFitSpan : fitSpan,
+                    ["lineSpan"] = found ? convertedLineSpan : lineSpan,
+                    ["extrapolatePx"] = extrapolatePx,
+                    ["angleUncertaintyDeg"] = angleUncertaintyDeg,
+                    ["angleUncertaintyAvailable"] = angleUncertaintyDeg is not null,
+                    ["angleUncertaintyKind"] = "conditional-standard-error; degenerate support returns null",
+                    ["caliperDiagnosticsJson"] = System.Text.Json.JsonSerializer.Serialize(stationDiagnostics),
+                    ["caliperDiagnosticsTruncated"] = caliperCount > stationDiagnostics.Count,
+                    ["rejectedCalipers"] = failures,
+                    ["maxFitOutliers"] = maxFitOutliers,
+                    ["fitOutlierThreshold"] = fitOutlierThreshold,
+                    ["maxFitError"] = maxFitError,
+                    ["acceptanceMetric"] = acceptanceMetric,
+                    ["axialSpanUsed"] = Math.Round(axialSpanUsed, 4),
+                    ["axialCoverageRatio"] = Math.Round(axialCoverageRatio, 4),
+                    ["minAxialCoverageRatio"] = minAxialCoverageRatio,
+                    ["allRms"] = allRms, ["allMaxResidual"] = allMax,
+                    ["robustRms"] = fit?.Error,
+                    ["robustMaxResidual"] = fit is not null ? LineResiduals(fit.UsedIndices, points, fit.Line).Max() : null,
+                    ["minValidCalipers"] = minValidCalipers,
+                    ["sampleWidth"] = sampleWidth,
+                    ["polarity"] = polarity,
+                    ["direction"] = direction,
+                    ["refine"] = refine,
+                    ["sigma"] = sigma,
+                    ["lineClampedToImage"] = baseClamped || anyProfileClipped,
+                    ["profilesIntersectingImage"] = caliperCount - outsideImage,
+                    ["profilesOutsideImage"] = outsideImage,
+                    ["profilesClippedToImage"] = profilesClipped,
+                    ["profilesTooShortAfterClip"] = shortAfterClip,
+                    ["profilesWithoutFiniteSamples"] = profilesWithoutFiniteSamples,
+                    ["profilesWithInsufficientContiguousSamples"] = profilesWithInsufficientContiguousSamples,
+                    ["autoGray"] = autoGray,
+                    ["roi"] = roi?.Type.ToString() ?? "FullImage",
+                    ["edgeStrength"] = Math.Round(edgeStrengthScore, 4),
+                    ["qualityScore"] = Math.Round(lineQualityScore, 4),
+                    ["confidence"] = Math.Round(lineConfidence, 4),
+                    ["uncertainty"] = lineUncertainty is { } lu ? Math.Round(lu, 6) : null,
+                    ["confidenceLevel"] = lineUncertainty is not null ? confidenceLevel : null,
+                    ["confidenceIntervalLower"] = lineCiLow,
+                    ["confidenceIntervalUpper"] = lineCiHigh,
+                    ["qualityPassed"] = qualityPassed,
+                    ["requiresManualReview"] = requiresManualReview,
+                    ["failureCategory"] = lineFailureCategory,
+                    ["failureReason"] = lineFailureReason,
+                    ["verdict"] = qualityPassed ? "Pass" : (found ? "Uncertain" : "Skipped"),
+                    ["detectedPolarity"] = detectedLinePolarity,
+                    ["polarityConfidence"] = Math.Round(linePolarityConf, 4),
+                    ["glareDetected"] = glareStations > 0,
+                    ["exposureAnomalyDetected"] = exposureAnomalyStations > 0,
+                    ["exposureAnomalyStations"] = exposureAnomalyStations,
+                    ["exposureAnomalyReason"] = exposureAnomalyReason,
+                    ["blurCompensated"] = blurCompensatedStations > 0,
+                    ["blurSigma"] = Math.Round(meanBlurSigma, 4)
+                };
+                cal.WriteTo(outputs, summary);
+
+                return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
             }
             finally
             {

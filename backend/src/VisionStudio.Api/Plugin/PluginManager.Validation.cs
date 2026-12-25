@@ -54,15 +54,28 @@ public sealed partial class PluginManager
         if (string.IsNullOrWhiteSpace(descriptor.Version)) throw new InvalidOperationException($"Plugin '{descriptor.Id}' descriptor Version is required.");
     }
 
-    private static void ValidateNodeSchema(string pluginId, VisionPluginNode node, bool requireToolIdentity) =>
+    internal static void ValidateNodeSchema(string pluginId, VisionPluginNode node, bool requireToolIdentity) =>
         ValidateNodeSchema(pluginId, node.Catalog, node.ToolIdentity, requireToolIdentity);
 
-    private static void ValidateNodeSchema(string pluginId, NodeCatalogItem catalog, VisionPluginToolIdentity? toolIdentity, bool requireToolIdentity)
+    internal static void ValidateNodeSchema(string pluginId, NodeCatalogItem catalog, VisionPluginToolIdentity? toolIdentity, bool requireToolIdentity)
     {
         if (string.IsNullOrWhiteSpace(catalog.Type)) throw new InvalidOperationException($"Plugin '{pluginId}' has a node with an empty Type.");
         if (string.IsNullOrWhiteSpace(catalog.DisplayName)) throw new InvalidOperationException($"Plugin node '{catalog.Type}' requires DisplayName.");
         if (requireToolIdentity && string.IsNullOrWhiteSpace(toolIdentity?.Version))
             throw new InvalidOperationException($"SDK 2.0 plugin node '{catalog.Type}' must declare ToolIdentity.Version.");
+
+        if (catalog.Contract is { } contract)
+        {
+            if (contract.SchemaVersion <= 0)
+                throw new InvalidOperationException($"Plugin '{pluginId}' node '{catalog.Type}' declares invalid contract SchemaVersion {contract.SchemaVersion}.");
+            if (!string.IsNullOrWhiteSpace(contract.MinRuntimeVersion)
+                && NodeContractCatalog.CompareRuntimeVersion(NodeContractCatalog.CurrentRuntimeVersion, contract.MinRuntimeVersion) < 0)
+            {
+                throw new InvalidOperationException(
+                    $"Plugin '{pluginId}' node '{catalog.Type}' requires runtime version >= {contract.MinRuntimeVersion}, " +
+                    $"but host runtime is {NodeContractCatalog.CurrentRuntimeVersion}.");
+            }
+        }
 
         EnsureUnique(catalog.Inputs.Select(x => x.Name), $"input port on '{catalog.Type}'");
         EnsureUnique(catalog.Outputs.Select(x => x.Name), $"output port on '{catalog.Type}'");

@@ -113,11 +113,11 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
     setGuideOpen(false);
     try { window.localStorage.setItem(GUIDE_STORAGE_KEY, '1'); } catch { /* 忽略存储失败 */ }
   };
-  return <section className="operator-dashboard" aria-label={title} data-kiosk={kiosk || undefined}
+  return <section className="operator-dashboard" data-testid="operator-dashboard" aria-label={title} data-kiosk={kiosk || undefined}
     data-stale={stale || undefined}>
     <div className="workstation-heading">
-      <h2>{title}</h2>
-      {onEdit && <Button onClick={onEdit}>{text('配置操作员界面', 'Configure operator screen')}</Button>}
+      <h2 data-testid="operator-dashboard-title">{title}</h2>
+      {onEdit && <Button data-testid="operator-configure-layout-btn" onClick={onEdit}>{text('配置操作员界面', 'Configure operator screen')}</Button>}
     </div>
     {guideOpen && <div className="operator-guide" role="note" aria-label={text('操作员首日引导', 'Operator first-day guide')}>
       <div className="operator-guide-head">
@@ -130,7 +130,7 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
         <li>{text('需要帮助时呼叫工程师；下班前在交接条记录未确认告警和遗留事项。', 'Call an engineer when needed; record unacknowledged alarms and handover notes.')}</li>
       </ol>
     </div>}
-    {stale && <Alert type="error" showIcon
+    {stale && <Alert data-testid="operator-dashboard-stale-alert" type="error" showIcon
       title={<span style={kiosk ? { fontSize: 'clamp(16px, 2vmin, 34px)' } : undefined}>{text('数据已过期', 'Data is stale')}</span>}
       description={<span style={kiosk ? { fontSize: 'clamp(14px, 1.7vmin, 28px)' } : undefined}>
         {text(

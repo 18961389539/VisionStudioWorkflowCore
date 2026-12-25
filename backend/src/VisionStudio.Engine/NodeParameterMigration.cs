@@ -46,6 +46,130 @@ public static class NodeParameterMigration
                 new("outputBitDepth", "auto", "Legacy executor fallback (no post-generation depth conversion) kept when the schema declares the parameter."),
                 new("outputColorSpace", "auto", "Legacy executor fallback (keep generator channel layout) kept when the schema declares the parameter."),
                 new("pixelBudget", 64_000_000, "Legacy executor fallback (64 MP secondary budget combined with maxOutputPixels) kept when the schema declares the parameter.")
+            ]),
+        new(
+            NodeType: "measure.caliper",
+            ToSchemaVersion: 4,
+            RuleId: "measure.caliper.v3-to-v4",
+            Backfills:
+            [
+                new("suppressGlare", true, "Executor default glare suppression enabled."),
+                new("blurCompensation", true, "Executor default subpixel blur compensation enabled.")
+            ]),
+        new(
+            NodeType: "measure.caliperWidth",
+            ToSchemaVersion: 3,
+            RuleId: "measure.caliperWidth.v2-to-v3",
+            Backfills:
+            [
+                new("suppressGlare", true, "Executor default glare suppression enabled."),
+                new("blurCompensation", true, "Executor default subpixel blur compensation enabled.")
+            ]),
+        new(
+            NodeType: "measure.caliperArray",
+            ToSchemaVersion: 3,
+            RuleId: "measure.caliperArray.v2-to-v3",
+            Backfills:
+            [
+                new("suppressGlare", true, "Executor default glare suppression enabled."),
+                new("blurCompensation", true, "Executor default subpixel blur compensation enabled.")
+            ]),
+        new(
+            NodeType: "measure.caliperLine",
+            ToSchemaVersion: 3,
+            RuleId: "measure.caliperLine.v2-to-v3",
+            Backfills:
+            [
+                new("suppressGlare", true, "Executor default glare suppression enabled."),
+                new("blurCompensation", true, "Executor default subpixel blur compensation enabled.")
+            ]),
+        new(
+            NodeType: "measure.caliperCircle",
+            ToSchemaVersion: 3,
+            RuleId: "measure.caliperCircle.v2-to-v3",
+            Backfills:
+            [
+                new("suppressGlare", true, "Executor default glare suppression enabled."),
+                new("blurCompensation", true, "Executor default subpixel blur compensation enabled.")
+            ]),
+        new(
+            NodeType: "defect.dataset",
+            ToSchemaVersion: 2,
+            RuleId: "defect.dataset.v1-to-v2",
+            Backfills:
+            [
+                new("autoCollectHardSamples", false, "Legacy defect.dataset behavior kept automatic hard-sample collection disabled."),
+                new("hardSampleConfidenceMin", 0.35, "Default lower confidence bound for gray-zone hard samples."),
+                new("hardSampleConfidenceMax", 0.75, "Default upper confidence bound for gray-zone hard samples."),
+                new("flagForReview", false, "Default manual review flag disabled."),
+                new("hardSampleKind", "uncertain", "Default hard-sample kind.")
+            ]),
+        new(
+            NodeType: "inference.classification",
+            ToSchemaVersion: 2,
+            RuleId: "inference.classification.v1-to-v2",
+            Backfills:
+            [
+                new("inputLayout", "nchw", "Default ONNX input tensor layout."),
+                new("activation", "none", "Default post-network activation."),
+                new("executionProvider", "cpu", "Default ONNX Runtime execution provider.")
+            ]),
+        new(
+            NodeType: "inference.obb",
+            ToSchemaVersion: 2,
+            RuleId: "inference.obb.v1-to-v2",
+            Backfills:
+            [
+                new("inputLayout", "nchw", "Default ONNX input tensor layout."),
+                new("activation", "none", "Default post-network activation."),
+                new("executionProvider", "cpu", "Default ONNX Runtime execution provider.")
+            ]),
+        new(
+            NodeType: "recognition.ocr",
+            ToSchemaVersion: 2,
+            RuleId: "recognition.ocr.v1-to-v2",
+            Backfills:
+            [
+                new("preprocessPreset", "none", "Default OCR preprocessing preset."),
+                new("claheClipLimit", 2.5, "Default CLAHE clip limit."),
+                new("rotationMode", "none", "Default OCR rotation mode."),
+                new("rotationAngleDeg", 0.0, "Default OCR rotation angle."),
+                new("arcMode", "none", "Default OCR arc unwarp mode."),
+                new("arcCenterX", 0.0, "Default OCR arc center X."),
+                new("arcCenterY", 0.0, "Default OCR arc center Y."),
+                new("arcInnerRadius", 20.0, "Default OCR arc inner radius."),
+                new("arcOuterRadius", 80.0, "Default OCR arc outer radius."),
+                new("arcStartAngleDeg", 0.0, "Default OCR arc start angle."),
+                new("arcEndAngleDeg", 360.0, "Default OCR arc end angle."),
+                new("separateTouchingChars", false, "Default OCR touching char separation disabled."),
+                new("touchingKernelSize", 2, "Default OCR touching char kernel size."),
+                new("templateVersion", string.Empty, "Default empty template version."),
+                new("expectedText", string.Empty, "Default empty expected text."),
+                new("expectedLength", 0, "Default expected character count (0=off)."),
+                new("expectedPositions", string.Empty, "Default empty expected positions JSON."),
+                new("allowedCharset", string.Empty, "Default empty strict allowed charset."),
+                new("regexPattern", string.Empty, "Default empty regex pattern."),
+                new("positionalPattern", string.Empty, "Default empty positional pattern."),
+                new("uncertainCharThreshold", 0.75, "Default uncertain character threshold."),
+                new("minCharQuality", 0, "Default minimum character quality (0=off)."),
+                new("maxPositionDeviationPx", 0, "Default maximum position deviation (0=off)."),
+                new("maxSpacingDeviationPx", 0, "Default maximum spacing deviation (0=off)."),
+                new("reviewConfidenceThreshold", 0.75, "Default review confidence threshold."),
+                new("ngConfidenceThreshold", 0, "Default NG confidence threshold (0=off).")
+            ]),
+        new(
+            NodeType: "match.shape",
+            ToSchemaVersion: 4,
+            RuleId: "match.shape.v3-to-v4",
+            Backfills:
+            [
+                new("expectedCount", -1, "Default expected match count (-1=off)."),
+                new("minConfidence", 0.05, "Default minimum calibrated confidence."),
+                new("rejectFalseMatches", true, "Default false-match rejection enabled."),
+                new("minValidEdgeRatio", 0.2, "Default minimum valid edge ratio."),
+                new("minGradientConsistency", 0.3, "Default minimum gradient consistency."),
+                new("maxBackgroundCompetition", 0.85, "Default maximum background competition."),
+                new("sortBy", "calibratedScore", "Default multi-target match ordering.")
             ])
     ];
 

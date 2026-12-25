@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Segmented, Spin, Tag } from 'antd';
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Spin, Tag } from 'antd';
 import type { AlarmRecord } from '../../domain/types';
 import { alarmGuidance, localizeAlarmGuidance } from '../../domain/alarmGuidance';
 import { useI18n } from '../../i18n/provider';
@@ -65,11 +65,11 @@ const severityColor: Record<string, string> = {
 
 const text = (zh: string, en: string) => ({ zh, en });
 
-const severityLabel: Record<string, { zh: string; en: string }> = {
-  Critical: text('严重', 'Critical'),
-  Error: text('错误', 'Error'),
-  Warning: text('警告', 'Warning'),
-  Info: text('信息', 'Info'),
+const severityLabel: Record<string, { zh: string; en: string; icon: string; code: string }> = {
+  Critical: { zh: '严重', en: 'Critical', icon: '⚠', code: 'P1' },
+  Error: { zh: '错误', en: 'Error', icon: '✕', code: 'P2' },
+  Warning: { zh: '警告', en: 'Warning', icon: '!', code: 'P3' },
+  Info: { zh: '信息', en: 'Info', icon: 'i', code: 'P4' },
 };
 
 function normalizeSeverity(value: string | number | undefined): string {
@@ -121,12 +121,17 @@ function AlarmItem({ alarm, busy, onAck }: {
   const { lang, dateLocale } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const guidance = localizeAlarmGuidance(alarmGuidance(alarm.code), lang);
-  const severity = severityLabel[alarm.severity]?.[lang] ?? alarm.severity;
+  const severityMeta = severityLabel[alarm.severity];
+  const severityText = severityMeta ? severityMeta[lang] : alarm.severity;
+  const severityPrefix = severityMeta ? `${severityMeta.icon} [${severityMeta.code}] ` : '';
   return <li className="production-alarm-item" data-severity={alarm.severity}>
     <div className="production-alarm-head">
-      <Tag color={severityColor[alarm.severity] ?? 'default'}>{severity}</Tag>
+      <Tag color={severityColor[alarm.severity] ?? 'default'}>
+        <span aria-hidden="true">{severityPrefix}</span>
+        {severityText}
+      </Tag>
       <strong>{alarm.code}</strong>
-      {alarm.acknowledged && <Tag>{text('已确认', 'Acknowledged')}</Tag>}
+      <Tag>{alarm.acknowledged ? text('状态：已确认', 'Status: Acknowledged') : text('状态：未确认', 'Status: Unacknowledged')}</Tag>
       <span className="production-muted">
         {new Date(alarm.lastRaisedAt ?? alarm.raisedAt).toLocaleTimeString(dateLocale)}
       </span>
@@ -243,10 +248,17 @@ export function AlarmPanel({ snapshot, onAck, onBatchAck, busyId, batchBusy }: {
           {text('待确认', 'Pending')} {snapshot.alarmSummary.pendingCount}
         </span>
         {onBatchAck && nonCriticalPendingIds.length > 0 && (
-          <Button size="small" loading={batchBusy}
-            onClick={() => onBatchAck(nonCriticalPendingIds)}>
-            {text(`批量确认(${nonCriticalPendingIds.length})`, `Ack non-critical (${nonCriticalPendingIds.length})`)}
-          </Button>
+          <Popconfirm
+            title={text(`确认批量确认 ${nonCriticalPendingIds.length} 条非严重告警？`, `Acknowledge ${nonCriticalPendingIds.length} non-critical alarms?`)}
+            description={text('仅确认非严重告警，严重告警仍需逐条核对处置。', 'Only non-critical alarms will be acknowledged; critical alarms require individual handling.')}
+            okText={text('确认', 'Confirm')}
+            cancelText={text('取消', 'Cancel')}
+            onConfirm={() => onBatchAck(nonCriticalPendingIds)}
+          >
+            <Button size="small" loading={batchBusy}>
+              {text(`批量确认(${nonCriticalPendingIds.length})`, `Ack non-critical (${nonCriticalPendingIds.length})`)}
+            </Button>
+          </Popconfirm>
         )}
         <Button size="small" loading={correlateLoading} onClick={() => void openCorrelateModal()}>
           {text('AI 聚合降噪', 'AI Correlate')}

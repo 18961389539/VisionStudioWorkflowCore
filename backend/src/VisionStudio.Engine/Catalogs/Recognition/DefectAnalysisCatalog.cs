@@ -586,7 +586,18 @@ public static class DefectAnalysisCatalog
                 new("includeSourceGeometry", "Include Source Geometry", "boolean", true, Group: "Output",
                     Description: "When off, samplesJson omits detection x/y/area/width/height (metadataPolicy=desensitized) while hashes, sizes and class ids stay for traceability."),
                 new("includeAbsolutePath", "Include Absolute Path", "boolean", true, Group: "Output",
-                    Description: "When off, samplesJson reports the relative file only; keeps exported manifests portable or free of absolute machine paths.")
+                    Description: "When off, samplesJson reports the relative file only; keeps exported manifests portable or free of absolute machine paths."),
+                new("autoCollectHardSamples", "Auto-Collect Hard Samples", "boolean", false, Group: "Hard Samples",
+                    Description: "Automatically collects samples whose confidence falls in the gray zone [hardSampleConfidenceMin, hardSampleConfidenceMax] or that are flagged for review.") { SinceVersion = "v0.63" },
+                new("hardSampleConfidenceMin", "Hard Sample Confidence Min", "number", 0.35, 0, 1, 0.01, Group: "Hard Samples",
+                    Description: "Lower confidence bound (inclusive) for automatic hard-sample collection.") { SinceVersion = "v0.63" },
+                new("hardSampleConfidenceMax", "Hard Sample Confidence Max", "number", 0.75, 0, 1, 0.01, Group: "Hard Samples",
+                    Description: "Upper confidence bound (inclusive) for automatic hard-sample collection.") { SinceVersion = "v0.63" },
+                new("flagForReview", "Flag For Review", "boolean", false, Group: "Hard Samples",
+                    Description: "Forces exported samples to be flagged for human review.") { SinceVersion = "v0.63" },
+                new("hardSampleKind", "Hard Sample Kind", "select", "uncertain", Group: "Hard Samples",
+                    Options: [new("Uncertain", "uncertain"), new("Defect", "defect")],
+                    Description: "Sample kind assigned to automatically collected hard samples.") { SinceVersion = "v0.63" }
             ],
             "Export defect crops plus a machine-readable index and per-sample bundles (image, mask, preprocess, contours, recipe, camera, result, datasetVersion). sampleKind labels good/defect/uncertain samples; annotationStatus tracks human review. recipeVersion/nodeParametersJson/cameraId/exposureUs/gainDb/lensModel make each sample reproducible. Paths are desensitized by default. SHA-256 hashes plus skipDuplicateHash prevent saving the same image twice. Dataset-wide quotas bound growth across append runs. A missing image port, an empty detection list or an unusable directory returns found=false with the reason.",
             "builtin", new VisionToolCapabilities(Deterministic: false))

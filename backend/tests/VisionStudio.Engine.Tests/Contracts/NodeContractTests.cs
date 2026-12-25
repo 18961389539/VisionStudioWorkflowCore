@@ -38,12 +38,12 @@ public sealed class NodeContractTests
         var contract = caliper.Contract!;
 
         Assert.Equal("measure.caliper", contract.NodeType);
-        Assert.Equal(3, contract.SchemaVersion);
+        Assert.Equal(4, contract.SchemaVersion);
         Assert.Equal(1, contract.InputPortVersion);
         Assert.Equal(2, contract.OutputPortVersion);
         Assert.Equal("0.63.0", contract.MinRuntimeVersion);
         Assert.Equal("opencv", contract.AlgorithmBackend);
-        Assert.Equal("measure.caliper.v2-to-v3", contract.ParameterMigration);
+        Assert.Equal("measure.caliper.v3-to-v4", contract.ParameterMigration);
         Assert.NotEmpty(contract.ParameterDefaultChanges!);
         Assert.NotEmpty(contract.UnitChanges!);
         Assert.NotEmpty(contract.CoordinateSystemChanges!);
@@ -85,7 +85,7 @@ public sealed class NodeContractTests
 
         var caliperSnap = first.NodeSnapshots.Single(s => s.NodeId == "caliper");
         Assert.Null(caliperSnap.BeforeSchemaVersion);
-        Assert.Equal(3, caliperSnap.AfterSchemaVersion);
+        Assert.Equal(4, caliperSnap.AfterSchemaVersion);
         Assert.Equal("none", caliperSnap.AfterParameters["refine"].GetString());
         Assert.False(caliperSnap.BeforeParameters.ContainsKey("refine"));
 

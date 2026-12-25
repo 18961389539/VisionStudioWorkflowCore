@@ -26,7 +26,9 @@ internal sealed record ProductionStationSharedServices(
     ProductionSafetyLedgerRegistry? SafetyLedgers,
     RealtimeResourcePolicy HostRealtime,
     VisionStudio.Api.Shadow.ShadowRunService? ShadowRunService = null,
-    VisionStudio.Api.Security.AuditEventStore? Audit = null);
+    VisionStudio.Api.Security.AuditEventStore? Audit = null,
+    VisionStudio.Api.Storage.EfCore.IVisionStudioDbFactory? DbFactory = null,
+    FrameDropTelemetryService? FrameDropTelemetry = null);
 
 /// <summary>
 /// Owns one production station's persisted device-action safety state machine (intent registration,

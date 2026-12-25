@@ -42,6 +42,8 @@ export const nodeNames: Record<string, string> = {
   'measure.contourDistance': '轮廓间距',
   'measure.thread': '螺纹测量',
   'measure.gear': '齿轮几何（直齿/斜齿）',
+  'measure.fitGeometry': '统一几何拟合',
+  'measure.pointCloudCompare3D': '3D 点云比对与热力图',
 };
 
 export const categories: Record<string, string> = {

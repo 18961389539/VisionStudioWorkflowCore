@@ -96,4 +96,31 @@ CREATE TABLE IF NOT EXISTS onnx_shadow_comparisons (
 CREATE INDEX IF NOT EXISTS ix_onnx_shadow_comparisons_primary ON onnx_shadow_comparisons(primary_model_id, created_at DESC);
 CREATE INDEX IF NOT EXISTS ix_onnx_shadow_comparisons_agreed ON onnx_shadow_comparisons(agreed, created_at DESC);
 """;
+
+    private const string DefectGovernanceV2SchemaSql = """
+CREATE TABLE IF NOT EXISTS defect_model_comparison_reports (
+    id TEXT NOT NULL PRIMARY KEY,
+    model_name TEXT NOT NULL,
+    baseline_model_id TEXT NULL,
+    baseline_version TEXT NULL,
+    candidate_model_id TEXT NOT NULL,
+    candidate_version TEXT NOT NULL,
+    baseline_fpr REAL NOT NULL DEFAULT 0,
+    candidate_fpr REAL NOT NULL DEFAULT 0,
+    baseline_fnr REAL NOT NULL DEFAULT 0,
+    candidate_fnr REAL NOT NULL DEFAULT 0,
+    baseline_accuracy REAL NOT NULL DEFAULT 0,
+    candidate_accuracy REAL NOT NULL DEFAULT 0,
+    baseline_latency_ms REAL NOT NULL DEFAULT 0,
+    candidate_latency_ms REAL NOT NULL DEFAULT 0,
+    psi_drift REAL NULL,
+    passed INTEGER NOT NULL DEFAULT 0,
+    summary TEXT NOT NULL DEFAULT '',
+    report_json TEXT NOT NULL DEFAULT '{}',
+    generated_by TEXT NOT NULL DEFAULT 'system',
+    created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_defect_model_comparison_candidate ON defect_model_comparison_reports(candidate_model_id, created_at DESC);
+CREATE INDEX IF NOT EXISTS ix_defect_model_comparison_model ON defect_model_comparison_reports(model_name, created_at DESC);
+""";
 }

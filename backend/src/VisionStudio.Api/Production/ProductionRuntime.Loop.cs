@@ -53,7 +53,25 @@ internal sealed partial class ProductionStationRuntime
                 DependencyManifestHash: locked.DependencyManifest.ManifestHash,
                 StationId: _stationId);
             bool sideEffectsAtStart;
-            lock (_stateSync) sideEffectsAtStart = _hasDeviceSideEffects;
+            string? batchId;
+            lock (_stateSync)
+            {
+                sideEffectsAtStart = _hasDeviceSideEffects;
+                batchId = _batchId ?? _sessionId;
+            }
+            var cameraId = locked.DependencyManifest.Cameras.FirstOrDefault()?.Id;
+            var productId = locked.JobId;
+            var recipeCode = $"{locked.JobId}:v{locked.Version}";
+            _frameDropTelemetry?.RecordLifecycle(
+                FrameLifecycleEventKind.Received,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                frameId: triggerEvent?.EventId,
+                runId: runId);
+
             string? startRecordError = null;
             try
             {
@@ -68,8 +86,10 @@ internal sealed partial class ProductionStationRuntime
                 startRecordError = $"Production cycle start record could not be persisted: {ex.Message}";
             }
 
+            var cycleAdmitted = true;
             if (startRecordError is not null)
             {
+                cycleAdmitted = false;
                 result = new WorkflowRunResult(runId, false, 0, false, 0, 0, [], [], null, startRecordError, "Error")
                 {
                     ErrorCode = VisionRunErrorCodes.RuntimeError
@@ -89,6 +109,7 @@ internal sealed partial class ProductionStationRuntime
                     var realtime = config.Realtime ?? _hostRealtime;
                     if (!TryAdmitCycle(realtime, runId, cycleClock, out var refused))
                     {
+                        cycleAdmitted = false;
                         result = refused!;
                     }
                     else
@@ -99,6 +120,7 @@ internal sealed partial class ProductionStationRuntime
                     var intentRecorded = !sideEffectsAtStart || RecordDeviceActionIntent(locked.DependencyManifest, runId);
                     if (!intentRecorded)
                     {
+                        cycleAdmitted = false;
                         // 安全状态无法持久化 ⇒ 绝不执行设备动作（宁可不跑，不可无记录地跑）。
                         result = new WorkflowRunResult(runId, false, 0, false, 0, 0, [], [], null,
                             "Refused to execute device side effects: the device-action intent could not be persisted. " +
@@ -114,6 +136,25 @@ internal sealed partial class ProductionStationRuntime
                             throw new OperationCanceledException("Production cycle budget expired before workflow dispatch.", cycleBudget.Token);
                         if (realtime.RunTimeoutMs > 0)
                             remainingMs = Math.Min(remainingMs, realtime.RunTimeoutMs);
+
+                        _frameDropTelemetry?.RecordLifecycle(
+                            FrameLifecycleEventKind.Queued,
+                            batchId: batchId,
+                            stationId: _stationId,
+                            cameraId: cameraId,
+                            productId: productId,
+                            recipeCode: recipeCode,
+                            frameId: triggerEvent?.EventId,
+                            runId: runId);
+                        _frameDropTelemetry?.RecordLifecycle(
+                            FrameLifecycleEventKind.Started,
+                            batchId: batchId,
+                            stationId: _stationId,
+                            cameraId: cameraId,
+                            productId: productId,
+                            recipeCode: recipeCode,
+                            frameId: triggerEvent?.EventId,
+                            runId: runId);
 
                         // A02：生产循环的真实派发携带生产租约令牌——令牌被换代/撤销后，
                         // 旧周期的后续设备命令在派发边界被拒绝。
@@ -158,6 +199,27 @@ internal sealed partial class ProductionStationRuntime
 
             // 保留真实周期墙钟耗时，包含安全登记、执行槽排队与执行，不使用执行器内部耗时冒充整周期。
             result = result with { TotalDurationMs = Math.Max(result.TotalDurationMs, cycleClock.Elapsed.TotalMilliseconds) };
+
+            // Frame drops must NEVER be silently treated as a normal/OK result.
+            if (string.Equals(result.ErrorCode, VisionRunErrorCodes.FrameDropped, StringComparison.OrdinalIgnoreCase) && result.Success)
+            {
+                result = result with
+                {
+                    Success = false,
+                    Error = result.Error ?? "Frame was dropped due to backpressure or queue limit.",
+                    QualityDisposition = "ERROR"
+                };
+            }
+
+            RecordCycleTelemetry(
+                cycleAdmitted,
+                startRecordError,
+                result,
+                batchId,
+                cameraId,
+                productId,
+                recipeCode,
+                triggerEvent?.EventId);
 
             // Q01：安全判定与置位必须发生在追溯证据落地之前——追溯 writer 故障（队列满/磁盘问题）
             // 绝不能阻断"设备动作不确定"的标记；此前的顺序让 EnqueueAsync 先抛错时置位被整体跳过，
@@ -288,7 +350,10 @@ internal sealed partial class ProductionStationRuntime
                 ResultId: $"{cycleId}:result",
                 AckTimestamp: null,
                 ProductSn: productSn);
-            NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn, traceLink);
+            var defectResult = ProductionResultFacts.DefectResult(result, disposition, captureId);
+            NotifyCycleCompleted(locked, result, disposition, sessionId, cycleId, captureId, productSn, traceLink, defectResult);
+            if (defectResult is not null && (defectResult.ReviewRequired || defectResult.HardSample))
+                await TryEnqueueDefectReviewAsync(defectResult, locked, result, ct);
 
             using (var capturedFrame = result.CapturedShadowFrame)
             {
@@ -426,7 +491,8 @@ internal sealed partial class ProductionStationRuntime
     private void NotifyCycleCompleted(
         PublishedJobSnapshot locked, WorkflowRunResult result, string disposition,
         string? sessionId, string cycleId, string captureId, string? productSn,
-        VisionStudio.Engine.Device.ProductionCycleTraceLink? traceLink = null)
+        VisionStudio.Engine.Device.ProductionCycleTraceLink? traceLink = null,
+        DefectProductionResult? defectResult = null)
     {
         var observer = _onCycleCompleted;
         if (observer is null) return;
@@ -446,13 +512,50 @@ internal sealed partial class ProductionStationRuntime
                 CycleId: cycleId,
                 CaptureId: captureId,
                 ProductSn: productSn,
-                TraceLink: traceLink));
+                TraceLink: traceLink,
+                DefectResult: defectResult));
         }
         catch (Exception ex)
         {
             _logger.LogError(ex,
                 "Production cycle observer threw for run {RunId}; the loop continues but the observer may have missed this result.",
                 result.RunId);
+        }
+    }
+
+    private async Task TryEnqueueDefectReviewAsync(
+        DefectProductionResult defectResult,
+        PublishedJobSnapshot locked,
+        WorkflowRunResult result,
+        CancellationToken ct)
+    {
+        if (_dbFactory is null) return;
+        try
+        {
+            await using var db = await _dbFactory.CreateDbContextAsync(ct);
+            db.DefectReviewItems.Add(new VisionStudio.Api.Storage.EfCore.Entities.DefectReviewItemEntity
+            {
+                Id = Guid.NewGuid().ToString("N"),
+                SampleRef = defectResult.SampleId,
+                DatasetName = locked.JobId,
+                Confidence = defectResult.Confidence,
+                PredictedLabel = defectResult.Result,
+                ReviewStatus = "Pending",
+                SampleSource = defectResult.SampleSource,
+                ModelVersion = defectResult.ModelVersion,
+                ThresholdVersion = defectResult.ThresholdVersion,
+                TrainingSetVersion = defectResult.TrainingSetVersion,
+                DefectType = defectResult.DefectType,
+                HardSample = defectResult.HardSample,
+                EvidenceJson = JsonSerializer.Serialize(defectResult.Evidence),
+                Note = defectResult.HardSample ? "Auto-collected hard sample from production" : "Flagged for manual review",
+                CreatedAt = DateTimeOffset.UtcNow
+            });
+            await db.SaveChangesAsync(ct);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to auto-enqueue defect review item for run {RunId}.", result.RunId);
         }
     }
 
@@ -754,5 +857,126 @@ internal sealed partial class ProductionStationRuntime
             ErrorCode = VisionRunErrorCodes.DiskSpace
         };
         return false;
+    }
+
+    private void RecordCycleTelemetry(
+        bool cycleAdmitted,
+        string? startRecordError,
+        WorkflowRunResult result,
+        string? batchId,
+        string? cameraId,
+        string? productId,
+        string? recipeCode,
+        string? frameId)
+    {
+        if (_frameDropTelemetry is null) return;
+
+        if (!cycleAdmitted)
+        {
+            var reason = startRecordError is not null
+                ? "RejectedStartRecord"
+                : string.Equals(result.ErrorCode, VisionRunErrorCodes.MemoryBudget, StringComparison.OrdinalIgnoreCase)
+                    ? "RejectedMemory"
+                    : string.Equals(result.ErrorCode, VisionRunErrorCodes.DiskSpace, StringComparison.OrdinalIgnoreCase)
+                        ? "RejectedDisk"
+                        : "RejectedBackpressure";
+
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Rejected,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: reason,
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+            return;
+        }
+
+        if (string.Equals(result.ErrorCode, VisionRunErrorCodes.FrameDropped, StringComparison.OrdinalIgnoreCase))
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Dropped,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: "FrameDropped",
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+        }
+        else if (string.Equals(result.ErrorCode, VisionRunErrorCodes.Timeout, StringComparison.OrdinalIgnoreCase) ||
+                 string.Equals(result.ErrorCode, VisionRunErrorCodes.NodeTimeout, StringComparison.OrdinalIgnoreCase))
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.TimedOut,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: result.ErrorCode,
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+        }
+        else if (string.Equals(result.ErrorCode, VisionRunErrorCodes.Cancelled, StringComparison.OrdinalIgnoreCase))
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Cancelled,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: "RejectedCancelled",
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+        }
+        else if (string.Equals(result.ErrorCode, VisionRunErrorCodes.MemoryBudget, StringComparison.OrdinalIgnoreCase))
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Rejected,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: "RejectedMemory",
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+        }
+        else if (string.Equals(result.ErrorCode, VisionRunErrorCodes.DiskSpace, StringComparison.OrdinalIgnoreCase))
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Rejected,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                reason: "RejectedDisk",
+                detail: result.Error,
+                frameId: frameId,
+                runId: result.RunId);
+        }
+        else if (result.Success)
+        {
+            _frameDropTelemetry.RecordLifecycle(
+                FrameLifecycleEventKind.Completed,
+                batchId: batchId,
+                stationId: _stationId,
+                cameraId: cameraId,
+                productId: productId,
+                recipeCode: recipeCode,
+                frameId: frameId,
+                runId: result.RunId);
+        }
     }
 }

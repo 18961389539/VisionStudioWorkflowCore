@@ -76,7 +76,7 @@ public sealed class NodeExecutionService(
             string? cacheKey = null;
             if (canUseCache)
             {
-                cacheKey = NodeExecutionCacheKey.Compute(node, inputs, data.GetUpstreamCacheKeys(node.Id));
+                cacheKey = NodeExecutionCacheKey.Compute(node, inputs, data.GetUpstreamCacheKeys(node.Id), data.CacheContext);
                 data.RecordNodeCacheKey(node.Id, cacheKey);
                 if (data.IntermediateCache!.TryGet(node.Id, cacheKey, out var cached) && cached is not null)
                 {

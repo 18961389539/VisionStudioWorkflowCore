@@ -1,6 +1,6 @@
 # Node Catalog Reference (Generated)
 
-Total nodes: **281**
+Total nodes: **283**
 
 | ID | Display Name | Category | Maturity | Backends | Inputs | Outputs | Params |
 |---|---|---|---|---|---:|---:|---:|
@@ -11,7 +11,7 @@ Total nodes: **281**
 | `calibration.dualCameraExtrinsics` | Dual-Camera Extrinsics | Calibration | Stable | OpenCV | 2 | 26 | 23 |
 | `calibration.gridRectification` | Grid Rectification | Calibration | Experimental | OpenCV | 3 | 19 | 3 |
 | `calibration.handEye2D` | 2D Hand-Eye Calibration | Calibration | Stable | OpenCV | 2 | 41 | 18 |
-| `calibration.handEye3D` | 3D Hand-Eye Calibration | Calibration | Stable | OpenCV | 2 | 20 | 20 |
+| `calibration.handEye3D` | 3D Hand-Eye Calibration | Calibration | Stable | OpenCV | 2 | 23 | 20 |
 | `calibration.planar` | Planar Calibration | Calibration | Stable | OpenCV | 1 | 11 | 12 |
 | `camera.syncCapture` | Synchronized Capture | Acquisition | Stable | Managed | 1 | 13 | 10 |
 | `collection.detectionNumbers` | Detection Numbers | Collection | Stable | Managed | 2 | 11 | 2 |
@@ -54,21 +54,21 @@ Total nodes: **281**
 | `coordinate.transformPoint` | Transform Pixel Point to Coordinate | Coordinate | Stable | Managed | 7 | 45 | 16 |
 | `coordinate.transformPoint3D` | Transform 3D Point | Coordinate | Stable | Managed | 4 | 20 | 1 |
 | `coordinate.transformPose` | Transform Pixel Pose to Coordinate | Coordinate | Stable | Managed | 11 | 66 | 32 |
-| `defect.classify` | Classify Defects | Defect | Stable | OpenCV | 4 | 40 | 33 |
-| `defect.cluster` | Cluster Defects | Defect | Stable | OpenCV | 3 | 38 | 41 |
-| `defect.dataset` | Defect Sample Export | Defect | Stable | OpenCV | 6 | 32 | 48 |
-| `defect.deformationField` | Local Deformation Field | Defect | Stable | OpenCV | 5 | 28 | 25 |
-| `defect.edgeDefect` | Edge Defect (chip / burr) | Defect | Stable | OpenCV | 11 | 44 | 58 |
-| `defect.filter` | False-Positive Filter | Defect | Stable | OpenCV | 5 | 36 | 41 |
-| `defect.geometry` | Defect Geometry | Defect | Stable | OpenCV | 3 | 35 | 27 |
-| `defect.glueBead` | Glue Bead Continuity | Defect | Experimental | OpenCV | 2 | 38 | 23 |
-| `defect.heatmap` | Defect Heatmap | Defect | Stable | OpenCV | 2 | 38 | 38 |
-| `defect.localTexture` | Local Texture Anomaly | Defect | Experimental | OpenCV | 2 | 27 | 27 |
-| `defect.periodicTexture` | Periodic Texture Defect | Defect | Stable | OpenCV | 3 | 28 | 26 |
-| `defect.referenceCompare` | Reference Defect Compare | Defect | Stable | OpenCV | 11 | 75 | 71 |
-| `defect.scratch` | Linear Scratch Detection | Defect | Experimental | OpenCV | 5 | 38 | 51 |
-| `defect.trend` | Defect Trend (SPC) | Defect | Stable | OpenCV | 3 | 44 | 38 |
-| `defect.unevenLight` | Uneven Lighting Defects | Defect | Experimental | OpenCV | 2 | 26 | 27 |
+| `defect.classify` | Classify Defects | Defect | Stable | OpenCV | 4 | 40 | 35 |
+| `defect.cluster` | Cluster Defects | Defect | Stable | OpenCV | 3 | 38 | 43 |
+| `defect.dataset` | Defect Sample Export | Defect | Stable | OpenCV | 6 | 32 | 55 |
+| `defect.deformationField` | Local Deformation Field | Defect | Stable | OpenCV | 5 | 28 | 27 |
+| `defect.edgeDefect` | Edge Defect (chip / burr) | Defect | Stable | OpenCV | 11 | 44 | 60 |
+| `defect.filter` | False-Positive Filter | Defect | Stable | OpenCV | 5 | 36 | 43 |
+| `defect.geometry` | Defect Geometry | Defect | Stable | OpenCV | 3 | 35 | 29 |
+| `defect.glueBead` | Glue Bead Continuity | Defect | Experimental | OpenCV | 2 | 38 | 25 |
+| `defect.heatmap` | Defect Heatmap | Defect | Stable | OpenCV | 2 | 38 | 40 |
+| `defect.localTexture` | Local Texture Anomaly | Defect | Experimental | OpenCV | 2 | 27 | 29 |
+| `defect.periodicTexture` | Periodic Texture Defect | Defect | Stable | OpenCV | 3 | 28 | 28 |
+| `defect.referenceCompare` | Reference Defect Compare | Defect | Stable | OpenCV | 11 | 75 | 73 |
+| `defect.scratch` | Linear Scratch Detection | Defect | Experimental | OpenCV | 5 | 38 | 53 |
+| `defect.trend` | Defect Trend (SPC) | Defect | Stable | OpenCV | 3 | 44 | 40 |
+| `defect.unevenLight` | Uneven Lighting Defects | Defect | Experimental | OpenCV | 2 | 26 | 29 |
 | `device.readTable` | Read Table Row | Device | Stable | Managed | 3 | 15 | 9 |
 | `device.readTag` | Read Device Tag | Device | Stable | Managed | 1 | 23 | 9 |
 | `device.serialPort` | Serial Request | Device | Preview | Managed | 2 | 22 | 28 |
@@ -81,7 +81,7 @@ Total nodes: **281**
 | `feature.circle` | Circle Finder | Feature | ProductionRecommended | OpenCV | 2 | 18 | 12 |
 | `feature.corner` | Corner Detection | Feature | Stable | OpenCV | 2 | 8 | 9 |
 | `feature.edge` | Edge / Canny | Feature | Stable | OpenCV | 2 | 10 | 6 |
-| `feature.edgeSubpixel` | Subpixel Edge | Feature | Stable | OpenCV | 5 | 21 | 11 |
+| `feature.edgeSubpixel` | Subpixel Edge | Feature | Stable | OpenCV | 6 | 54 | 11 |
 | `feature.ellipse` | Ellipse Detection | Feature | Stable | OpenCV | 2 | 15 | 11 |
 | `feature.gaborBank` | Gabor Texture Energy | Feature | Stable | OpenCV | 2 | 11 | 8 |
 | `feature.line` | Line Finder | Feature | ProductionRecommended | OpenCV | 2 | 16 | 9 |
@@ -118,12 +118,12 @@ Total nodes: **281**
 | `image.crop` | Crop Image | Preprocess | Stable | OpenCV | 4 | 19 | 20 |
 | `image.denoise` | Non-Local Means Denoise | Preprocess | Stable | OpenCV | 4 | 30 | 20 |
 | `image.depthScale` | Depth Scale | Preprocess | Stable | OpenCV | 3 | 28 | 23 |
-| `image.difference` | Image Difference | Defect | Stable | OpenCV | 7 | 65 | 43 |
+| `image.difference` | Image Difference | Defect | Stable | OpenCV | 7 | 65 | 45 |
 | `image.distanceTransform` | Distance Transform | Preprocess | Stable | OpenCV | 2 | 21 | 13 |
-| `image.dynamicThreshold` | Dynamic Defect Threshold | Defect | Stable | OpenCV | 5 | 36 | 36 |
+| `image.dynamicThreshold` | Dynamic Defect Threshold | Defect | Stable | OpenCV | 5 | 36 | 38 |
 | `image.fftFilter` | Frequency Filter (FFT) | Preprocess | Stable | OpenCV | 2 | 30 | 22 |
 | `image.filter` | Image Filter | Preprocess | ProductionRecommended | OpenCV | 3 | 25 | 20 |
-| `image.flatFieldCorrect` | Flat-field Correction | Defect | Stable | OpenCV | 4 | 50 | 48 |
+| `image.flatFieldCorrect` | Flat-field Correction | Defect | Stable | OpenCV | 4 | 50 | 50 |
 | `image.flip` | Mirror Flip | Preprocess | Stable | OpenCV | 3 | 23 | 11 |
 | `image.fuse` | Fuse Frames | Preprocess | Stable | OpenCV | 11 | 30 | 25 |
 | `image.gradient` | Gradient Magnitude and Direction | Preprocess | Stable | OpenCV | 2 | 25 | 16 |
@@ -147,10 +147,10 @@ Total nodes: **281**
 | `image.warpAffine` | Warp Affine Image | Preprocess | Stable | OpenCV | 4 | 21 | 17 |
 | `image.whiteBalance` | White Balance | Preprocess | Stable | OpenCV | 3 | 36 | 26 |
 | `inference.anomaly` | ONNX Anomaly Score | Inference | Stable | Managed | 2 | 15 | 22 |
-| `inference.classification` | ONNX Classification | Inference | Stable | Managed | 2 | 13 | 21 |
+| `inference.classification` | ONNX Classification | Inference | Stable | Managed | 2 | 13 | 24 |
 | `inference.detection` | ONNX Detection | Inference | Stable | Managed | 2 | 24 | 43 |
 | `inference.instanceSegmentation` | ONNX Instance Segmentation (YOLO-Seg) | Inference | Experimental | Managed | 2 | 11 | 22 |
-| `inference.obb` | ONNX Oriented Box Detection (YOLO-OBB) | Inference | Experimental | Managed | 2 | 8 | 20 |
+| `inference.obb` | ONNX Oriented Box Detection (YOLO-OBB) | Inference | Experimental | Managed | 2 | 8 | 23 |
 | `inference.pose` | ONNX Pose (YOLO-Pose) | Inference | Experimental | Managed | 2 | 8 | 23 |
 | `inference.segmentation` | ONNX Semantic Segmentation | Inference | Stable | Managed | 2 | 13 | 16 |
 | `inspection.assemblyRelation` | Assembly Relation Verification | Inspection | Stable | Managed | 9 | 9 | 4 |
@@ -165,7 +165,7 @@ Total nodes: **281**
 | `jlvision.imageGen` | Image Generator | Preprocess | Stable | JLVision | 1 | 11 | 12 |
 | `jlvision.imageOp` | Image Operations | Preprocess | Stable | JLVision | 6 | 14 | 14 |
 | `jlvision.matrixOp` | Matrix Operations | Geometry | Stable | JLVision | 3 | 11 | 10 |
-| `jlvision.measure1d` | 1D Edge Measurement | Measurement | Stable | JLVision | 2 | 52 | 15 |
+| `jlvision.measure1d` | 1D Edge Measurement | Measurement | Stable | JLVision | 2 | 59 | 15 |
 | `jlvision.regionAnalysis` | Region Relations and Distance Analysis | Region | Stable | JLVision | 3 | 9 | 6 |
 | `jlvision.regionFeature` | Region Feature Extraction | Measurement | Stable | JLVision | 3 | 17 | 8 |
 | `jlvision.regionGen` | Region Generator | Region | Stable | JLVision | 1 | 9 | 11 |
@@ -185,51 +185,53 @@ Total nodes: **281**
 | `match.homography` | Homography Registration | Matching | Stable | OpenCV | 5 | 79 | 23 |
 | `match.modelQuality` | Template Quality | Matching | Experimental | OpenCV | 8 | 83 | 17 |
 | `match.pose3d` | PnP Pose | Matching | Stable | OpenCV | 3 | 83 | 30 |
-| `match.shape` | Shape Match | Matching | ProductionRecommended | OpenCV | 3 | 70 | 90 |
+| `match.shape` | Shape Match | Matching | ProductionRecommended | OpenCV | 3 | 70 | 97 |
 | `match.template` | Template Match | Matching | Stable | OpenCV | 6 | 66 | 45 |
-| `measure.arcFit` | Arc Fit | Measurement | Stable | OpenCV | 2 | 68 | 8 |
-| `measure.bestFitAlign` | Best-Fit Alignment | Measurement | Stable | OpenCV | 6 | 90 | 21 |
-| `measure.blobs` | Multi Blob | Measurement | ProductionRecommended | OpenCV | 4 | 69 | 15 |
-| `measure.caliper` | Caliper Edge | Measurement | ProductionRecommended | OpenCV | 5 | 61 | 18 |
-| `measure.caliperArray` | Caliper Array | Measurement | Stable | OpenCV | 5 | 69 | 29 |
-| `measure.caliperCircle` | Caliper Circle | Measurement | Stable | OpenCV | 5 | 64 | 25 |
-| `measure.caliperLine` | Caliper Line | Measurement | Stable | OpenCV | 5 | 61 | 20 |
-| `measure.caliperWidth` | Caliper Width | Measurement | ProductionRecommended | OpenCV | 5 | 80 | 19 |
-| `measure.circleSpacing` | Circle Spacing | Measurement | Stable | OpenCV | 4 | 108 | 13 |
-| `measure.colorDifference` | Color Difference (Delta E) | Measurement | Stable | OpenCV | 6 | 67 | 8 |
-| `measure.concentricity` | Circle Centre Offset | Measurement | Stable | OpenCV | 12 | 109 | 12 |
-| `measure.contourDeviation` | Sampled Contour Deviation | Measurement | Stable | OpenCV | 3 | 59 | 8 |
-| `measure.contourDistance` | Contour Distance | Measurement | Stable | OpenCV | 3 | 64 | 8 |
-| `measure.contourThickness` | Contour Wall Thickness | Measurement | Stable | OpenCV | 5 | 102 | 25 |
-| `measure.curvature` | Contour Curvature | Measurement | Stable | OpenCV | 2 | 97 | 14 |
-| `measure.fitCircle` | Fit Circle | Measurement | Stable | OpenCV | 16 | 151 | 29 |
-| `measure.fitCircleFixedRadius` | Fixed Radius Circle Fit | Measurement | Stable | OpenCV | 4 | 99 | 18 |
-| `measure.fitEllipse` | Ellipse Fit | Measurement | Stable | OpenCV | 2 | 115 | 26 |
-| `measure.fitLine` | Fit Line | Measurement | Stable | OpenCV | 18 | 111 | 28 |
-| `measure.fitRectangle` | Rectangle Contour Fit | Measurement | Stable | OpenCV | 2 | 89 | 13 |
-| `measure.fuzzyCaliper` | Fuzzy Edge Pair | Measurement | Experimental | OpenCV | 2 | 38 | 6 |
-| `measure.fuzzyEdge` | Fuzzy Edge Location | Measurement | Experimental | OpenCV | 2 | 37 | 6 |
-| `measure.gear` | Spur Gear Geometry | Measurement | Preview | OpenCV | 1 | 79 | 8 |
-| `measure.grayHistogram` | Gray Histogram and Percentiles | Measurement | Stable | OpenCV | 4 | 62 | 3 |
-| `measure.grayProjection` | Gray Projection | Measurement | Experimental | OpenCV | 2 | 36 | 2 |
-| `measure.lineSpacing` | Line Spacing | Measurement | Stable | OpenCV | 3 | 55 | 8 |
-| `measure.metrology` | Multi-Object Metrology (JLVision) | Measurement | Stable | OpenCV | 3 | 48 | 17 |
-| `measure.metrologyModel` | GD&T Metrology Model | Measurement | Preview | OpenCV | 5 | 52 | 14 |
-| `measure.metrologyResult` | Select Metrology Result | Measurement | Stable | OpenCV | 2 | 53 | 2 |
-| `measure.mzCircle` | Minimum Zone Circle | Measurement | Stable | OpenCV | 2 | 57 | 8 |
-| `measure.parallelism` | Line Parallelism / Perpendicularity | Measurement | Stable | OpenCV | 3 | 50 | 3 |
-| `measure.pointLineDistance` | Point to Line Distance | Measurement | Stable | OpenCV | 5 | 96 | 10 |
-| `measure.profileFilter` | Profile Filter | Measurement | Preview | OpenCV | 2 | 72 | 16 |
-| `measure.regionIntensity` | Region Gray Statistics | Defect | Stable | OpenCV | 4 | 77 | 33 |
-| `measure.rotatedRect` | Rotated Rectangle | Measurement | Stable | OpenCV | 3 | 78 | 4 |
-| `measure.roughness` | Profile Roughness | Measurement | Preview | OpenCV | 3 | 84 | 14 |
-| `measure.roundness` | Sampled Roundness | Measurement | Stable | OpenCV | 2 | 62 | 6 |
-| `measure.skeletonWidth` | Skeleton Normal Width | Measurement | Stable | OpenCV | 4 | 42 | 8 |
-| `measure.straightness` | Sampled Straightness | Measurement | Stable | OpenCV | 2 | 67 | 8 |
-| `measure.textureEntropy` | Region Texture Entropy | Measurement | Experimental | OpenCV | 3 | 36 | 0 |
-| `measure.thread` | Thread Measurement | Measurement | Preview | OpenCV | 3 | 76 | 10 |
-| `measure.uncertaintyPropagation` | Measurement Uncertainty Propagation | Measurement | Stable | OpenCV | 6 | 41 | 20 |
-| `measure.wallThickness` | Circular Wall Thickness | Measurement | Stable | OpenCV | 4 | 90 | 16 |
+| `measure.arcFit` | Arc Fit | Measurement | Stable | OpenCV | 2 | 75 | 8 |
+| `measure.bestFitAlign` | Best-Fit Alignment | Measurement | Stable | OpenCV | 6 | 97 | 21 |
+| `measure.blobs` | Multi Blob | Measurement | ProductionRecommended | OpenCV | 4 | 76 | 15 |
+| `measure.caliper` | Caliper Edge | Measurement | ProductionRecommended | OpenCV | 6 | 87 | 20 |
+| `measure.caliperArray` | Caliper Array | Measurement | Stable | OpenCV | 6 | 96 | 31 |
+| `measure.caliperCircle` | Caliper Circle | Measurement | Stable | OpenCV | 6 | 91 | 27 |
+| `measure.caliperLine` | Caliper Line | Measurement | Stable | OpenCV | 6 | 85 | 22 |
+| `measure.caliperWidth` | Caliper Width | Measurement | ProductionRecommended | OpenCV | 6 | 107 | 21 |
+| `measure.circleSpacing` | Circle Spacing | Measurement | Stable | OpenCV | 4 | 115 | 13 |
+| `measure.colorDifference` | Color Difference (Delta E) | Measurement | Stable | OpenCV | 6 | 74 | 8 |
+| `measure.concentricity` | Circle Centre Offset | Measurement | Stable | OpenCV | 12 | 116 | 12 |
+| `measure.contourDeviation` | Sampled Contour Deviation | Measurement | Stable | OpenCV | 3 | 66 | 8 |
+| `measure.contourDistance` | Contour Distance | Measurement | Stable | OpenCV | 3 | 71 | 8 |
+| `measure.contourThickness` | Contour Wall Thickness | Measurement | Stable | OpenCV | 5 | 109 | 25 |
+| `measure.curvature` | Contour Curvature | Measurement | Stable | OpenCV | 2 | 104 | 14 |
+| `measure.fitCircle` | Fit Circle | Measurement | Stable | OpenCV | 16 | 158 | 29 |
+| `measure.fitCircleFixedRadius` | Fixed Radius Circle Fit | Measurement | Stable | OpenCV | 4 | 106 | 18 |
+| `measure.fitEllipse` | Ellipse Fit | Measurement | Stable | OpenCV | 2 | 122 | 26 |
+| `measure.fitGeometry` | Unified Geometry Fit | Measurement | Stable | OpenCV | 4 | 63 | 13 |
+| `measure.fitLine` | Fit Line | Measurement | Stable | OpenCV | 18 | 118 | 28 |
+| `measure.fitRectangle` | Rectangle Contour Fit | Measurement | Stable | OpenCV | 2 | 96 | 13 |
+| `measure.fuzzyCaliper` | Fuzzy Edge Pair | Measurement | Experimental | OpenCV | 2 | 45 | 6 |
+| `measure.fuzzyEdge` | Fuzzy Edge Location | Measurement | Experimental | OpenCV | 2 | 44 | 6 |
+| `measure.gear` | Spur Gear Geometry | Measurement | Preview | OpenCV | 1 | 86 | 8 |
+| `measure.grayHistogram` | Gray Histogram and Percentiles | Measurement | Stable | OpenCV | 4 | 69 | 3 |
+| `measure.grayProjection` | Gray Projection | Measurement | Experimental | OpenCV | 2 | 43 | 2 |
+| `measure.lineSpacing` | Line Spacing | Measurement | Stable | OpenCV | 3 | 62 | 8 |
+| `measure.metrology` | Multi-Object Metrology (JLVision) | Measurement | Stable | OpenCV | 3 | 55 | 17 |
+| `measure.metrologyModel` | GD&T Metrology Model | Measurement | Preview | OpenCV | 5 | 59 | 14 |
+| `measure.metrologyResult` | Select Metrology Result | Measurement | Stable | OpenCV | 2 | 60 | 2 |
+| `measure.mzCircle` | Minimum Zone Circle | Measurement | Stable | OpenCV | 2 | 64 | 8 |
+| `measure.parallelism` | Line Parallelism / Perpendicularity | Measurement | Stable | OpenCV | 3 | 57 | 3 |
+| `measure.pointCloudCompare3D` | 3D Point Cloud & CAD Compare | Measurement | Stable | OpenCV | 4 | 75 | 34 |
+| `measure.pointLineDistance` | Point to Line Distance | Measurement | Stable | OpenCV | 5 | 103 | 10 |
+| `measure.profileFilter` | Profile Filter | Measurement | Preview | OpenCV | 2 | 79 | 16 |
+| `measure.regionIntensity` | Region Gray Statistics | Defect | Stable | OpenCV | 4 | 84 | 35 |
+| `measure.rotatedRect` | Rotated Rectangle | Measurement | Stable | OpenCV | 3 | 85 | 4 |
+| `measure.roughness` | Profile Roughness | Measurement | Preview | OpenCV | 3 | 91 | 14 |
+| `measure.roundness` | Sampled Roundness | Measurement | Stable | OpenCV | 2 | 69 | 6 |
+| `measure.skeletonWidth` | Skeleton Normal Width | Measurement | Stable | OpenCV | 4 | 49 | 8 |
+| `measure.straightness` | Sampled Straightness | Measurement | Stable | OpenCV | 2 | 74 | 8 |
+| `measure.textureEntropy` | Region Texture Entropy | Measurement | Experimental | OpenCV | 3 | 43 | 0 |
+| `measure.thread` | Thread Measurement | Measurement | Preview | OpenCV | 3 | 83 | 10 |
+| `measure.uncertaintyPropagation` | Measurement Uncertainty Propagation | Measurement | Stable | OpenCV | 6 | 48 | 20 |
+| `measure.wallThickness` | Circular Wall Thickness | Measurement | Stable | OpenCV | 4 | 97 | 16 |
 | `output.database` | Write Result Record | Output | Preview | Managed | 5 | 16 | 8 |
 | `output.exportResult` | Export Result | Output | Stable | Managed | 2 | 10 | 12 |
 | `output.httpRequest` | HTTP Request | Output | Stable | Managed | 5 | 13 | 15 |
@@ -238,7 +240,7 @@ Total nodes: **281**
 | `recognition.aruco` | ArUco Marker | Recognition | Stable | OpenCV | 3 | 16 | 13 |
 | `recognition.barcode` | Barcode / QR Decode | Recognition | Stable | OpenCV | 2 | 9 | 13 |
 | `recognition.barcodeQuality` | Barcode Quality Metrics | Recognition | Preview | OpenCV | 4 | 25 | 8 |
-| `recognition.ocr` | OCR | Recognition | Stable | OpenCV | 2 | 12 | 13 |
+| `recognition.ocr` | OCR | Recognition | Stable | OpenCV | 2 | 25 | 39 |
 | `region.boolean` | Region Boolean | Region | Stable | OpenCV | 3 | 13 | 1 |
 | `region.boundary` | Region Boundary | Region | Stable | OpenCV | 2 | 19 | 2 |
 | `region.connectedComponents` | Connected Regions | Region | Stable | OpenCV | 4 | 21 | 9 |
@@ -270,12 +272,12 @@ Total nodes: **281**
 | `script.csharp` | C# Script | Script | Preview | Managed | 10 | 8 | 9 |
 | `surface.photometricStereo` | Photometric Stereo Surface | Surface | Stable | Managed | 5 | 11 | 9 |
 | `text.validate` | Validate Text | Recognition | Stable | OpenCV | 3 | 15 | 13 |
-| `tolerance.datum` | Datum Frame (A + projected B) | Measurement | Stable | Managed | 4 | 53 | 6 |
-| `tolerance.drf` | Datum Frame (A|B intersection) | Measurement | Stable | Managed | 4 | 56 | 7 |
-| `tolerance.position` | True Position | Measurement | Stable | Managed | 8 | 53 | 13 |
-| `tolerance.profile` | Profile of a Line | Measurement | Stable | Managed | 5 | 65 | 4 |
-| `tolerance.runout` | Circular / Total Runout | Measurement | Stable | Managed | 5 | 61 | 7 |
-| `tolerance.stackup` | Tolerance Stack-Up | Measurement | Preview | Managed | 7 | 69 | 12 |
+| `tolerance.datum` | Datum Frame (A + projected B) | Measurement | Stable | Managed | 4 | 60 | 6 |
+| `tolerance.drf` | Datum Frame (A|B intersection) | Measurement | Stable | Managed | 4 | 63 | 7 |
+| `tolerance.position` | True Position | Measurement | Stable | Managed | 8 | 60 | 13 |
+| `tolerance.profile` | Profile of a Line | Measurement | Stable | Managed | 5 | 72 | 4 |
+| `tolerance.runout` | Circular / Total Runout | Measurement | Stable | Managed | 5 | 68 | 7 |
+| `tolerance.stackup` | Tolerance Stack-Up | Measurement | Preview | Managed | 7 | 75 | 12 |
 | `value.arithmetic` | Arithmetic | Value | Stable | Managed | 3 | 10 | 4 |
 | `value.counter` | Run Counter | Value | Preview | Managed | 4 | 13 | 8 |
 | `value.jsonBuild` | Build JSON | Value | Stable | Managed | 7 | 6 | 5 |

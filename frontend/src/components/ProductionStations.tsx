@@ -109,7 +109,7 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
   const [controlBatch, setControlBatch] = useState<StationControlBatch | null>(null);
   const [controlError, setControlError] = useState<string | null>(null);
 
-  if (!stations && !error) return <Spin>{text('正在读取工位总览…', 'Loading station overview…')}</Spin>;
+  if (!stations && !error) return <Spin data-testid="production-stations-loading">{text('正在读取工位总览…', 'Loading station overview…')}</Spin>;
 
   const recent = new Map((canSend ? rollouts.data ?? [] : []).map((rollout) => [rollout.delivery.stationId, rollout]));
   const query = search.trim().toLocaleLowerCase();
@@ -152,20 +152,20 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
     }
   };
 
-  return <section className="station-overview" aria-label={text('多工位总览', 'Multi-station overview')}>
+  return <section className="station-overview" data-testid="production-stations-overview" aria-label={text('多工位总览', 'Multi-station overview')}>
     <div className="workstation-heading">
       <div><h2>{text('多工位总览', 'Multi-station overview')}</h2>
         {rows.length > 0 && <p>{error ? text('正在显示最后一次读取结果', 'Showing the last read result') : onlineCount + ' / ' + rows.length + text(' 在线 · ', ' online · ') + attentionCount + text(' 个需关注', ' need attention')}</p>}
       </div>
       <Space wrap>
         {rows.length > 0 && <>
-          <Input allowClear aria-label={text('搜索工位或配方', 'Search stations or recipes')} placeholder={text('搜索工位或配方', 'Search stations or recipes')} value={search}
+          <Input data-testid="production-stations-search" allowClear aria-label={text('搜索工位或配方', 'Search stations or recipes')} placeholder={text('搜索工位或配方', 'Search stations or recipes')} value={search}
             onChange={(event) => setSearch(event.target.value)} />
-          <Checkbox checked={onlyAttention} disabled={Boolean(error)} onChange={(event) => {
+          <Checkbox data-testid="production-stations-attention-checkbox" checked={onlyAttention} disabled={Boolean(error)} onChange={(event) => {
             setOnlyAttention(event.target.checked);
             if (event.target.checked) setPhase('all');
           }}>{text('仅看需关注', 'Attention only')}</Checkbox>
-          {canSend && (recent.size > 0 || phase !== 'all') && <Select aria-label={text('下发进度', 'Rollout progress')} className="station-rollout-filter" value={phase}
+          {canSend && (recent.size > 0 || phase !== 'all') && <Select data-testid="production-stations-phase-select" aria-label={text('下发进度', 'Rollout progress')} className="station-rollout-filter" value={phase}
             disabled={Boolean(error || rollouts.error)} onChange={(value) => {
               setPhase(value);
               if (value !== 'all') setOnlyAttention(false);
@@ -174,19 +174,19 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
               { value: 'AwaitingSwitch', label: text('待切换', 'Awaiting switch') }, { value: 'Running', label: text('已切换运行', 'Switched and running') },
             ]} />}
         </>}
-        <Button loading={refreshing} onClick={() => { refresh(); rollouts.refresh(); }}>{text('刷新总览', 'Refresh overview')}</Button>
-        {canControl && <Button type="primary" disabled={startIds.length === 0 || selectionTooLarge || controlAction !== null}
+        <Button data-testid="production-stations-refresh-btn" loading={refreshing} onClick={() => { refresh(); rollouts.refresh(); }}>{text('刷新总览', 'Refresh overview')}</Button>
+        {canControl && <Button data-testid="production-stations-start-selected-btn" type="primary" disabled={startIds.length === 0 || selectionTooLarge || controlAction !== null}
           loading={controlAction === 'Start'} onClick={() => setPendingControlAction('Start')}>{text('启动已选', 'Start selected')}</Button>}
-        {canControl && <Button danger disabled={stopIds.length === 0 || selectionTooLarge || controlAction !== null}
+        {canControl && <Button data-testid="production-stations-stop-selected-btn" danger disabled={stopIds.length === 0 || selectionTooLarge || controlAction !== null}
           loading={controlAction === 'Stop'} onClick={() => setPendingControlAction('Stop')}>{text('停止已选', 'Stop selected')}</Button>}
-        {canSend && rows.length > 0 && <Button disabled={simulation} onClick={() => setWizardOpen(true)}>{text('添加工位', 'Add station')}</Button>}
-        {canSend && <Button type="primary" disabled={!stations || Boolean(error) || simulation} onClick={() => setRolloutOpen(true)}>{text('配方分批下发', 'Batch recipe rollout')}</Button>}
+        {canSend && rows.length > 0 && <Button data-testid="production-stations-add-btn" disabled={simulation} onClick={() => setWizardOpen(true)}>{text('添加工位', 'Add station')}</Button>}
+        {canSend && <Button data-testid="production-stations-rollout-btn" type="primary" disabled={!stations || Boolean(error) || simulation} onClick={() => setRolloutOpen(true)}>{text('配方分批下发', 'Batch recipe rollout')}</Button>}
       </Space>
     </div>
-    {simulation && <Alert type="info" showIcon title={text('开发仿真工位', 'Development simulation stations')}
+    {simulation && <Alert data-testid="production-stations-simulation" type="info" showIcon title={text('开发仿真工位', 'Development simulation stations')}
       description={text('当前宿主未配置真实工位，以下在线、待切换和超时数据仅用于界面预览；仿真状态下不允许新增工位或下发配方。', 'This host has no real stations configured; the online, switching, and timeout data below is for interface preview only. Adding stations or rolling out recipes is disabled while simulation is on.')} />}
-    {error && <Alert type="warning" showIcon title={text('工位状态尚未确认', 'Station status not confirmed yet')} description={error} />}
-    {canSend && rollouts.error && <Alert type="warning" showIcon title={text('工位下发进度未更新', 'Station rollout progress not updated')} description={rollouts.error} />}
+    {error && <Alert data-testid="production-stations-error" type="warning" showIcon title={text('工位状态尚未确认', 'Station status not confirmed yet')} description={error} />}
+    {canSend && rollouts.error && <Alert data-testid="production-stations-rollout-error" type="warning" showIcon title={text('工位下发进度未更新', 'Station rollout progress not updated')} description={rollouts.error} />}
     {canControl && selectedStationIds.length > 0 && <Alert
       type={selectionTooLarge ? 'error' : 'info'} showIcon
       title={text(`已选 ${selectedStationIds.length} 个工位`, `${selectedStationIds.length} station(s) selected`)}
@@ -226,12 +226,12 @@ export default function ProductionStations({ canSend, canControl }: { canSend: b
         ? text('各工位会使用自己的已配置生产作业并发启动。请确认现场设备、夹具与安全条件；离线或未配置控制令牌的工位不会提交。', 'Each station starts concurrently with its own configured production job. Confirm the on-site devices, fixtures, and safety conditions; stations that are offline or lack a control token are not submitted.')
         : text('各工位会并发停止各自的生产循环。离线或未配置控制令牌的工位不会提交。', 'Each station stops its own production cycle concurrently. Stations that are offline or lack a control token are not submitted.')}
     </Modal>
-    {stations?.length === 0 && !error && <div style={{ display: 'grid', gap: 8, justifyItems: 'center', paddingBottom: 4 }}>
+    {stations?.length === 0 && !error && <div data-testid="production-stations-empty" style={{ display: 'grid', gap: 8, justifyItems: 'center', paddingBottom: 4 }}>
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description={text('当前宿主尚未配置工位', 'No stations configured on this host yet')} />
       <p style={{ margin: 0, maxWidth: 560, textAlign: 'center', color: 'var(--vs-text-4)', fontSize: 12, lineHeight: 1.7 }}>
         {text('工位登记要改总览宿主的站点配置并重启。用向导按后端同一套规则生成配置片段与令牌环境变量， 避免手写 ID、地址或令牌把宿主卡在启动校验上。', 'Registering stations requires changing the site configuration of the overview host and restarting it. Use the wizard to generate configuration snippets and token environment variables by the same rules as the backend, instead of hand-writing IDs, addresses, or tokens that stall the host at startup validation.')}
       </p>
-      {canSend && <Button type="primary" onClick={() => setWizardOpen(true)}>{text('生成工位配置', 'Generate station configuration')}</Button>}
+      {canSend && <Button data-testid="production-stations-generate-btn" type="primary" onClick={() => setWizardOpen(true)}>{text('生成工位配置', 'Generate station configuration')}</Button>}
     </div>}
     {wizardOpen && <Suspense fallback={null}>
       <StationSetupWizard startIndex={rows.length} existingIds={rows.map(({ station }) => station.id)}

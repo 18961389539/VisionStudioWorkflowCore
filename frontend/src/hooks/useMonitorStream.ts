@@ -28,12 +28,26 @@ export type MonitorSnapshot = {
   runtimes?: ContractDto<'ProductionStationRuntimeStatus'>[] | null;
 };
 
+export type MonitorConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'disconnected';
+export type MonitorConnectionInfo = {
+  state: MonitorConnectionState;
+  retryAttempt: number;
+  lastConnectedAt?: Date;
+};
+
 const retryDelays = [1000, 3000, 10_000, 30_000];
 let shared: HubConnection | undefined;
 let currentSnapshot: MonitorSnapshot | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryAttempt = 0;
+let connectionInfo: MonitorConnectionInfo = { state: 'disconnected', retryAttempt: 0 };
 const listeners = new Set<(snapshot: MonitorSnapshot | undefined) => void>();
+const connectionListeners = new Set<(info: MonitorConnectionInfo) => void>();
+
+function publishConnectionInfo(next: MonitorConnectionInfo) {
+  connectionInfo = next;
+  connectionListeners.forEach((listener) => listener(next));
+}
 
 function publish(snapshot: MonitorSnapshot | undefined) {
   currentSnapshot = snapshot;
@@ -44,6 +58,7 @@ function scheduleRetry() {
   if (listeners.size === 0 || retryTimer !== undefined) return;
   const delay = retryDelays[retryAttempt];
   retryAttempt = Math.min(retryAttempt + 1, retryDelays.length - 1);
+  publishConnectionInfo({ ...connectionInfo, state: 'reconnecting', retryAttempt });
   retryTimer = setTimeout(() => {
     retryTimer = undefined;
     ensureStarted();
@@ -63,9 +78,19 @@ function createConnection(): HubConnection {
       && (previous.statusVersion ?? 0) > (next.statusVersion ?? 0)) return;
     publish(snapshot);
   });
+  connection.onreconnecting?.(() => {
+    if (shared !== connection) return;
+    publishConnectionInfo({ ...connectionInfo, state: 'reconnecting', retryAttempt: Math.max(1, retryAttempt) });
+  });
+  connection.onreconnected?.(() => {
+    if (shared !== connection) return;
+    retryAttempt = 0;
+    publishConnectionInfo({ state: 'connected', retryAttempt: 0, lastConnectedAt: new Date() });
+  });
   connection.onclose(() => {
     if (shared !== connection) return;
     publish(undefined);
+    publishConnectionInfo({ ...connectionInfo, state: 'disconnected', retryAttempt });
     scheduleRetry();
   });
   return connection;
@@ -76,13 +101,40 @@ function ensureStarted() {
   try {
     const connection = shared ??= createConnection();
     if (connection.state !== HubConnectionState.Disconnected) return;
+    publishConnectionInfo({
+      ...connectionInfo,
+      state: retryAttempt > 0 ? 'reconnecting' : 'connecting',
+      retryAttempt,
+    });
     void connection.start().then(() => {
-      if (shared === connection && connection.state === HubConnectionState.Connected) retryAttempt = 0;
+      if (shared === connection && connection.state === HubConnectionState.Connected) {
+        retryAttempt = 0;
+        publishConnectionInfo({ state: 'connected', retryAttempt: 0, lastConnectedAt: new Date() });
+      }
     }, () => { if (shared === connection) scheduleRetry(); });
   } catch {
     // Resolving a relative endpoint can throw synchronously when the document has no usable base URL.
     scheduleRetry();
   }
+}
+
+export function reconnectMonitorStream() {
+  clearTimeout(retryTimer);
+  retryTimer = undefined;
+  retryAttempt = 0;
+  ensureStarted();
+}
+
+export function useMonitorConnectionState(): MonitorConnectionInfo {
+  const [info, setInfo] = useState<MonitorConnectionInfo>(() => connectionInfo);
+  useEffect(() => {
+    connectionListeners.add(setInfo);
+    setInfo(connectionInfo);
+    return () => {
+      connectionListeners.delete(setInfo);
+    };
+  }, []);
+  return info;
 }
 
 /**
@@ -106,6 +158,7 @@ export function useMonitorSnapshot(enabled: boolean): MonitorSnapshot | undefine
       const connection = shared;
       shared = undefined;
       currentSnapshot = undefined;
+      publishConnectionInfo({ state: 'disconnected', retryAttempt: 0 });
       if (connection && connection.state !== HubConnectionState.Disconnected) void connection.stop().catch(() => undefined);
     };
   }, [enabled]);

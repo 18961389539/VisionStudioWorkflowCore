@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using VisionStudio.Abstractions;
 using VisionStudio.Api.Contracts;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
@@ -32,6 +33,12 @@ public sealed record SystemComponentsManifestDto(
 
 public static class SystemEndpoints
 {
+    private static string FormatMajorMinorTag(string version)
+    {
+        var parts = version.Split('-')[0].Split('.');
+        return parts.Length >= 2 ? $"V{parts[0]}.{parts[1]}" : $"V{version}";
+    }
+
     private sealed record CachedCatalogSnapshot(
         long Revision,
         IReadOnlyList<NodeCatalogItem> Catalog,
@@ -80,10 +87,378 @@ public static class SystemEndpoints
             return Results.Ok(new { released = true, detail = reason });
         }).RequireAdministrator("lease.release", "lease");
 
-        // Q11/R07：status/ready/productionReady 的语义保持不变，但拆成两个出口（2026-11-13）：
-        //  · /healthz 匿名，只回答"活着吗 / 能接业务吗"，供编排、发布脚本与反向代理探测；
+        // Q11/R07：status/ready/productionReady 的语义保持不变，拆成匿名探针与认证详情出口：
+        //  · /health/live、/health/ready、/health/production-ready 与 /healthz 匿名，仅返回布尔/状态与脱敏摘要（不含内部路径与堆栈）；
         //  · /api/health 需要认证，保留降级原因、阻断项、审计/日志/帧池/脚本 Worker 等内部细节。
-        // 详细正文会出现文件路径、运行 id 与错误原文，不再匿名挂载。
+        app.MapGet("/health/live", () => Results.Ok(new { status = "ok", live = true }))
+            .AllowAnonymous();
+
+        app.MapGet("/health/ready", async (
+            SqliteMetadataDatabase db,
+            StorageMaintenanceCoordinator maintenance,
+            DeviceProfileStore deviceProfiles,
+            ScriptWorkerSupervisor scriptWorkers,
+            PluginManager plugins,
+            ModelPackageService modelPackages,
+            ShapeModelAssetStore shapeModels,
+            AuditEventStore audits,
+            RollingFileLoggerProvider logs,
+            VisionNodeRegistry registry,
+            CancellationToken ct) =>
+        {
+            var checks = new Dictionary<string, object>(StringComparer.Ordinal);
+
+            bool dbOk;
+            int currentSchemaVersion = 0;
+            int targetSchemaVersion = db.CurrentSchemaVersion;
+            bool schemaUpToDate = false;
+            try
+            {
+                var schemaStatus = await db.GetSchemaStatusAsync(ct);
+                currentSchemaVersion = schemaStatus.CurrentVersion;
+                targetSchemaVersion = schemaStatus.TargetVersion;
+                schemaUpToDate = schemaStatus.UpToDate;
+                dbOk = schemaStatus.UpToDate && schemaStatus.CurrentVersion > 0;
+            }
+            catch
+            {
+                dbOk = false;
+            }
+            checks["database"] = new
+            {
+                ok = dbOk,
+                status = dbOk ? "ok" : "unavailable",
+                schemaUpToDate,
+                currentVersion = currentSchemaVersion,
+                targetVersion = targetSchemaVersion
+            };
+
+            var storageOk = !maintenance.IsFailureLocked && !maintenance.IsRestartPending && !maintenance.IsMaintenanceActive;
+            checks["storage"] = new
+            {
+                ok = storageOk,
+                status = storageOk ? "ok" : "degraded",
+                failureLocked = maintenance.IsFailureLocked,
+                restartPending = maintenance.IsRestartPending,
+                maintenanceActive = maintenance.IsMaintenanceActive
+            };
+
+            var profileProblemCount = deviceProfiles.Problems.Count;
+            var configOk = profileProblemCount == 0;
+            checks["configuration"] = new
+            {
+                ok = configOk,
+                status = configOk ? "ok" : "degraded",
+                problemCount = profileProblemCount
+            };
+
+            var scriptStatus = scriptWorkers.Status;
+            var pluginList = plugins.Plugins;
+            var pluginsOk = !scriptStatus.CircuitOpen;
+            checks["plugins"] = new
+            {
+                ok = pluginsOk,
+                status = pluginsOk ? "ok" : "degraded",
+                scriptWorkerState = scriptStatus.State,
+                circuitOpen = scriptStatus.CircuitOpen,
+                loadedPlugins = pluginList.Count(p => p.Enabled),
+                totalPlugins = pluginList.Count
+            };
+
+            bool modelsOk;
+            int packageCount = 0;
+            int shapeAssetCount = 0;
+            try
+            {
+                packageCount = modelPackages.List().Count;
+                shapeAssetCount = (await shapeModels.ListAsync(ct)).Count;
+                modelsOk = true;
+            }
+            catch
+            {
+                modelsOk = false;
+            }
+            checks["models"] = new
+            {
+                ok = modelsOk,
+                status = modelsOk ? "ok" : "unavailable",
+                packageCount,
+                shapeAssetCount
+            };
+
+            var catalogReady = registry.Catalog.Count > 0;
+            var auditHealthy = audits.PersistFailures == 0 && audits.ShutdownFailures == 0;
+            var loggingHealthy = logs.DroppedEntries == 0 && logs.WriteFailures == 0 && logs.FlushFailures == 0;
+            var apiDepsOk = catalogReady && auditHealthy && loggingHealthy;
+            checks["apiDependencies"] = new
+            {
+                ok = apiDepsOk,
+                status = apiDepsOk ? "ok" : "degraded",
+                catalogReady,
+                auditHealthy,
+                loggingHealthy
+            };
+
+            var ready = dbOk && storageOk && configOk && pluginsOk && modelsOk && apiDepsOk;
+            return ready
+                ? Results.Ok(new { status = "ok", ready = true, checks })
+                : Results.Json(new { status = "not_ready", ready = false, checks }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }).AllowAnonymous();
+
+        app.MapGet("/health/production-ready", async (
+            CameraManager cameras,
+            DeviceManager devices,
+            RobotManager robots,
+            StationHandshakeService handshakes,
+            ProductionRuntimeService production,
+            DeviceActionAuthorizationService authorization,
+            DeviceProfileStore deviceProfiles,
+            CalibrationAssetStore calibrations,
+            VisionNodeRegistry registry,
+            StorageCapacityService storageCapacity,
+            StorageMaintenanceCoordinator maintenance,
+            ModelPackageService modelPackages,
+            ShapeModelAssetStore shapeModels,
+            CommercialLicenseService licenseService,
+            AuditEventStore audits,
+            RollingFileLoggerProvider logs,
+            CancellationToken ct) =>
+        {
+            var checks = new Dictionary<string, object>(StringComparer.Ordinal);
+            var blockers = new List<string>();
+
+            var cameraList = cameras.List();
+            var faultedCameras = cameraList.Count(c =>
+                c.State == CameraState.Faulted);
+            var streamingCameras = cameraList.Count(c => c.State == CameraState.Streaming);
+            var cameraOk = faultedCameras == 0;
+            if (!cameraOk) blockers.Add("camera_faulted");
+            checks["camera"] = new
+            {
+                ok = cameraOk,
+                status = cameraOk ? "ok" : "blocked",
+                total = cameraList.Count,
+                streaming = streamingCameras,
+                faulted = faultedCameras
+            };
+
+            var deviceList = devices.List();
+            var robotList = robots.List();
+            var faultedDevices = deviceList.Count(d => d.ConnectionState == DeviceConnectionState.Faulted);
+            var faultedRobots = robotList.Count(r => r.ConnectionState == RobotConnectionState.Faulted);
+            var plcRobotOk = faultedDevices == 0 && faultedRobots == 0;
+            if (faultedDevices > 0) blockers.Add("device_faulted");
+            if (faultedRobots > 0) blockers.Add("robot_faulted");
+            checks["plcRobot"] = new
+            {
+                ok = plcRobotOk,
+                status = plcRobotOk ? "ok" : "blocked",
+                deviceCount = deviceList.Count,
+                connectedDevices = deviceList.Count(d => d.ConnectionState == DeviceConnectionState.Connected),
+                faultedDevices,
+                robotCount = robotList.Count,
+                connectedRobots = robotList.Count(r => r.ConnectionState == RobotConnectionState.Connected),
+                faultedRobots
+            };
+
+            var handshakeList = handshakes.List();
+            var faultedHandshakes = handshakeList.Count(h => h.State == VisionStationHandshakeState.Faulted);
+            var stationStatuses = production.ListStatuses();
+            var faultedStations = stationStatuses.Count(s => s.State == ProductionRuntimeState.Faulted);
+            var lockedStations = stationStatuses.Count(s => s.ProductionLocked);
+            var unresolvedAction = authorization.UnresolvedProductionState() is not null;
+            bool unresolvedManual;
+            try
+            {
+                unresolvedManual = authorization.UnresolvedManualIntents().Count > 0;
+            }
+            catch
+            {
+                unresolvedManual = true;
+                blockers.Add("manual_action_intent_unreadable");
+            }
+            var actionFailureLock = authorization.StateTransitionFailures.Count > 0;
+            if (faultedHandshakes > 0) blockers.Add("station_handshake_faulted");
+            if (faultedStations > 0) blockers.Add("production_station_faulted");
+            if (lockedStations > 0) blockers.Add("production_station_locked");
+            if (unresolvedAction) blockers.Add("unresolved_device_action_intent");
+            if (unresolvedManual) blockers.Add("unresolved_manual_device_action");
+            if (actionFailureLock) blockers.Add("device_action_failure_lock");
+            var handshakeOk = faultedHandshakes == 0 && faultedStations == 0 && lockedStations == 0
+                && !unresolvedAction && !unresolvedManual && !actionFailureLock;
+            checks["stationHandshake"] = new
+            {
+                ok = handshakeOk,
+                status = handshakeOk ? "ok" : "blocked",
+                handshakeCount = handshakeList.Count,
+                faultedHandshakes,
+                stationCount = stationStatuses.Count,
+                faultedStations,
+                lockedStations
+            };
+
+            bool calibrationOk;
+            int calibrationCount = 0;
+            int publishedCalibrationCount = 0;
+            try
+            {
+                var calList = await calibrations.ListAsync(ct);
+                calibrationCount = calList.Count;
+                publishedCalibrationCount = calList.Count(c => c.PublishedVersion is not null);
+                calibrationOk = true;
+            }
+            catch
+            {
+                calibrationOk = false;
+                blockers.Add("calibration_store_unavailable");
+            }
+            checks["calibration"] = new
+            {
+                ok = calibrationOk,
+                status = calibrationOk ? "ok" : "blocked",
+                assetCount = calibrationCount,
+                publishedCount = publishedCalibrationCount
+            };
+
+            var configuredStations = stationStatuses.Count(s => !string.IsNullOrWhiteSpace(s.JobId));
+            var runningStations = stationStatuses.Count(s => s.State == ProductionRuntimeState.Running);
+            var recipeJobOk = faultedStations == 0;
+            checks["currentRecipeJob"] = new
+            {
+                ok = recipeJobOk,
+                status = recipeJobOk ? "ok" : "blocked",
+                configuredStations,
+                runningStations
+            };
+
+            var catalogNodes = registry.Catalog;
+            var experimentalNodes = catalogNodes.Count(n => n.Maturity == NodeMaturity.Experimental);
+            var previewNodes = catalogNodes.Count(n => n.Maturity == NodeMaturity.Preview);
+            var nodeMaturityOk = catalogNodes.Count > 0;
+            if (!nodeMaturityOk) blockers.Add("node_catalog_empty");
+            checks["nodeMaturity"] = new
+            {
+                ok = nodeMaturityOk,
+                status = nodeMaturityOk ? "ok" : "blocked",
+                totalNodes = catalogNodes.Count,
+                experimentalNodes,
+                previewNodes
+            };
+
+            var managedMemoryMb = Math.Round(GC.GetTotalMemory(false) / (1024.0 * 1024.0), 1);
+            var workingSetMb = Math.Round(Environment.WorkingSet / (1024.0 * 1024.0), 1);
+            var framePoolBytes = FrameMatPool.PooledBytes;
+            checks["resourceBudget"] = new
+            {
+                ok = true,
+                status = "ok",
+                managedMemoryMb,
+                workingSetMb,
+                framePoolBytes,
+                framePoolMaxBytes = FrameMatPool.MaxPooledBytes
+            };
+
+            bool diskOk;
+            string diskLevel = "Unknown";
+            bool diskProductionAllowed = false;
+            double? freeGb = null;
+            try
+            {
+                var capacity = storageCapacity.LastStatus ?? await storageCapacity.RefreshAsync(ct);
+                diskLevel = capacity.Level.ToString();
+                diskProductionAllowed = capacity.ProductionStartAllowed;
+                freeGb = Math.Round(capacity.AvailableFreeBytes / (1024.0 * 1024.0 * 1024.0), 2);
+                diskOk = capacity.ProductionStartAllowed && !maintenance.IsFailureLocked && !maintenance.IsRestartPending && !maintenance.IsMaintenanceActive;
+                if (!capacity.ProductionStartAllowed) blockers.Add("disk_space_critical");
+            }
+            catch
+            {
+                diskOk = false;
+                blockers.Add("disk_space_unavailable");
+            }
+            if (maintenance.IsFailureLocked) blockers.Add("storage_failure_locked");
+            if (maintenance.IsRestartPending) blockers.Add("storage_restart_pending");
+            if (maintenance.IsMaintenanceActive) blockers.Add("storage_maintenance_active");
+            checks["diskSpace"] = new
+            {
+                ok = diskOk,
+                status = diskOk ? "ok" : "blocked",
+                level = diskLevel,
+                productionAllowed = diskProductionAllowed,
+                freeGb
+            };
+
+            bool modelsOk;
+            int packageCount = 0;
+            int shapeAssetCount = 0;
+            try
+            {
+                packageCount = modelPackages.List().Count;
+                shapeAssetCount = (await shapeModels.ListAsync(ct)).Count;
+                modelsOk = true;
+            }
+            catch
+            {
+                modelsOk = false;
+                blockers.Add("model_verification_failed");
+            }
+            checks["modelVerification"] = new
+            {
+                ok = modelsOk,
+                status = modelsOk ? "ok" : "blocked",
+                packageCount,
+                shapeAssetCount
+            };
+
+            var license = await licenseService.GetCurrentStatusAsync(ct);
+            var licenseBlocked = license.EffectiveMode == LicenseEnforcementMode.Strict && !license.Valid;
+            if (licenseBlocked) blockers.Add("license_invalid_or_missing");
+            checks["license"] = new
+            {
+                ok = !licenseBlocked,
+                status = licenseBlocked ? "blocked" : "ok",
+                mode = license.EffectiveMode.ToString(),
+                valid = license.Valid,
+                expired = license.Expired,
+                revoked = license.Revoked
+            };
+
+            var totalQueued = 0;
+            foreach (var station in stationStatuses)
+            {
+                try { totalQueued += production.ListTriggers(station.StationId).Count; }
+                catch { /* station may have been removed concurrently */ }
+            }
+            var queueOk = !production.AnyStationProductionLocked && !production.AnyStationFaulted;
+            checks["productionQueue"] = new
+            {
+                ok = queueOk,
+                status = queueOk ? "ok" : "blocked",
+                stationCount = stationStatuses.Count,
+                queuedCount = totalQueued
+            };
+
+            var auditOk = audits.PersistFailures == 0 && audits.ShutdownFailures == 0;
+            if (!auditOk) blockers.Add("audit_write_failures");
+            checks["auditWrite"] = new
+            {
+                ok = auditOk,
+                status = auditOk ? "ok" : "blocked",
+                healthy = auditOk
+            };
+
+            if (deviceProfiles.Problems.Count > 0) blockers.Add("device_profile_integrity_degraded");
+            if (logs.DroppedEntries > 0 || logs.WriteFailures > 0 || logs.FlushFailures > 0) blockers.Add("logging_degraded");
+
+            var distinctBlockers = blockers.Distinct(StringComparer.Ordinal).ToArray();
+            var productionReady = distinctBlockers.Length == 0;
+            return productionReady
+                ? Results.Ok(new { status = "ok", productionReady = true, checks, blockers = distinctBlockers })
+                : Results.Json(
+                    new { status = "blocked", productionReady = false, checks, blockers = distinctBlockers },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+        }).AllowAnonymous();
+
         app.MapGet("/healthz", (AuditEventStore audits, RollingFileLoggerProvider logs, StorageMaintenanceCoordinator maintenance,
             ProductionRuntimeService production, DeviceManager devices, RobotManager robots, DeviceActionAuthorizationService authorization,
             DeviceProfileStore deviceProfiles, ScriptWorkerSupervisor scriptWorkers) =>
@@ -114,7 +489,7 @@ public static class SystemEndpoints
                 version = StorageBackupService.VisionStudioVersion(),
                 workflowEngine = "Workflow Core 3.21.0",
                 pluginLoader = "McMaster.NETCore.Plugins 2.0.0",
-                mvp = "V0.63 case verification gate + dataset regression evidence",
+                mvp = $"{FormatMajorMinorTag(StorageBackupService.VisionStudioVersion())} case verification gate + dataset regression evidence",
                 // P1：自动备份调度状态与最近一次备份（含手工备份）的新鲜度。
                 backup = new
                 {

@@ -262,8 +262,8 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
     <div className="recipe-rollout-form">
       <p>{text(`选择已发布的配方和本批工位。接收后生成本地草稿，由站点工程师发布。每批最多 ${maxBatchStations} 个工位。`, `Select a published recipe and the stations for this batch. Receipts create a local draft that the site engineer publishes. Up to ${maxBatchStations} stations per batch.`)}</p>
       <div className="workstation-heading"><label htmlFor="rollout-recipe">{text('来源配方', 'Source recipe')}</label>
-        <Button size="small" disabled={pending} onClick={recipes.refresh}>{text('刷新来源', 'Refresh source')}</Button></div>
-      <Select id="rollout-recipe" aria-label={text('来源配方', 'Source recipe')} placeholder={text('选择已发布版本', 'Select a published version')} value={jobId} disabled={pending}
+        <Button data-testid="production-rollout-refresh-source-btn" size="small" disabled={pending} onClick={recipes.refresh}>{text('刷新来源', 'Refresh source')}</Button></div>
+      <Select data-testid="production-rollout-job-select" id="rollout-recipe" aria-label={text('来源配方', 'Source recipe')} placeholder={text('选择已发布版本', 'Select a published version')} value={jobId} disabled={pending}
         onChange={(id) => { setJobId(id); setRetryBatch(undefined); }} options={recipes.data?.filter((job) => publishedJob(job)).map((job) => ({
           value: job.id, label: job.name + ' · ' + versionLabel(job.publishedVersion),
         }))} />
@@ -278,14 +278,14 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
               disabled: selectedCount >= maxBatchStations && !stationIds.includes(station.id),
             }))} />}
       </fieldset>
-      {retryBatch && <Alert type={retryAvailable ? 'info' : 'warning'} showIcon
+      {retryBatch && <Alert data-testid="production-rollout-retry-alert" type={retryAvailable ? 'info' : 'warning'} showIcon
         title={retryAvailable ? text('已重选上批待处理工位，请核对后下发', 'Pending stations from the last batch are re-selected; reconcile before rollout') : text('来源已发布版本变化，请重新选择配方', 'The published source version changed; select the recipe again')}
-        action={<Button size="small" disabled={pending} onClick={() => { setRetryBatch(undefined); setJobId(undefined); setStationIds([]); }}>{text('退出重试', 'Exit retry')}</Button>} />}
+        action={<Button data-testid="production-rollout-exit-retry-btn" size="small" disabled={pending} onClick={() => { setRetryBatch(undefined); setJobId(undefined); setStationIds([]); }}>{text('退出重试', 'Exit retry')}</Button>} />}
       {recipes.error && <Alert type="error" showIcon title={recipes.error} />}
       {error && <Alert type="error" showIcon title={error} />}
       {riskError && <Alert type="error" showIcon title={riskError} />}
       <Space wrap>
-        <Button type="primary" loading={pending} disabled={!canSend} onClick={send}>{text('下发本批', 'Roll out this batch')}</Button>
+        <Button data-testid="production-rollout-send-btn" type="primary" loading={pending} disabled={!canSend} onClick={send}>{text('下发本批', 'Roll out this batch')}</Button>
         <Button loading={riskLoading} disabled={pending} onClick={() => void evaluateRisk()} data-testid="ai-delivery-risk-btn">
           {text('AI 发布风险评估', 'AI Delivery Risk')}
         </Button>
@@ -312,7 +312,7 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
         { title: text('后续操作', 'Follow-up'), render: (_, row) => {
           const retryIds = row.stations.filter((station) => station.outcome !== 'Received' && eligible.some((item) => item.id === station.stationId))
             .map((station) => station.stationId);
-          return retryIds.length > 0 && <Button size="small" disabled={pending || Boolean(recipes.error) || Boolean(history.error) || !matchesPublishedRecipe(row)}
+          return retryIds.length > 0 && <Button data-testid={`production-rollout-retry-${row.id}`} size="small" disabled={pending || Boolean(recipes.error) || Boolean(history.error) || !matchesPublishedRecipe(row)}
             onClick={() => { setRetryBatch(row); setJobId(row.jobId); setStationIds(retryIds); }}>{text('重选待处理工位', 'Re-select pending stations')}</Button>;
         } },
       ]} />}
@@ -354,26 +354,26 @@ export function RecipeDeliveryInbox({ onPublished }: { onPublished: () => void }
         <Button loading={riskLoading} onClick={() => void evaluateInboxRisk()} data-testid="ai-inbox-risk-btn">
           {text('AI 发布风险评估', 'AI Delivery Risk')}
         </Button>
-        <Button onClick={deliveries.refresh}>{text('刷新收件箱', 'Refresh inbox')}</Button>
+        <Button data-testid="production-deliveries-refresh-btn" onClick={deliveries.refresh}>{text('刷新收件箱', 'Refresh inbox')}</Button>
       </Space>
     </div>
     {riskError && <Alert type="error" showIcon title={riskError} style={{ marginBottom: 8 }} />}
     {riskResult && <DeliveryRiskCard result={riskResult} text={text} />}
-    {simulation && <Alert type="info" showIcon title={text('开发仿真收件箱', 'Development simulation inbox')}
+    {simulation && <Alert data-testid="production-deliveries-simulation" type="info" showIcon title={text('开发仿真收件箱', 'Development simulation inbox')}
       description={text('以下配方回执用于预览待发布、待验证和已发布状态；仿真记录不会写入工位或触发真实发布。', 'These recipe receipts preview the awaiting-publish, awaiting-validation and published states; simulation records are not written to stations and never trigger a real publish.')} />}
-    {deliveries.error && <Alert type="warning" showIcon title={deliveries.error} />}
-    {rows && (rows.length === 0 ? <Empty description={text('暂无收到的配方', 'No recipes received yet')} /> :
-      <Table<Receipt> dataSource={rows} rowKey="id" size="small" scroll={{ x: 720 }}
+    {deliveries.error && <Alert data-testid="production-deliveries-error" type="warning" showIcon title={deliveries.error} />}
+    {rows && (rows.length === 0 ? <div data-testid="production-deliveries-empty"><Empty description={text('暂无收到的配方', 'No recipes received yet')} /></div> :
+      <Table<Receipt> data-testid="production-deliveries-table" dataSource={rows} rowKey="id" size="small" scroll={{ x: 720 }}
         pagination={{ pageSize: 8, hideOnSinglePage: true }} columns={[
           { title: text('收到的配方', 'Received recipe'), render: (_, row) => <div title={row.workflowHash}>{row.jobName} · {row.jobId}</div> },
           { title: text('来源 / 本地', 'Source / local'), render: (_, row) => versionLabel(row.sourceVersion) + ' / ' + versionLabel(row.localVersion) },
           { title: text('当前发布', 'Published'), render: (_, row) => versionLabel(row.publishedVersion) },
           { title: text('接收时间', 'Received at'), render: (_, row) => timeLabel(row.receivedAt) },
-          { title: text('处理', 'Action'), render: (_, row) => row.publishedVersion === row.localVersion ? <Tag color="green">{text('已发布', 'Published')}</Tag> :
+          { title: text('处理', 'Action'), render: (_, row) => row.publishedVersion === row.localVersion ? <Tag data-testid={`production-delivery-published-${row.id}`} color="green">{text('已发布', 'Published')}</Tag> :
             simulation ? <Tag color="blue">{text('仿真待发布', 'Simulation · awaiting publish')}</Tag>
-              : <Button size="small" disabled={Boolean(deliveries.error)} onClick={() => setCandidate(row)}>{text('核对并发布', 'Reconcile and publish')}</Button> },
+              : <Button data-testid={`production-delivery-reconcile-${row.id}`} size="small" disabled={Boolean(deliveries.error)} onClick={() => setCandidate(row)}>{text('核对并发布', 'Reconcile and publish')}</Button> },
         ]} />)}
-    {!deliveries.data && !deliveries.error && <Spin />}
+    {!deliveries.data && !deliveries.error && <Spin data-testid="production-deliveries-loading" />}
     {candidate && <ReviewRecipeDelivery receipt={candidate} onClose={() => { setCandidate(undefined); deliveries.refresh(); }}
       onPublished={() => { setCandidate(undefined); deliveries.refresh(); onPublished(); }} />}
   </section>;
@@ -430,17 +430,17 @@ function ReviewRecipeDelivery({ receipt, onClose, onPublished }: {
 
   return <Modal open title={text('核对工位配方', 'Reconcile station recipe')} okText={text('发布本地版本', 'Publish local version')} cancelText={text('关闭', 'Close')} onCancel={onClose}
     onOk={() => void publish()} confirmLoading={busy} closable={!busy} keyboard={!busy}
-    mask={{ closable: !busy }} cancelButtonProps={{ disabled: busy }} okButtonProps={{ disabled: Boolean(findings && !ack) }}>
-    <Space orientation="vertical">
+    mask={{ closable: !busy }} cancelButtonProps={{ disabled: busy, 'data-testid': 'production-maturity-cancel-btn' }} okButtonProps={{ disabled: Boolean(findings && !ack), 'data-testid': 'production-confirm-maturity' }}>
+    <Space orientation="vertical" data-testid="production-maturity-modal">
       <strong>{receipt.jobName} · {text(`本地 ${versionLabel(receipt.localVersion)}`, `local ${versionLabel(receipt.localVersion)}`)}</strong>
       <span>{text(`当前发布 ${versionLabel(receipt.publishedVersion)} · 来源 ${versionLabel(receipt.sourceVersion)}`, `Published ${versionLabel(receipt.publishedVersion)} · source ${versionLabel(receipt.sourceVersion)}`)}</span>
       <code className="rollout-fingerprint">{receipt.workflowHash}</code>
       <p>{text('发布会更新该配方的本地发布版本。正在运行的生产会话继续使用启动时锁定的版本。', 'Publishing updates the local published version of this recipe. Running production sessions keep the version locked at start-up.')}</p>
       {receipt.requiresValidation && <Alert type="info" showIcon title={text('此版本须在站点通过数据集验证。请在设计端关联该本地版本。', 'This version must pass dataset validation at the site. Link that local version on the design side.')} />}
-      {findings && <Alert type="warning" showIcon title={text('请核对预览或实验节点', 'Reconcile the preview or experiment nodes')}
-        description={<><ul>{findings.map((finding) => <li key={finding.nodeId}>{finding.nodeType} · {finding.reason}</li>)}</ul>
-          <Checkbox checked={ack} disabled={busy} onChange={(event) => setAck(event.target.checked)}>{text('我已核对这些节点', 'I have reconciled these nodes')}</Checkbox></>} />}
-      {error && <Alert type="error" showIcon title={error} />}
+      {findings && <Alert data-testid="production-maturity-findings" type="warning" showIcon title={text('请核对预览或实验节点', 'Reconcile the preview or experiment nodes')}
+        description={<><ul>{findings.map((finding) => <li key={finding.nodeId} data-testid={`production-maturity-finding-${finding.nodeId}`}>{finding.nodeType} · {finding.reason}</li>)}</ul>
+          <Checkbox data-testid="production-maturity-ack-checkbox" checked={ack} disabled={busy} onChange={(event) => setAck(event.target.checked)}>{text('我已核对这些节点', 'I have reconciled these nodes')}</Checkbox></>} />}
+      {error && <Alert data-testid="production-maturity-error" type="error" showIcon title={error} />}
     </Space>
   </Modal>;
 }

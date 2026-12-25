@@ -114,6 +114,7 @@ export function normalizeFieldObservabilityReport(raw: unknown): FieldObservabil
       algorithmBackends: toNumberRecord(signals.algorithmBackends),
       recipePublishes: toNumberRecord(signals.recipePublishes),
       falsePositives: toFiniteNumber(signals.falsePositives),
+      falseNegatives: toFiniteNumber(signals.falseNegatives),
       manualReviews: toFiniteNumber(signals.manualReviews),
       plcTransactions: toNumberRecord(signals.plcTransactions),
       queueLastWaitMs: toNumberRecord(signals.queueLastWaitMs),

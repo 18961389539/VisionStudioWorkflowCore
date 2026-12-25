@@ -32,7 +32,11 @@ export type ParameterDescriptor = {
   defaultValue?: unknown;
   /** 留空或 null 时使用执行器根据当前输入确定的默认值。 */
   optional?: boolean;
+  /** 参数是否必填（无默认值且非 optional/internal）。 */
+  required?: boolean;
   integer?: boolean;
+  sinceVersion?: string | null;
+  deprecatedSince?: string | null;
   min?: number | null;
   max?: number | null;
   step?: number | null;
@@ -1017,9 +1021,9 @@ export type DeploymentCheckItem = {
   status: DeploymentCheckStatus;
   blocking: boolean;
   summary: string;
-  detail?: string;
-  remediation?: string;
-  metrics?: Record<string, string>;
+  detail?: string | null;
+  remediation?: string | null;
+  metrics?: Record<string, string> | null;
 };
 
 export type DeploymentPreflightSummary = {

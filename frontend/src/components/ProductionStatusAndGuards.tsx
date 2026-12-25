@@ -115,10 +115,10 @@ export function ProductionStatusAndGuards({
 }) {
   return (
     <>
-      <div className="production-hero">
+      <div className="production-hero" data-testid="production-hero" data-status-fresh={statusFresh ? 'true' : 'false'}>
         <div className="production-hero-state">
-          <Tag color={!status || !statusFresh ? 'default' : stateColor}>{status ? localizeStatus(state) : t('production.hero.reading')}</Tag>
-          <span className="production-hero-sub">{stateDetail}</span>
+          <Tag data-testid="production-hero-state" color={!status || !statusFresh ? 'default' : stateColor}>{status ? localizeStatus(state) : t('production.hero.reading')}</Tag>
+          <span className="production-hero-sub" data-testid="production-hero-detail">{stateDetail}</span>
         </div>
         <div className="production-hero-metrics">
           <div className="production-hero-metric"><b title={jobLabel}>{jobLabel}</b><span>{t('production.hero.jobRecipe')}</span></div>
@@ -130,7 +130,7 @@ export function ProductionStatusAndGuards({
             <div className="production-hero-metric"><b>{(status?.lastDurationMs ?? 0).toFixed(1)}</b><span>{t('production.hero.lastDuration')}</span></div>
           </>}
         </div>
-        <span className={`production-hero-updated${!statusFresh ? ' stale' : ''}`}>
+        <span className={`production-hero-updated${!statusFresh ? ' stale' : ''}`} data-testid="production-hero-updated">
           {!statusFresh
             ? t('production.hero.stale', {
               time: lastUpdatedAt?.toLocaleTimeString(locale) ?? '—',
@@ -140,18 +140,18 @@ export function ProductionStatusAndGuards({
         </span>
       </div>
 
-      <div className="production-actions">
-        <Button type="primary" disabled={Boolean(startBlockedReason) || busy.size > 0} loading={busy.has('start')} onClick={onStart}>{t('production.action.start')}</Button>
+      <div className="production-actions" data-testid="production-actions">
+        <Button data-testid="production-start-btn" type="primary" disabled={Boolean(startBlockedReason) || busy.size > 0} loading={busy.has('start')} onClick={onStart}>{t('production.action.start')}</Button>
         <Popconfirm
           title={t('production.action.stopConfirmTitle')}
           description={t('production.action.stopConfirmBody', { jobId: status?.jobId ?? '-', version: status?.lockedJobVersion ?? '-' })}
-          okText={t('production.action.stop')} cancelText={t('production.action.cancel')} okButtonProps={{ danger: true }}
+          okText={t('production.action.stop')} cancelText={t('production.action.cancel')} okButtonProps={{ danger: true, 'data-testid': 'production-stop-confirm-btn' }}
           onConfirm={onStop}
           disabled={!locked && statusFresh}>
-          <Button danger disabled={!locked && statusFresh} loading={busy.has('stop')}>{t('production.action.stop')}</Button>
+          <Button data-testid="production-stop-btn" danger disabled={!locked && statusFresh} loading={busy.has('stop')}>{t('production.action.stop')}</Button>
         </Popconfirm>
-        <Button disabled={state !== 'Faulted' || !statusFresh || dirty || !configReady || busy.size > 0} loading={busy.has('recover')} onClick={onRecover}>{t('production.action.recover')}</Button>
-        {startBlockedReason && <span className="production-actions-hint">{startBlockedReason}</span>}
+        <Button data-testid="production-recover-btn" disabled={state !== 'Faulted' || !statusFresh || dirty || !configReady || busy.size > 0} loading={busy.has('recover')} onClick={onRecover}>{t('production.action.recover')}</Button>
+        {startBlockedReason && <span className="production-actions-hint" data-testid="production-start-blocked-hint">{startBlockedReason}</span>}
       </div>
 
       {canReconcile && errors.pending && (
@@ -268,6 +268,7 @@ export function ProductionStatusAndGuards({
       )}
       {activeAlarmCount > 0 && (
         <Alert
+          data-testid="production-active-alarms-alert"
           type="warning"
           showIcon
           title={criticalAlarmCount
@@ -277,7 +278,7 @@ export function ProductionStatusAndGuards({
             {latestActiveMessage && <div>{t('production.alert.latest', { message: latestActiveMessage })}</div>}
             {criticalGuidance && <div>{alarmCopy.guidanceTitle}{criticalGuidance.action}</div>}
           </>}
-          action={!kiosk && pendingAlarmCount > 0 && <Button size="small" onClick={onViewPendingAlarms}>
+          action={!kiosk && pendingAlarmCount > 0 && <Button data-testid="production-view-pending-alarms-btn" size="small" onClick={onViewPendingAlarms}>
             {t('production.alert.viewPending', { count: pendingAlarmCount })}
           </Button>}
         />

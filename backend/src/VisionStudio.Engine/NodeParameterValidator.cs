@@ -68,6 +68,14 @@ public static class NodeParameterValidator
             }
             if (descriptor.Optional && value.ValueKind == JsonValueKind.Null) continue;
 
+            if (!string.IsNullOrWhiteSpace(descriptor.DeprecatedSince))
+            {
+                issues.Add(new NodeParameterIssue(
+                    "deprecatedParameter", node.Id, catalog.Type, descriptor.Name,
+                    $"Node '{node.Id}' parameter '{descriptor.Name}' was deprecated since {descriptor.DeprecatedSince}.",
+                    IsError: false));
+            }
+
             var prefix = $"Node '{node.Id}' parameter '{descriptor.Name}'";
             switch (descriptor.Type)
             {

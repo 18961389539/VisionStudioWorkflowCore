@@ -104,8 +104,15 @@ var sourceImage = context.RequireImage("image");
         var minContrast = common.MinContrast;
         var polarity = common.Polarity;
         var searchDirection = common.Direction;
+        var refine = SubpixelEdgeCore.ChoiceParameter(node, "refine", "parabolic", "parabolic", "none", "esf", "centroid", "gaussian", "sigmoid", "adaptive", "auto");
         var sampleWidth = common.SampleWidth;
         var sigma = common.Sigma;
+        var suppressGlare = node.GetBool("suppressGlare", true);
+        var blurCompensation = node.GetBool("blurCompensation", true);
+        var confidenceLevel = SubpixelEdgeCore.RequireFiniteParameter(node, "confidenceLevel", 0.95);
+        if (confidenceLevel is <= 0 or >= 1)
+            throw new InvalidOperationException("measure.caliperCircle confidenceLevel must be within (0, 1).");
+        var cal = CaliperCalibrationContext.Resolve(context, node, Type);
         var maxDeviation = Math.Max(0, SubpixelEdgeCore.RequireFiniteParameter(node, "maxRadiusDeviation", 0));
         // 偏心圆的圆心误差会让一侧边缘超出名义半径带；postfit 模式先拟合再判偏差，避免预筛把一侧全部削掉。
         var deviationFilterStage = SubpixelEdgeCore.ChoiceParameter(node, "deviationFilterStage", "prefit", "prefit", "postfit");
@@ -143,6 +150,22 @@ var sourceImage = context.RequireImage("image");
                     : BuildAnglesByStep(angleStart, angleEnd, angleStep, out effectiveStep);
                 var edgePoints = new List<VisionPoint2D>();
                 var edgeSampleIndices = new List<int>();
+                var edgeStrengths = new List<double>();
+                var stationAssessments = new List<SubpixelEdgeRefinement.EdgeAssessment>();
+                var glareStations = 0;
+                var maxSaturatedRatio = 0d;
+                var exposureAnomalyStations = 0;
+                var severeExposureStations = 0;
+                var underexposureStations = 0;
+                var overexposureStations = 0;
+                var exposureAnomalyReason = "ok";
+                var worstExposureRank = 0;
+                var blurCompensatedStations = 0;
+                var totalCandidates = 0;
+                var risingVotes = 0;
+                var fallingVotes = 0;
+                var polarityConfSum = 0d;
+                var polarityVoteCount = 0;
                 var rejected = 0;
                 var rejectedByDeviation = 0;
                 var spokesOutsideImage = 0;
@@ -184,11 +207,41 @@ var sourceImage = context.RequireImage("image");
                     }
                     if (MeasurementMath.Hypot(profileEnd.X - profileStart.X, profileEnd.Y - profileStart.Y) < 2)
                     { rejected++; spokesTooShortAfterClip++; continue; }
-                    var profile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var spokeSpacing, cancellationToken);
-                    var edge = SubpixelEdgeCore.FindEdge(profile, spokeSpacing, polarity, minContrast, searchDirection, "parabolic", sigma, cancellationToken,
-                        diagnostic?.Candidates);
+                    var rawProfile = SubpixelEdgeCore.SampleProfile(gray, mask, profileStart, profileEnd, sampleWidth, out _, out var spokeSpacing, cancellationToken);
+                    var exposure = SubpixelEdgeRefinement.AnalyzeLocalExposure(rawProfile);
+                    if (exposure.HasExposureAnomaly)
+                    {
+                        exposureAnomalyStations++;
+                        if (exposure.SevereExposureAnomaly) severeExposureStations++;
+                        if (exposure.HasUnderexposure) underexposureStations++;
+                        if (exposure.HasOverexposure) overexposureStations++;
+                        var rank = (exposure.SevereExposureAnomaly ? 10 : 0)
+                            + (exposure.AnomalyReason == "over-and-underexposed" ? 4
+                                : exposure.AnomalyReason is "overexposed-glare" or "underexposed-dark" ? 3 : 1);
+                        if (rank > worstExposureRank)
+                        {
+                            worstExposureRank = rank;
+                            exposureAnomalyReason = exposure.AnomalyReason;
+                        }
+                    }
+                    var glare = suppressGlare
+                        ? SubpixelEdgeRefinement.SuppressGlare(rawProfile)
+                        : new SubpixelEdgeRefinement.GlareAnalysisResult(rawProfile, false, false, 0, 0, new bool[rawProfile.Length]);
+                    if (glare.HasGlare) glareStations++;
+                    maxSaturatedRatio = Math.Max(maxSaturatedRatio, glare.SaturatedRatio);
+                    var profile = glare.SuppressedProfile;
+                    var autoPol = SubpixelEdgeRefinement.DetectPolarity(profile, minContrast);
+                    if (autoPol.Polarity == "rising") { risingVotes++; polarityConfSum += autoPol.Confidence; polarityVoteCount++; }
+                    else if (autoPol.Polarity == "falling") { fallingVotes++; polarityConfSum += autoPol.Confidence; polarityVoteCount++; }
+                    var effectivePol = polarity == "auto" ? (autoPol.Polarity == "none" ? "any" : autoPol.Polarity) : polarity;
+
+                    var spokeCandidates = new List<CaliperEdgeCandidate>();
+                    var edge = SubpixelEdgeCore.FindEdge(profile, spokeSpacing, effectivePol, minContrast, searchDirection, refine, sigma, cancellationToken,
+                        spokeCandidates);
+                    totalCandidates += spokeCandidates.Count;
                     if (diagnostic is not null)
                     {
+                        diagnostic.Candidates.AddRange(spokeCandidates);
                         diagnostic.Profile = profile;
                         diagnostic.Spacing = spokeSpacing;
                         diagnostic.Status = edge.Reason;
@@ -203,6 +256,18 @@ var sourceImage = context.RequireImage("image");
                         if (edge.Reason == "profile-has-insufficient-contiguous-samples") spokesWithInsufficientContiguousSamples++;
                         continue;
                     }
+                    if (blurCompensation && spokeSpacing > 0 && refine != "none")
+                    {
+                        var blurComp = SubpixelEdgeRefinement.CompensateBlur(profile, edge.Position / spokeSpacing, spokeSpacing);
+                        if (blurComp.Compensated)
+                        {
+                            edge = edge with { Position = blurComp.CompensatedPositionIndex * spokeSpacing };
+                            blurCompensatedStations++;
+                        }
+                    }
+                    var stationAssess = SubpixelEdgeRefinement.AssessEdge(
+                        rawProfile, edge.Position / spokeSpacing, edge.Strength, spokeSpacing,
+                        edge.FitError, glare: glare, minContrast: minContrast, exposure: exposure);
                     spokesWithEdgeCandidate++;
                     var edgeRadius = clippedStartRadius + edge.Position;
                     if (diagnostic is not null)
@@ -230,6 +295,8 @@ var sourceImage = context.RequireImage("image");
                         Stroke: "#91d5ff", StrokeWidth: 0.7));
                     edgePoints.Add(new VisionPoint2D(center.X + dirX * edgeRadius, center.Y + dirY * edgeRadius));
                     edgeSampleIndices.Add(spokeIndex);
+                    edgeStrengths.Add(edge.Strength);
+                    stationAssessments.Add(stationAssess);
                     edgeSpokeIndices?.Add(spokeIndex);
                 }
 
@@ -311,6 +378,7 @@ var sourceImage = context.RequireImage("image");
                 {
                     ["found"] = found,
                     ["reason"] = reason,
+                    ["value"] = null,
                     ["sourceBitDepth"] = sourceBitDepth,
                     ["normalizationMode"] = normalizationMode,
                     ["grayScale"] = grayScale,
@@ -355,11 +423,99 @@ var sourceImage = context.RequireImage("image");
                     ["fitOutlierThreshold"] = fitOutlierThreshold,
                     ["polarity"] = polarity,
                     ["searchDirection"] = searchDirection,
-                    ["refine"] = "parabolic",
+                    ["refine"] = refine,
                     ["sigma"] = sigma,
                     ["autoGray"] = autoGray,
                     ["roi"] = roi?.Type.ToString() ?? "FullImage"
                 };
+
+                var usedAssessments = fit is not null
+                    ? fit.UsedIndices.Select(idx => stationAssessments[idx]).ToArray()
+                    : stationAssessments.ToArray();
+                var meanEdgeQuality = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.QualityScore) : 0.0;
+                var minEdgeQuality = usedAssessments.Length > 0 ? usedAssessments.Min(a => a.QualityScore) : 0.0;
+                var meanConfidence = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.Confidence) : 0.0;
+                var meanBlurSigma = usedAssessments.Length > 0 ? usedAssessments.Average(a => a.BlurSigma) : 0.0;
+                var glareContaminatedCount = usedAssessments.Count(a => a.GlareContaminated);
+                var blurExcessiveCount = usedAssessments.Count(a => a.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive);
+                var lowContrastCount = usedAssessments.Count(a => a.FailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast);
+                var inlierRatio = edgePoints.Count > 0 && fit is not null ? fit.UsedIndices.Length / (double)edgePoints.Count : (found ? 1.0 : 0.0);
+                var coverageRatio = Math.Clamp(coverageDeg / 360.0, 0, 1);
+                var circleConfidence = found
+                    ? Math.Clamp(meanConfidence * Math.Clamp(inlierRatio, 0.2, 1.0) * Math.Clamp(coverageRatio, 0.3, 1.0), 0, 1)
+                    : 0.0;
+                var circleQualityScore = found
+                    ? Math.Clamp(meanEdgeQuality * Math.Clamp(inlierRatio, 0.2, 1.0), 0, 1)
+                    : 0.0;
+                var edgeStrengthScore = found && usedAssessments.Length > 0
+                    ? Math.Clamp(minEdgeQuality, 0, 1)
+                    : 0.0;
+                var candidateCountOut = totalCandidates > 0 ? totalCandidates : edgePoints.Count;
+                var selectedCandidateOut = found && fit is not null && fit.UsedIndices.Length > 0
+                    ? edgeSampleIndices[fit.UsedIndices.MaxBy(idx => Math.Abs(edgeStrengths[idx]))] + 1
+                    : 0;
+
+                string circleFailureCategory;
+                string circleFailureReason;
+                if (!found)
+                {
+                    if (glareStations > 0 && maxSaturatedRatio >= 0.25)
+                    {
+                        circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+                        circleFailureReason = "overexposed-glare";
+                    }
+                    else if (severeExposureStations > 0 && underexposureStations > overexposureStations)
+                    {
+                        circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.UnderexposedDark;
+                        circleFailureReason = "underexposed-dark";
+                    }
+                    else if (fitErrorExceedsLimit || (fit is not null && fit.IgnoredIndices.Length > maxFitOutliers))
+                    {
+                        circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.FitOutlierExceeded;
+                        circleFailureReason = fitErrorExceedsLimit ? "fit-error-exceeded" : reason;
+                    }
+                    else if (edgePoints.Count > 0 && (!hasMinimumCalipers || !angularCoverageOk || edgePoints.Count < 3))
+                    {
+                        circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.InsufficientValidCalipers;
+                        circleFailureReason = "insufficient-valid-calipers";
+                    }
+                    else
+                    {
+                        circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                        circleFailureReason = reason;
+                    }
+                }
+                else if (glareContaminatedCount > usedAssessments.Length / 2)
+                {
+                    circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare;
+                    circleFailureReason = circleFailureCategory;
+                }
+                else if (blurExcessiveCount > usedAssessments.Length / 2)
+                {
+                    circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.BlurExcessive;
+                    circleFailureReason = circleFailureCategory;
+                }
+                else if (lowContrastCount > usedAssessments.Length / 2 || circleQualityScore < 0.45 || circleConfidence < 0.50)
+                {
+                    circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast;
+                    circleFailureReason = circleFailureCategory;
+                }
+                else
+                {
+                    circleFailureCategory = SubpixelEdgeRefinement.EdgeFailureCategories.None;
+                    circleFailureReason = "ok";
+                }
+
+                var qualityPassed = found && circleFailureCategory == SubpixelEdgeRefinement.EdgeFailureCategories.None;
+                var requiresManualReview = !found || !qualityPassed;
+                var detectedCirclePolarity = risingVotes == 0 && fallingVotes == 0
+                    ? "none"
+                    : risingVotes >= fallingVotes ? "rising" : "falling";
+                var circlePolarityConf = polarityVoteCount > 0 ? polarityConfSum / polarityVoteCount : 0.0;
+
+                double? circleUncertainty = null;
+                double? circleCiLow = null;
+                double? circleCiHigh = null;
 
                 if (fit is not null)
                 {
@@ -371,18 +527,22 @@ var sourceImage = context.RequireImage("image");
                     var usedRadii = usedPoints.Select(point => MeasurementMath.Hypot(point.X - circle.X, point.Y - circle.Y)).ToArray();
                     var radiusSpread = usedRadii.Max() - usedRadii.Min();
                     var rmse = fit.Rmse;
+                    var convertedRadius = cal.ConvertLength(circle.Radius);
+                    var convertedDiameter = convertedRadius * 2.0;
+                    var convertedRoundness = cal.ConvertLength(radiusSpread);
+                    var convertedFitError = cal.ConvertLength(rmse);
                     outputs["sampleCount"] = VisionValue.Integer(usedPoints.Length);
                     outputs["ignoredCount"] = VisionValue.Integer(fit.IgnoredIndices.Length);
-                    summary["fittedRadius"] = Math.Round(circle.Radius, 3);
+                    summary["fittedRadius"] = Math.Round(found ? convertedRadius : circle.Radius, 3);
                     summary["radiusDelta"] = Math.Round(circle.Radius - nominalRadius, 3);
-                    summary["radiusSpread"] = Math.Round(radiusSpread, 3);
-                    summary["fitError"] = Math.Round(rmse, 4);
+                    summary["radiusSpread"] = Math.Round(found ? convertedRoundness : radiusSpread, 3);
+                    summary["fitError"] = Math.Round(found ? convertedFitError : rmse, 4);
                     summary["fitPoints"] = usedPoints.Length;
                     summary["ignoredByFit"] = fit.IgnoredIndices.Length;
                     // These quality metrics describe the available fit and remain useful when
                     // a radius or fit-error gate rejects its geometry.
-                    outputs["radiusSpread"] = VisionValue.Double(radiusSpread);
-                    outputs["fitError"] = VisionValue.Double(rmse);
+                    outputs["radiusSpread"] = VisionValue.Double(found ? convertedRoundness : radiusSpread);
+                    outputs["fitError"] = VisionValue.Double(found ? convertedFitError : rmse);
                     var allResiduals = AllResiduals(edgePoints, circle);
                     outputs["allRms"] = VisionValue.Double(Math.Sqrt(allResiduals.Sum(r => r * r) / allResiduals.Length));
                     outputs["allMaxResidual"] = VisionValue.Double(allResiduals.Max());
@@ -391,11 +551,33 @@ var sourceImage = context.RequireImage("image");
                     outputs["ignoredSamplesJson"] = VisionValue.String(System.Text.Json.JsonSerializer.Serialize(fit.IgnoredIndices.Select(index => edgeSampleIndices[index])));
                     if (found)
                     {
+                        outputs["value"] = VisionValue.Double(convertedRadius);
                         outputs["circle"] = VisionValue.Circle(circle);
                         outputs["center"] = VisionValue.Point(new VisionPoint2D(circle.X, circle.Y));
-                        outputs["radius"] = VisionValue.Double(circle.Radius);
-                        outputs["radiusMin"] = VisionValue.Double(usedRadii.Min());
-                        outputs["radiusMax"] = VisionValue.Double(usedRadii.Max());
+                        outputs["radius"] = VisionValue.Double(convertedRadius);
+                        outputs["diameter"] = VisionValue.Double(convertedDiameter);
+                        outputs["roundness"] = VisionValue.Double(convertedRoundness);
+                        outputs["radiusMin"] = VisionValue.Double(cal.ConvertLength(usedRadii.Min()));
+                        outputs["radiusMax"] = VisionValue.Double(cal.ConvertLength(usedRadii.Max()));
+
+                        var uPx = usedAssessments.Length > 0
+                            ? Math.Sqrt(usedAssessments.Sum(a => a.PositionUncertaintyPx * a.PositionUncertaintyPx) / usedAssessments.Length
+                                + rmse * rmse / Math.Max(1, usedAssessments.Length))
+                            : rmse;
+                        var u = cal.ConvertLength(uPx);
+                        circleUncertainty = u;
+                        var ci = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.ComputeConfidenceInterval(convertedRadius, u, confidenceLevel);
+                        circleCiLow = ci.Lower;
+                        circleCiHigh = ci.Upper;
+                        outputs["uncertainty"] = VisionValue.Double(u);
+                        outputs["radiusUncertainty"] = VisionValue.Double(u);
+                        outputs["confidenceIntervalLower"] = VisionValue.Double(ci.Lower);
+                        outputs["confidenceIntervalUpper"] = VisionValue.Double(ci.Upper);
+                        outputs["confidenceLevel"] = VisionValue.Double(ci.Level);
+
+                        summary["value"] = Math.Round(convertedRadius, 6);
+                        summary["diameter"] = Math.Round(convertedDiameter, 3);
+                        summary["roundness"] = Math.Round(convertedRoundness, 3);
                     }
                     overlays.Add(new VisionOverlay("caliper-circle-fit", VisionOverlayType.Circle,
                         Label: $"R={circle.Radius:0.###}",
@@ -412,6 +594,54 @@ var sourceImage = context.RequireImage("image");
                         $"caliper-circle-candidate-point-{index}", VisionOverlayType.Point,
                         X: point.X, Y: point.Y, Stroke: "#faad14", StrokeWidth: 2.5)));
                 }
+
+                if (!found)
+                    outputs.Remove("value");
+                outputs["edgeQuality"] = VisionValue.Double(circleQualityScore);
+                outputs["edgeStrength"] = VisionValue.Double(edgeStrengthScore);
+                outputs["qualityScore"] = VisionValue.Double(circleQualityScore);
+                outputs["confidence"] = VisionValue.Double(circleConfidence);
+                outputs["qualityPassed"] = VisionValue.Boolean(qualityPassed);
+                outputs["requiresManualReview"] = VisionValue.Boolean(requiresManualReview);
+                outputs["failureCategory"] = VisionValue.String(circleFailureCategory);
+                outputs["failureReason"] = VisionValue.String(circleFailureReason);
+                outputs["verdict"] = VisionValue.String(qualityPassed ? "Pass" : (found ? "Uncertain" : "Skipped"));
+                outputs["detectedPolarity"] = VisionValue.String(detectedCirclePolarity);
+                outputs["polarityConfidence"] = VisionValue.Double(circlePolarityConf);
+                outputs["glareDetected"] = VisionValue.Boolean(glareStations > 0);
+                outputs["exposureAnomalyDetected"] = VisionValue.Boolean(exposureAnomalyStations > 0);
+                outputs["exposureAnomalyStations"] = VisionValue.Integer(exposureAnomalyStations);
+                outputs["exposureAnomalyReason"] = VisionValue.String(exposureAnomalyReason);
+                outputs["blurCompensated"] = VisionValue.Boolean(blurCompensatedStations > 0);
+                outputs["blurSigma"] = VisionValue.Double(meanBlurSigma);
+                outputs["candidateCount"] = VisionValue.Integer(candidateCountOut);
+                outputs["selectedCandidate"] = VisionValue.Integer(selectedCandidateOut);
+
+                summary["candidateCount"] = candidateCountOut;
+                summary["selectedCandidate"] = selectedCandidateOut;
+                summary["edgeStrength"] = Math.Round(edgeStrengthScore, 4);
+                summary["qualityScore"] = Math.Round(circleQualityScore, 4);
+                summary["confidence"] = Math.Round(circleConfidence, 4);
+                summary["uncertainty"] = circleUncertainty is { } cu ? Math.Round(cu, 6) : null;
+                summary["radiusUncertainty"] = circleUncertainty is { } ru ? Math.Round(ru, 6) : null;
+                summary["confidenceLevel"] = circleUncertainty is not null ? confidenceLevel : null;
+                summary["confidenceIntervalLower"] = circleCiLow;
+                summary["confidenceIntervalUpper"] = circleCiHigh;
+                summary["qualityPassed"] = qualityPassed;
+                summary["requiresManualReview"] = requiresManualReview;
+                summary["failureCategory"] = circleFailureCategory;
+                summary["failureReason"] = circleFailureReason;
+                summary["verdict"] = qualityPassed ? "Pass" : (found ? "Uncertain" : "Skipped");
+                summary["detectedPolarity"] = detectedCirclePolarity;
+                summary["polarityConfidence"] = Math.Round(circlePolarityConf, 4);
+                summary["glareDetected"] = glareStations > 0;
+                summary["exposureAnomalyDetected"] = exposureAnomalyStations > 0;
+                summary["exposureAnomalyStations"] = exposureAnomalyStations;
+                summary["exposureAnomalyReason"] = exposureAnomalyReason;
+                summary["blurCompensated"] = blurCompensatedStations > 0;
+                summary["blurSigma"] = Math.Round(meanBlurSigma, 4);
+
+                cal.WriteTo(outputs, summary);
 
                 if (diagnosticSpokes is not null)
                 {

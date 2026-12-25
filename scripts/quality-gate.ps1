@@ -88,6 +88,9 @@ if (-not $runBackend) {
     $skippedChecks.Add("Repository-wide backend checks: scope is $Scope")
 }
 if ($runBackend) {
+    & node "$root/scripts/sync-version.mjs" --check
+    Assert-LastExitCode 'version sync check'
+
     & $python "$root/scripts/static-audit.py"
     Assert-LastExitCode 'static audit'
 
@@ -141,6 +144,9 @@ if ($runBackend) {
 
         dotnet run --project src/VisionStudio.CatalogExporter/VisionStudio.CatalogExporter.csproj --no-restore -- --check (Join-Path $root 'frontend/src/generated/catalog.generated.json')
         Assert-LastExitCode 'generated frontend catalog staleness check'
+
+        dotnet run --project src/VisionStudio.RouteExporter/VisionStudio.RouteExporter.csproj --no-restore -- --check $root
+        Assert-LastExitCode 'route inventory and contract artifacts check'
 
         # TRX（2026-12-18）：跨平台结果差异报告（scripts/compare-test-results.py）按用例对账
         # Windows 与 Linux 的测试结果。不指定 LogFileName，每个测试程序集自动生成唯一文件名，

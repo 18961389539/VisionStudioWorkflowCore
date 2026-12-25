@@ -508,6 +508,105 @@ public static class ProductionResultFacts
         return NonDefectMarkers.Contains(report.NodeType.Trim()) ? null : report.NodeType.Trim().ToLowerInvariant();
     }
 
+    public static DefectProductionResult? DefectResult(WorkflowRunResult result, string disposition, string captureId)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        NodeRunReport? defectReport = null;
+        foreach (var report in result.NodeReports)
+        {
+            if (report.NodeType.StartsWith("defect.", StringComparison.OrdinalIgnoreCase)
+                || report.Summary.ContainsKey("defectType")
+                || report.Summary.ContainsKey("modelVersion"))
+            {
+                defectReport = report;
+                if (report.Summary.TryGetValue("passed", out var p) && p is bool pb && !pb)
+                    break;
+            }
+        }
+
+        if (defectReport is null) return null;
+        var s = defectReport.Summary;
+        var defectType = DefectTypeOf(defectReport) ?? ReadText(s, "defectType") ?? "none";
+        var confidence = ReadDouble(s, "confidence") ?? 0d;
+        var threshold = ReadDouble(s, "threshold") ?? 0.5d;
+        var thresholdVersion = ReadText(s, "thresholdVersion") ?? "1";
+        var modelVersion = ReadText(s, "modelVersion") ?? ReadText(s, "algorithmVersion") ?? "1";
+        var trainingSetVersion = ReadText(s, "trainingSetVersion") ?? ReadText(s, "datasetVersion");
+        var sampleId = ReadText(s, "sampleId") ?? captureId;
+        var sampleSource = ReadText(s, "sampleSource") ?? "production";
+        var reviewRequired = ReadBool(s, "reviewRequired") ?? false;
+        var hardSample = ReadBool(s, "hardSample") ?? false;
+
+        double[] bbox = [0, 0, 0, 0];
+        string? maskRef = ReadText(s, "maskRef");
+        if (s.TryGetValue("evidence", out var evObj) && evObj is IReadOnlyDictionary<string, object?> evDict)
+        {
+            if (evDict.TryGetValue("bbox", out var bVal) && bVal is double[] bArr && bArr.Length == 4)
+                bbox = bArr;
+            if (maskRef is null && evDict.TryGetValue("mask", out var mVal))
+                maskRef = mVal?.ToString();
+        }
+        else if (s.TryGetValue("diagnosticsJson", out var djObj) && djObj is string djStr && !string.IsNullOrWhiteSpace(djStr))
+        {
+            try
+            {
+                using var doc = System.Text.Json.JsonDocument.Parse(djStr);
+                if (doc.RootElement.TryGetProperty("evidence", out var evEl))
+                {
+                    if (evEl.TryGetProperty("bbox", out var bEl) && bEl.ValueKind == System.Text.Json.JsonValueKind.Array && bEl.GetArrayLength() == 4)
+                        bbox = [bEl[0].GetDouble(), bEl[1].GetDouble(), bEl[2].GetDouble(), bEl[3].GetDouble()];
+                    if (maskRef is null && evEl.TryGetProperty("mask", out var mEl) && mEl.ValueKind == System.Text.Json.JsonValueKind.String)
+                        maskRef = mEl.GetString();
+                }
+            }
+            catch (System.Text.Json.JsonException)
+            {
+                // reason: optional diagnostic JSON evidence; malformed or non-object payloads must not block production result recording.
+            }
+        }
+
+        return new DefectProductionResult(
+            Result: disposition,
+            DefectType: defectType,
+            Confidence: Math.Round(confidence, 6),
+            Threshold: Math.Round(threshold, 6),
+            ThresholdVersion: thresholdVersion,
+            ModelVersion: modelVersion,
+            TrainingSetVersion: trainingSetVersion,
+            SampleId: sampleId,
+            SampleSource: sampleSource,
+            ReviewRequired: reviewRequired,
+            HardSample: hardSample,
+            Evidence: new DefectEvidencePayload(bbox, maskRef));
+    }
+
+    private static double? ReadDouble(IReadOnlyDictionary<string, object?>? summary, string key)
+    {
+        if (summary is null || !summary.TryGetValue(key, out var raw) || raw is null) return null;
+        return raw switch
+        {
+            double d => double.IsFinite(d) ? d : null,
+            float f => float.IsFinite(f) ? f : null,
+            int i => i,
+            long l => l,
+            decimal m => (double)m,
+            System.Text.Json.JsonElement el when el.ValueKind == System.Text.Json.JsonValueKind.Number && el.TryGetDouble(out var p) => p,
+            _ => double.TryParse(Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture),
+                System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) ? parsed : null
+        };
+    }
+
+    private static bool? ReadBool(IReadOnlyDictionary<string, object?>? summary, string key)
+    {
+        if (summary is null || !summary.TryGetValue(key, out var raw) || raw is null) return null;
+        return raw switch
+        {
+            bool b => b,
+            System.Text.Json.JsonElement el when el.ValueKind is System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False => el.GetBoolean(),
+            _ => bool.TryParse(Convert.ToString(raw), out var parsed) ? parsed : null
+        };
+    }
+
     private static string? ReadText(IReadOnlyDictionary<string, object?>? summary, string key)
     {
         if (summary is null || !summary.TryGetValue(key, out var raw) || raw is null) return null;

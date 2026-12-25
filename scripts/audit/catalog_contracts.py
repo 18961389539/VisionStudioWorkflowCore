@@ -85,6 +85,11 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     for const_name, const_value in re.findall(r'const string (\w+)\s*=\s*"([^"]+)"', node_sources):
         if re.search(rf"public string Type\s*=>\s*{const_name};", node_sources):
             executor_type_names.add(const_value)
+    built_in_types_source = ctx.read_safe("backend/src/VisionStudio.Abstractions/BuiltInNodeTypes.cs")
+    built_in_const_map = dict(re.findall(r'const string (\w+)\s*=\s*"([^"]+)"', built_in_types_source))
+    for const_name in re.findall(r'public string Type\s*=>\s*BuiltInNodeTypes\.(\w+)\s*;', node_sources):
+        if const_name in built_in_const_map:
+            executor_type_names.add(built_in_const_map[const_name])
     # 继承式执行器（2026-12-17）：SurfaceNode / InspectionNode 用主构造函数接收节点类型，
     # 派生类只写 `class XNode() : SurfaceNode("image.inpaint");`，类型字符串不在派生类里出现。
     # 旧正则只认 `public string Type => "literal";`，会把这类节点误判成"目录里多出来的类型"，
@@ -397,7 +402,12 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     ctx.ok("Executor/test sources: no completion-score filler")
 
     sample_files = sorted((ctx.root / "samples").glob("*-workflow.json"))
-    known_types = set(executor_types) | {"math.offset"}
+    plugin_types: set[str] = set()
+    for plugin_file in (ctx.root / "backend/src").glob("VisionStudio.Plugin.*/*.cs"):
+        plugin_text = plugin_file.read_text(encoding="utf-8")
+        plugin_types.update(re.findall(r'ToolDescriptor\s*\{\s*get;\s*\}\s*=\s*new\(\s*"([a-z][\w.]+)"', plugin_text))
+        plugin_types.update(re.findall(r'public\s+(?:override\s+)?string\s+Type\s*=>\s*"([a-z][\w.]+)"', plugin_text))
+    known_types = set(executor_types) | plugin_types | {"math.offset"}
     for p in sample_files:
         data = json.loads(p.read_text(encoding="utf-8"))
         nodes = data.get("nodes", [])

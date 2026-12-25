@@ -175,8 +175,8 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
 
   const saveRow = (
     <Space>
-      <Button loading={busy.has('save')} disabled={configLocked || !dirty || conflict || busy.size > 0} onClick={() => void saveConfig()}>{t('production.save.save')}</Button>
-      <Button disabled={!dirty || busy.has('save') || !configReady} onClick={discard}>{t('production.save.discard')}</Button>
+      <Button data-testid="production-save-config-btn" loading={busy.has('save')} disabled={configLocked || !dirty || conflict || busy.size > 0} onClick={() => void saveConfig()}>{t('production.save.save')}</Button>
+      <Button data-testid="production-discard-config-btn" disabled={!dirty || busy.has('save') || !configReady} onClick={discard}>{t('production.save.discard')}</Button>
       <span className="production-actions-hint">{locked ? t('production.save.lockedHint') : dirty ? t('production.save.dirtyHint') : configReady ? t('production.save.syncedHint') : t('production.save.readingHint')}</span>
     </Space>
   );
@@ -250,31 +250,31 @@ export default function ProductionPanel({ open, onClose, embedded = false, runti
     if (!keys.includes(activeTab)) handleTabChange(next === 'run' ? runFallbackTab : 'config');
   };
   const runTabItems = [
-    { key: 'operator', label: t('production.tab.operator'), children: shownTab === 'operator' && operatorTab },
-    { key: 'monitor', label: t('production.tab.monitor'), children: <ProductionMonitorTab status={status} statusFresh={statusFresh} locked={locked} stateDetail={stateDetail} locale={locale} t={t} /> },
-    { key: 'parallel', label: t('production.tab.parallel'), children: open && shownTab === 'parallel' &&
+    { key: 'operator', label: <span data-testid="production-tab-operator">{t('production.tab.operator')}</span>, children: shownTab === 'operator' && operatorTab },
+    { key: 'monitor', label: <span data-testid="production-tab-monitor">{t('production.tab.monitor')}</span>, children: <ProductionMonitorTab status={status} statusFresh={statusFresh} locked={locked} stateDetail={stateDetail} locale={locale} t={t} /> },
+    { key: 'parallel', label: <span data-testid="production-tab-parallel">{t('production.tab.parallel')}</span>, children: open && shownTab === 'parallel' &&
       <Suspense fallback={<span role="status">{t('production.loading.parallel')}</span>}>
         <LocalParallelRuntimes jobs={jobs} canConfigure={canConfigure} canReconcile={canReconcile} />
       </Suspense> },
-    { key: 'alarms', label: activeAlarmCount ? t('production.tab.alarmsWithCount', { count: activeAlarmCount }) : t('production.tab.alarms'), children: <ProductionAlarmsTab
+    { key: 'alarms', label: <span data-testid="production-tab-alarms">{activeAlarmCount ? t('production.tab.alarmsWithCount', { count: activeAlarmCount }) : t('production.tab.alarms')}</span>, children: <ProductionAlarmsTab
       alarms={alarms} alarmTotal={alarmTotal} alarmPage={alarmPage} alarmFilter={alarmFilter} alarmsLoading={alarmsLoading}
       alarmsError={errors.alarms} expandedAlarmIds={expandedAlarmIds} setExpandedAlarmIds={setExpandedAlarmIds}
       setAlarmPage={setAlarmPage} setAlarmFilter={setAlarmFilter} busy={busy}
       acknowledgeAlarm={(id) => void acknowledgeAlarm(id)} undoAcknowledgeAlarm={(id) => void undoAcknowledgeAlarm(id)}
       alarmCopy={alarmCopy} lang={lang} locale={locale} t={t} /> },
-    { key: 'stations', label: t('production.tab.stations'), children: open && shownTab === 'stations' &&
+    { key: 'stations', label: <span data-testid="production-tab-stations">{t('production.tab.stations')}</span>, children: open && shownTab === 'stations' &&
       <Suspense fallback={<span role="status">{t('production.loading.stations')}</span>}>
         <ProductionStations canSend={canConfigure} canControl />
       </Suspense> },
-    ...(canConfigure ? [{ key: 'deliveries', label: t('production.tab.deliveries'), children: open && shownTab === 'deliveries' &&
+    ...(canConfigure ? [{ key: 'deliveries', label: <span data-testid="production-tab-deliveries">{t('production.tab.deliveries')}</span>, children: open && shownTab === 'deliveries' &&
       <Suspense fallback={<span role="status">{t('production.loading.deliveries')}</span>}>
         <RecipeDeliveryInbox onPublished={monitor.refresh} />
       </Suspense> }] : []),
   ];
   const configTabItems = canConfigure ? [
-    { key: 'config', label: t('production.tab.config'), children: <ProductionConfigTab config={config} jobs={jobs} initialJobId={initialJobId} dirty={dirty} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
-    { key: 'ptp', label: t('production.tab.ptp'), children: <ProductionPtpTab config={config} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
-    { key: 'sync', label: t('production.tab.sync'), children: <ProductionSyncTab config={config} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
+    { key: 'config', label: <span data-testid="production-tab-config">{t('production.tab.config')}</span>, children: <ProductionConfigTab config={config} jobs={jobs} initialJobId={initialJobId} dirty={dirty} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
+    { key: 'ptp', label: <span data-testid="production-tab-ptp">{t('production.tab.ptp')}</span>, children: <ProductionPtpTab config={config} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
+    { key: 'sync', label: <span data-testid="production-tab-sync">{t('production.tab.sync')}</span>, children: <ProductionSyncTab config={config} configLocked={configLocked} changeConfig={changeConfig} saveRow={saveRow} t={t} /> },
   ] : [];
 
   const body = kiosk ? (

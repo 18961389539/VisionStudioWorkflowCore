@@ -162,9 +162,18 @@ public sealed class EfCoreSchemaParityTests(ITestOutputHelper output)
     private static readonly HashSet<string> InfrastructureTables =
         ["schema_info", "schema_migration_history", "legacy_alarm_import"];
 
-    // 媒体库索引表由 MediaLibraryIndex 的原生 SQL 独占管理（upsert/清理/分页查询都在 SQL 侧），
-    // EF 模型不映射它：EnsureCreated 生成的库缺这张表，启动迁移一定会补上，因此对齐检查按“库外表”处理。
-    private static readonly HashSet<string> SqlManagedTables = ["media_index_items"];
+    // 媒体库索引表与商业交付/工程模板表由各自存储层的原生 SQL 独占管理，
+    // EF 模型不映射它们：EnsureCreated 生成的库缺这些表，启动迁移一定会补上，因此对齐检查按“库外表”处理。
+    private static readonly HashSet<string> SqlManagedTables =
+    [
+        "media_index_items",
+        "license_records",
+        "license_revocations",
+        "license_audit_logs",
+        "engineering_templates",
+        "engineering_template_versions",
+        "engineering_project_snapshots"
+    ];
 
     private static readonly HashSet<string> TablesOutsideEfModel = [.. InfrastructureTables, .. SqlManagedTables];
 
@@ -198,7 +207,8 @@ public sealed class EfCoreSchemaParityTests(ITestOutputHelper output)
         "recipe_rollout_batches/column:id", "recipe_rollout_latest_station/column:station_id", "result_records/column:id",
         "run_traces/column:run_id", "runtime_dependency_manifests/column:manifest_hash",
         "security_service_tokens/column:id", "security_sessions/column:token_hash", "security_users/column:id",
-        "shape_model_assets/column:id", "shape_model_blobs/column:sha256", "validation_datasets/column:id",
+        "shape_model_assets/column:id", "shape_model_blobs/column:sha256", "trace_deletion_audits/column:id",
+        "trace_files/column:id", "validation_datasets/column:id",
         "validation_runs/column:run_id", "workflow_modules/column:id"
     ];
 }

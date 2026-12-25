@@ -78,7 +78,7 @@ describe('Operations AI UI', () => {
     const noteInput = screen.getByPlaceholderText(/记录设备异常/) as HTMLTextAreaElement;
     expect(noteInput.value).toBe('【AI 交接草稿】工位 line-1 夜班良率 98.5%，重点关注 camera-3 CAM_DISCONNECT 告警。');
 
-    const postNoteCalls = fetchMock.mock.calls.filter(
+    const postNoteCalls = (fetchMock.mock.calls as [RequestInfo | URL, RequestInit?][]).filter(
       ([input, init]) => String(input) === '/api/production/handoff-notes' && init?.method === 'POST'
     );
     expect(postNoteCalls).toHaveLength(0);

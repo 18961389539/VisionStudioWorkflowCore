@@ -75,6 +75,7 @@ internal static class CoreEngineServiceRegistration
         services.Configure<ApiContractOptions>(configuration.GetSection("ApiContract"));
         services.AddSingleton<IdempotencyStore>();
         services.AddSingleton<TaskStatusService>();
+        services.AddSingleton<FrameDropTelemetryService>();
         services.AddSingleton<SecurityStore>(sp => new SecurityStore(
             sp.GetRequiredService<IVisionStudioDbFactory>(),
             sp.GetRequiredService<IOptions<SecurityOptions>>()));
@@ -163,7 +164,12 @@ internal static class CoreEngineServiceRegistration
         services.AddOpenApi(options => options
             .AddSchemaTransformer<JsonElementSchemaTransformer>()
             .AddSchemaTransformer<RequiredPropertiesSchemaTransformer>()
-            .AddDocumentTransformer<StructSchemaRequiredDocumentTransformer>());
+            .AddDocumentTransformer<StructSchemaRequiredDocumentTransformer>()
+            .AddDocumentTransformer((document, _, _) =>
+            {
+                document.Info.Version = VisionStudio.Abstractions.VisionStudioVersionInfo.ProductVersion;
+                return Task.CompletedTask;
+            }));
         services.AddSignalR();
         services.AddCors(options =>
         {

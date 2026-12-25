@@ -110,6 +110,38 @@ SET base_workflow_hash = COALESCE(base_workflow_hash, workflow_hash),
         await backfill.ExecuteNonQueryAsync(ct);
     }
 
+    private static async Task ApplyDefectGovernanceV2ColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (await TableExistsAsync(connection, tx, "defect_threshold_audits", ct))
+        {
+            await EnsureColumnAsync(connection, tx, "defect_threshold_audits", "approval_id", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_threshold_audits", "approved_by", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_threshold_audits", "approval_reason", "TEXT NULL", ct);
+        }
+        if (await TableExistsAsync(connection, tx, "defect_review_items", ct))
+        {
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "review_result", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "sample_source", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "model_version", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "threshold_version", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "training_set_version", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "defect_type", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "hard_sample", "INTEGER NOT NULL DEFAULT 0", ct);
+            await EnsureColumnAsync(connection, tx, "defect_review_items", "evidence_json", "TEXT NULL", ct);
+        }
+        if (await TableExistsAsync(connection, tx, "onnx_model_versions", ct))
+        {
+            await EnsureColumnAsync(connection, tx, "onnx_model_versions", "training_set_version", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "onnx_model_versions", "sample_source", "TEXT NULL", ct);
+            await EnsureColumnAsync(connection, tx, "onnx_model_versions", "promotion_status", "TEXT NOT NULL DEFAULT 'Candidate'", ct);
+        }
+        if (await TableExistsAsync(connection, tx, "validation_datasets", ct))
+        {
+            await EnsureColumnAsync(connection, tx, "validation_datasets", "dataset_version", "TEXT NOT NULL DEFAULT '1'", ct);
+            await EnsureColumnAsync(connection, tx, "validation_datasets", "sample_source", "TEXT NULL", ct);
+        }
+    }
+
     private static async Task ApplyDatasetItemDefectAnnotationsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
     {
         if (!await TableExistsAsync(connection, tx, "validation_dataset_items", ct)) return;

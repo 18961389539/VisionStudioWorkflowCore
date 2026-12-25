@@ -23,6 +23,24 @@ public enum ProductionTriggerMode
     ExternalSignal
 }
 
+public sealed record DefectEvidencePayload(
+    double[] Bbox,
+    string? Mask = null);
+
+public sealed record DefectProductionResult(
+    string Result,
+    string DefectType,
+    double Confidence,
+    double Threshold,
+    string ThresholdVersion,
+    string ModelVersion,
+    string? TrainingSetVersion,
+    string SampleId,
+    string SampleSource,
+    bool ReviewRequired,
+    bool HardSample,
+    DefectEvidencePayload Evidence);
+
 public sealed record ProductionStationResultSnapshot(
     string StationId,
     string RunId,
@@ -42,7 +60,9 @@ public sealed record ProductionStationResultSnapshot(
     /// <summary>从节点摘要提取到的产品条码（可选）。</summary>
     string? ProductSn = null,
     /// <summary>PLC请求 → 工站周期 → 相机真实帧 → 视觉运行 → 结果发布 → PLC确认完整追溯链。</summary>
-    VisionStudio.Engine.Device.ProductionCycleTraceLink? TraceLink = null);
+    VisionStudio.Engine.Device.ProductionCycleTraceLink? TraceLink = null,
+    /// <summary>结构化缺陷检测结果（含模型/阈值/样本/复核/难例/证据，满足可追溯与不退化为纯 OK/NG）。</summary>
+    DefectProductionResult? DefectResult = null);
 
 /// <summary>连续 NG 报警/计数的恢复策略。</summary>
 public enum ProductionNgRecoveryPolicy
@@ -116,6 +136,12 @@ public sealed record ProductionRuntimeConfig(
     /// 是否允许生产工程使用未批准的 Experimental 节点（默认 false，仅管理员可显式开启）。
     /// </summary>
     public bool AllowUnapprovedNodesInProduction { get; init; } = false;
+
+    /// <summary>可选覆盖：单批次丢帧/拒帧数告警阈值（null = 使用宿主默认，0 = 关闭计数告警）。</summary>
+    public long? FrameDropCountThreshold { get; init; }
+
+    /// <summary>可选覆盖：单批次丢帧率告警阈值（0..1，null = 使用宿主默认，0 = 关闭率值告警）。</summary>
+    public double? FrameDropRateThreshold { get; init; }
 }
 
 public sealed record ProductionRuntimeStatus(
@@ -166,7 +192,10 @@ public sealed record ProductionRuntimeStatus(
     IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
     IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
     IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
-    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null);
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null,
+    string? BatchId = null,
+    long FrameDropCount = 0,
+    double FrameDropRate = 0.0);
 
 public sealed record ProductionStationRuntimeStatus(
     string StationId,
@@ -215,7 +244,10 @@ public sealed record ProductionStationRuntimeStatus(
     IReadOnlyDictionary<string, long>? ConsecutiveSameDefectCount = null,
     IReadOnlyDictionary<string, long>? DefectCountInCurrentNgStreak = null,
     IReadOnlyDictionary<string, long>? DefectCountInLast100Cycles = null,
-    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null)
+    IReadOnlyDictionary<string, long>? DefectCountInLast10Minutes = null,
+    string? BatchId = null,
+    long FrameDropCount = 0,
+    double FrameDropRate = 0.0)
 {
     public static ProductionStationRuntimeStatus From(string stationId, ProductionRuntimeStatus status) => new(
         stationId,
@@ -264,7 +296,10 @@ public sealed record ProductionStationRuntimeStatus(
         status.ConsecutiveSameDefectCount,
         status.DefectCountInCurrentNgStreak,
         status.DefectCountInLast100Cycles,
-        status.DefectCountInLast10Minutes);
+        status.DefectCountInLast10Minutes,
+        status.BatchId,
+        status.FrameDropCount,
+        status.FrameDropRate);
 }
 
 public static class ProductionRuntimeStationIds
@@ -294,7 +329,7 @@ public static class ProductionRuntimeStationIds
     }
 }
 
-public sealed record ProductionStartRequest(string? JobId = null);
+public sealed record ProductionStartRequest(string? JobId = null, string? BatchId = null);
 public sealed record DeviceActionResolutionRequest(
     string RunId,
     string ManifestHash,

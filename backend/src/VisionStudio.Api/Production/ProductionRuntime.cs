@@ -36,6 +36,8 @@ internal sealed partial class ProductionStationRuntime
     private readonly RealtimeResourcePolicy _hostRealtime;
     private readonly VisionStudio.Api.Shadow.ShadowRunService? _shadowRunService;
     private readonly VisionStudio.Api.Security.AuditEventStore? _audit;
+    private readonly VisionStudio.Api.Storage.EfCore.IVisionStudioDbFactory? _dbFactory;
+    private readonly FrameDropTelemetryService? _frameDropTelemetry;
     private readonly Action<ProductionStationResultSnapshot>? _onCycleCompleted;
     private readonly ProductionTriggerQueue? _triggerQueue;
     private SemaphoreSlim _triggerSignal = new(0);
@@ -78,6 +80,7 @@ internal sealed partial class ProductionStationRuntime
     private bool _hasDeviceSideEffects;
     /// <summary>当前 Start 会话标识：重复启动后旧会话的内存结果不再被操作台当作当前周期。</summary>
     private string? _sessionId;
+    private string? _batchId;
     /// <summary>连续 NG/异常/同类型缺陷计数器（独立于最近 50 条追溯）。</summary>
     private readonly ProductionStreakTracker _streak = new();
     private ProductionPtpGuardSnapshot _ptpGuardStatus = ProductionPtpGuardSnapshot.Disabled;
@@ -119,6 +122,8 @@ internal sealed partial class ProductionStationRuntime
         _hostRealtime = shared.HostRealtime;
         _shadowRunService = shared.ShadowRunService;
         _audit = shared.Audit;
+        _dbFactory = shared.DbFactory;
+        _frameDropTelemetry = shared.FrameDropTelemetry;
         _onCycleCompleted = shared.OnCycleCompleted;
         _triggerQueue = triggerQueue;
         if (safetyStore is not null) _safetyLedgers?.Register(_stationId, safetyStore);
@@ -134,6 +139,9 @@ internal sealed partial class ProductionStationRuntime
                 var qualityMetrics = VisionStudio.Abstractions.QualityDispositions.ComputeMetrics(
                     new VisionStudio.Abstractions.QualityDispositionCounts(
                         _okCount, _ngCount, _reviewCount, _errorCount, _unknownCount, _skippedCount, _cancelledCount));
+                var batchStats = _batchId is not null ? _frameDropTelemetry?.GetBatchStats(_batchId, _stationId) : null;
+                var frameDropCount = batchStats is not null ? batchStats.FrameDropped + batchStats.FrameRejected : 0;
+                var frameDropRate = batchStats?.FrameDropRate ?? 0.0;
                 return new ProductionRuntimeStatus(
                     _state,
                     _lockedSnapshot?.JobId ?? _config.JobId,
@@ -180,7 +188,10 @@ internal sealed partial class ProductionStationRuntime
                     streak.ConsecutiveSameDefectCount,
                     streak.DefectCountInCurrentNgStreak,
                     streak.DefectCountInLast100Cycles,
-                    streak.DefectCountInLast10Minutes);
+                    streak.DefectCountInLast10Minutes,
+                    _batchId,
+                    frameDropCount,
+                    frameDropRate);
             }
         }
     }
@@ -211,7 +222,7 @@ internal sealed partial class ProductionStationRuntime
         finally { _gate.Release(); }
     }
 
-    public async Task<ProductionRuntimeStatus> StartAsync(string? jobId, CancellationToken ct)
+    public async Task<ProductionRuntimeStatus> StartAsync(string? jobId, CancellationToken ct, string? batchId = null)
     {
         IDisposable? startupLease = null;
         var starting = false;
@@ -328,6 +339,8 @@ internal sealed partial class ProductionStationRuntime
                 _recoveryAttempts = 0;
                 // 新生产会话：连续计数与缺陷统计清零，SessionId 让重复启动前的内存结果自动失效。
                 _sessionId = Guid.NewGuid().ToString("N");
+                _batchId = string.IsNullOrWhiteSpace(batchId) ? _sessionId : batchId.Trim();
+                _frameDropTelemetry?.ConfigureThresholds(config.FrameDropCountThreshold, config.FrameDropRateThreshold);
                 _streak.Reset();
                 // 设备（PLC）/机器人引用 = 副作用：含副作用的流程失败后不允许自动重跑（见 LoopCoreAsync）
                 _hasDeviceSideEffects = snapshot.Workflow.Nodes.Any(IsDeviceSideEffectNode);

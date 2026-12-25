@@ -9,6 +9,7 @@ using VisionStudio.Api.Diagnostics;
 using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
 using VisionStudio.Api.Storage.EfCore;
+using VisionStudio.Api.Workflow;
 using VisionStudio.Engine;
 using VisionStudio.Engine.Diagnostics;
 using VisionStudio.Engine.Nodes;
@@ -124,6 +125,8 @@ internal static class WorkflowAndPluginServiceRegistration
         services.AddSingleton<RuntimeDependencyManifestService>();
         services.AddSingleton<ModelPackageService>();
         services.AddSingleton<ParameterTuningService>();
+        services.AddSingleton<ParameterHistoryStore>();
+        services.AddSingleton<ResultLockStore>();
         services.AddSingleton<ProductionRuntimeConfigStore>();
         services.AddSingleton<OperatorLayoutStore>();
         services.AddSingleton<OperatorHandoffNoteStore>(sp =>

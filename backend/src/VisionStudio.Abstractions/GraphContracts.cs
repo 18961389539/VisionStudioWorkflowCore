@@ -82,6 +82,16 @@ public sealed record ParameterPresentation(string? Label = null, string? Descrip
     IReadOnlyList<ParameterOption>? Suggestions = null, double? Min = null, double? Max = null, double? Step = null,
     object? DefaultValue = null, string? Unit = null);
 
+public sealed record NodeParameterDescriptor(
+    string Name,
+    string Type,
+    bool Required,
+    object? DefaultValue,
+    string? Unit,
+    string? Description,
+    string? SinceVersion,
+    string? DeprecatedSince);
+
 public sealed record ParameterDescriptor(
     string Name,
     string Label,
@@ -133,6 +143,21 @@ public sealed record ParameterDescriptor(
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, ParameterPresentation>? Variants { get; init; }
+
+    /// <summary>节点参数引入的版本（例如 "v0.63"）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SinceVersion { get; init; }
+
+    /// <summary>节点参数开始废弃的版本（兼容旧工作流，编译期给出非阻断提示）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? DeprecatedSince { get; init; }
+
+    /// <summary>该参数是否必填（无默认值且非 Optional/Internal 时为 true）。</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Required => DefaultValue is null && !Optional && !Internal;
+
+    public NodeParameterDescriptor ToNodeParameterDescriptor() =>
+        new(Name, Type, Required, DefaultValue, Unit, Description, SinceVersion, DeprecatedSince);
 }
 
 public enum VisionExecutionMode

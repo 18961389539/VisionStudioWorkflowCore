@@ -478,6 +478,35 @@ var source = context.RequireImage("image").Mat;
         var claheClipLimit = node.GetDouble("claheClipLimit", 2.5);
         if (!double.IsFinite(claheClipLimit) || claheClipLimit is < 0.5 or > 20)
             throw new InvalidOperationException("OCR claheClipLimit must be between 0.5 and 20.");
+        var rotationMode = node.GetString("rotationMode", "none").Trim().ToLowerInvariant();
+        if (rotationMode is not ("none" or "auto" or "fixed"))
+            throw new InvalidOperationException("OCR rotationMode must be none, auto, or fixed.");
+        var rotationAngleDeg = node.GetDouble("rotationAngleDeg", 0);
+        if (!double.IsFinite(rotationAngleDeg) || rotationAngleDeg is < -180 or > 180)
+            throw new InvalidOperationException("OCR rotationAngleDeg must be between -180 and 180.");
+        var arcMode = node.GetString("arcMode", "none").Trim().ToLowerInvariant();
+        if (arcMode is not ("none" or "polar"))
+            throw new InvalidOperationException("OCR arcMode must be none or polar.");
+        var arcCenterX = node.GetDouble("arcCenterX", 0);
+        var arcCenterY = node.GetDouble("arcCenterY", 0);
+        var arcInnerRadius = node.GetDouble("arcInnerRadius", 20);
+        var arcOuterRadius = node.GetDouble("arcOuterRadius", 80);
+        var arcStartAngleDeg = node.GetDouble("arcStartAngleDeg", 0);
+        var arcEndAngleDeg = node.GetDouble("arcEndAngleDeg", 360);
+        if (arcMode == "polar")
+        {
+            if (!double.IsFinite(arcCenterX) || !double.IsFinite(arcCenterY) ||
+                !double.IsFinite(arcStartAngleDeg) || !double.IsFinite(arcEndAngleDeg))
+                throw new InvalidOperationException("OCR arc parameters must be finite numbers.");
+            if (!double.IsFinite(arcOuterRadius) || arcOuterRadius <= 1)
+                throw new InvalidOperationException("OCR arcOuterRadius must be > 1.");
+            if (!double.IsFinite(arcInnerRadius) || arcInnerRadius < 0 || arcInnerRadius >= arcOuterRadius)
+                throw new InvalidOperationException("OCR arcInnerRadius must be >= 0 and < arcOuterRadius.");
+        }
+        var separateTouchingChars = node.GetBool("separateTouchingChars", false);
+        var touchingKernelSize = node.GetInt("touchingKernelSize", 2);
+        if (touchingKernelSize is < 2 or > 7)
+            throw new InvalidOperationException("OCR touchingKernelSize must be between 2 and 7.");
         var minConfidence = node.GetDouble("minConfidence", 0);
         if (!double.IsFinite(minConfidence) || minConfidence is < 0 or > 1) throw new InvalidOperationException("OCR minConfidence must be between 0 and 1.");
 
@@ -504,6 +533,9 @@ var source = context.RequireImage("image").Mat;
         var maxPositionDeviationPx = node.GetDouble("maxPositionDeviationPx", 0);
         if (!double.IsFinite(maxPositionDeviationPx) || maxPositionDeviationPx is < 0 or > 1000)
             throw new InvalidOperationException("OCR maxPositionDeviationPx must be between 0 and 1000.");
+        var maxSpacingDeviationPx = node.GetDouble("maxSpacingDeviationPx", 0);
+        if (!double.IsFinite(maxSpacingDeviationPx) || maxSpacingDeviationPx is < 0 or > 1000)
+            throw new InvalidOperationException("OCR maxSpacingDeviationPx must be between 0 and 1000.");
         var reviewConfidenceThreshold = node.GetDouble("reviewConfidenceThreshold", 0.75);
         if (!double.IsFinite(reviewConfidenceThreshold) || reviewConfidenceThreshold is < 0 or > 1)
             throw new InvalidOperationException("OCR reviewConfidenceThreshold must be between 0 and 1.");
@@ -544,7 +576,11 @@ var source = context.RequireImage("image").Mat;
         try
         {
             using var gray = RecognitionImageHelpers.ToGray8(workSource);
-            using var processed = Preprocess(gray, scale, preprocessPreset, claheClipLimit, binarize, invert);
+            using var processed = Preprocess(
+                gray, scale, preprocessPreset, claheClipLimit, binarize, invert,
+                rotationMode, rotationAngleDeg,
+                arcMode, arcCenterX, arcCenterY, arcInnerRadius, arcOuterRadius, arcStartAngleDeg, arcEndAngleDeg,
+                separateTouchingChars, touchingKernelSize);
             Cv2.ImEncode(".png", processed, out var encoded);
             try
             {
@@ -585,7 +621,8 @@ var source = context.RequireImage("image").Mat;
                         ExpectedPositions: expectedPositions,
                         UncertainCharThreshold: uncertainCharThreshold,
                         MinCharQuality: minCharQuality,
-                        MaxPositionDeviationPx: maxPositionDeviationPx));
+                        MaxPositionDeviationPx: maxPositionDeviationPx,
+                        MaxSpacingDeviationPx: maxSpacingDeviationPx));
 
                 var hasPositionViolation = maxPositionDeviationPx > 0 && analysis.MaxPositionDeviationPx > maxPositionDeviationPx;
                 var hasMissingChars = analysis.MissingCount > 0;
@@ -662,6 +699,15 @@ var source = context.RequireImage("image").Mat;
                     uncertainReasons = ch.UncertainReasons
                 }).ToArray();
                 var charsJson = JsonSerializer.Serialize(charsPayload);
+                var characterResultsPayload = analysis.Chars.Select(ch => new
+                {
+                    @char = ch.Text,
+                    confidence = Math.Round(ch.Confidence, 4),
+                    box = new[] { Math.Round(ch.X, 2), Math.Round(ch.Y, 2), Math.Round(ch.Width, 2), Math.Round(ch.Height, 2) },
+                    reviewRequired = ch.Uncertain,
+                    reasons = ch.UncertainReasons
+                }).ToArray();
+                var characterResultsJson = JsonSerializer.Serialize(characterResultsPayload);
                 var uncertainCharsJson = JsonSerializer.Serialize(analysis.UncertainChars.Select(ch => new
                 {
                     index = ch.Index,
@@ -704,11 +750,14 @@ var source = context.RequireImage("image").Mat;
                     ["missingCharIndices"] = VisionValue.String(missingCharIndicesJson),
                     ["missingCount"] = VisionValue.Integer(analysis.MissingCount),
                     ["constraintPassed"] = VisionValue.Boolean(analysis.ConstraintPassed),
+                    ["patternMatched"] = VisionValue.Boolean(analysis.PatternMatched),
+                    ["expectedLengthMatched"] = VisionValue.Boolean(analysis.ExpectedLengthMatched),
                     [OcrTextLineContract.CountPort] = VisionValue.Integer(textLines.Length),
                     [OcrTextLineContract.LinesPort] = VisionValue.String(linesJson),
                     ["wordCount"] = VisionValue.Integer(words.Length),
                     ["words"] = VisionValue.String(wordsJson),
                     ["chars"] = VisionValue.String(charsJson),
+                    ["characterResults"] = VisionValue.String(characterResultsJson),
                     ["result"] = VisionValue.String(JsonSerializer.Serialize(new
                     {
                         text,
@@ -722,14 +771,21 @@ var source = context.RequireImage("image").Mat;
                         charQualityScore = analysis.MeanCharQualityScore,
                         minCharQualityScore = analysis.MinCharQualityScore,
                         maxPositionDeviationPx = analysis.MaxPositionDeviationPx,
+                        maxSpacingDeviationPx = analysis.MaxSpacingDeviationPx,
                         uncertainCount = analysis.UncertainChars.Length,
                         uncertainChars = analysis.UncertainChars,
                         missingCount = analysis.MissingCount,
                         missingCharIndices = analysis.MissingCharIndices,
                         constraintPassed = analysis.ConstraintPassed,
                         constraintViolations = analysis.ConstraintViolations,
+                        patternMatched = analysis.PatternMatched,
+                        expectedLengthMatched = analysis.ExpectedLengthMatched,
+                        characterResults = characterResultsPayload,
                         templateVersion = templateVersion.Length > 0 ? templateVersion : null,
                         preprocessPreset,
+                        rotationMode,
+                        arcMode,
+                        separateTouchingChars,
                         language,
                         psm = psmName,
                         oem = oemName,
@@ -813,11 +869,40 @@ var source = context.RequireImage("image").Mat;
         }
     }
 
-    internal static Mat Preprocess(Mat gray, double scale, string preprocessPreset, double claheClipLimit, string binarize, bool invert)
+    internal static Mat Preprocess(Mat gray, double scale, string preprocessPreset, double claheClipLimit, string binarize, bool invert) =>
+        Preprocess(gray, scale, preprocessPreset, claheClipLimit, binarize, invert,
+            "none", 0, "none", 0, 0, 20, 80, 0, 360, false, 2);
+
+    internal static Mat Preprocess(
+        Mat gray,
+        double scale,
+        string preprocessPreset,
+        double claheClipLimit,
+        string binarize,
+        bool invert,
+        string rotationMode,
+        double rotationAngleDeg,
+        string arcMode,
+        double arcCenterX,
+        double arcCenterY,
+        double arcInnerRadius,
+        double arcOuterRadius,
+        double arcStartAngleDeg,
+        double arcEndAngleDeg,
+        bool separateTouchingChars,
+        int touchingKernelSize)
     {
         Mat current = gray.Clone();
         try
         {
+            if (arcMode == "polar")
+            {
+                var unwrapped = new Mat();
+                RecognitionImageAlgorithms.UnwarpArcText(
+                    current, unwrapped, arcCenterX, arcCenterY,
+                    arcInnerRadius, arcOuterRadius, arcStartAngleDeg, arcEndAngleDeg);
+                current.Dispose(); current = unwrapped;
+            }
             if (Math.Abs(scale - 1) > 1e-9)
             {
                 var resized = new Mat();
@@ -829,6 +914,22 @@ var source = context.RequireImage("image").Mat;
                 var inverted = new Mat();
                 RecognitionImageAlgorithms.BitwiseNot(current, inverted);
                 current.Dispose(); current = inverted;
+            }
+            if (rotationMode == "fixed" && Math.Abs(rotationAngleDeg) > 1e-6)
+            {
+                var rotated = new Mat();
+                RecognitionImageAlgorithms.RotateImage(current, rotated, rotationAngleDeg);
+                current.Dispose(); current = rotated;
+            }
+            else if (rotationMode == "auto")
+            {
+                var skewAngle = RecognitionImageAlgorithms.EstimateTextSkewAngleDeg(current);
+                if (Math.Abs(skewAngle) >= 0.5)
+                {
+                    var rotated = new Mat();
+                    RecognitionImageAlgorithms.RotateImage(current, rotated, skewAngle);
+                    current.Dispose(); current = rotated;
+                }
             }
             if (preprocessPreset != "none")
             {
@@ -849,6 +950,12 @@ var source = context.RequireImage("image").Mat;
                         throw new InvalidOperationException($"Unsupported OCR preprocessPreset '{preprocessPreset}'.");
                 }
                 current.Dispose(); current = enhanced;
+            }
+            if (separateTouchingChars)
+            {
+                var separated = new Mat();
+                RecognitionImageAlgorithms.SeparateTouchingChars(current, separated, touchingKernelSize);
+                current.Dispose(); current = separated;
             }
             if (binarize != "none")
             {

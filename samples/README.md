@@ -7,6 +7,7 @@
 - `*-workflow.json`：工作流定义。`SampleWorkflowCompilationTests` 会自动编译本目录顶层的此类文件，以及 `commercial/` 下的工序配方。新增顶层示例无需额外登记。
 - `commercial/`：可直接导入的完整行业工序（图像、配方、参数、连接图、预期结果、耗时、错误样本、现场注意事项）。说明见 [`commercial/README.md`](commercial/README.md)。
 - `plugins/`：依赖插件节点的示例。**不参与**内置目录编译测试——插件未安装时这些流程本就无法编译，放子目录可避免把"没装插件"误报成"内置目录漏节点"。
+- `experimental/`：实验性草稿工作流（如依赖实验性 AI 插件、模型权重、数据集与外部推理服务的 `visual-ai-cascaded-review-workflow.json`），**不参与**正式样例编译与 CI 稳定门禁；前提说明见 [`experimental/README.md`](experimental/README.md)。
 - 其余 `*.json`：接口请求体、设备注册或运行时配置样例，不参与工作流编译测试。
 - `test_images/`：测试图片数据集，期望结果记录在 `test_images/manifest.json`。
 

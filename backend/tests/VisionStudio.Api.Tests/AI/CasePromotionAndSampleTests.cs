@@ -117,7 +117,7 @@ public sealed class CasePromotionAndSampleTests
     [Fact]
     public async Task VisualAiCascadedReviewSample_DeserializesAndContainsExpectedNodesAndPrivacyDefaults()
     {
-        var samplePath = Path.Combine(AppContext.BaseDirectory, "samples", "visual-ai-cascaded-review-workflow.json");
+        var samplePath = Path.Combine(AppContext.BaseDirectory, "samples", "experimental", "visual-ai-cascaded-review-workflow.json");
         Assert.True(File.Exists(samplePath), $"Sample workflow file not found at '{samplePath}'.");
 
         var json = await File.ReadAllTextAsync(samplePath);

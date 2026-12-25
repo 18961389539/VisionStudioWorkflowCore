@@ -34,12 +34,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "measure.caliper",
-            SchemaVersion: 3,
+            SchemaVersion: 4,
             InputPortVersion: 1,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "opencv",
-            ParameterMigration: "measure.caliper.v2-to-v3",
+            ParameterMigration: "measure.caliper.v3-to-v4",
             ParameterDefaultChanges:
             [
                 new("refine", "subpixel/omitted", "none", "Legacy recipes with edgeThreshold without explicit refine preserve refine='none'; newly authored nodes select subpixel/esf explicitly."),
@@ -66,11 +66,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "measure.caliperWidth",
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             InputPortVersion: 1,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "opencv",
+            ParameterMigration: "measure.caliperWidth.v2-to-v3",
             UnitChanges:
             [
                 new("edgeThreshold / thresholdUnit", "raw-gray", "normalized-8bit-gray-levels", "Reports inputBitDepth and thresholdUnit='normalized-8bit'.")
@@ -79,11 +80,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "measure.caliperArray",
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             InputPortVersion: 1,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "opencv",
+            ParameterMigration: "measure.caliperArray.v2-to-v3",
             UnitChanges:
             [
                 new("edgeThreshold / thresholdUnit", "raw-gray", "normalized-8bit-gray-levels", "Reports per-station profile coordinate contract and normalized-8bit threshold unit.")
@@ -92,12 +94,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "measure.caliperCircle",
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             InputPortVersion: 2,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "opencv",
-            ParameterMigration: "measure.caliperCircle.v1-to-v2",
+            ParameterMigration: "measure.caliperCircle.v2-to-v3",
             ParameterDefaultChanges:
             [
                 new("samplingMode", "step (when angleStepDeg present)", "count", "Legacy recipes with angleStepDeg preserve samplingMode='step'."),
@@ -111,12 +113,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "measure.caliperLine",
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             InputPortVersion: 1,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "opencv",
-            ParameterMigration: "measure.caliperLine.v1-to-v2",
+            ParameterMigration: "measure.caliperLine.v2-to-v3",
             ParameterDefaultChanges:
             [
                 new("maxFitOutliers", "omitted", "0", "Legacy recipes preserve maxFitOutliers=0 for deterministic RANSAC/least-squares fit.")
@@ -195,12 +197,12 @@ internal static class MeasurementNodeContractDeclarations
 
         add(new NodeContractMetadata(
             NodeType: "match.shape",
-            SchemaVersion: 3,
+            SchemaVersion: 4,
             InputPortVersion: 2,
             OutputPortVersion: 2,
             MinRuntimeVersion: CurrentRuntimeVersion,
             AlgorithmBackend: "hybrid",
-            ParameterMigration: "match.shape.v2-to-v3",
+            ParameterMigration: "match.shape.v3-to-v4",
             ParameterDefaultChanges:
             [
                 new("modelMode", "legacy (image template)", "trained", "Historical recipes without trainedModelData preserve modelMode='legacy'."),
@@ -214,7 +216,7 @@ internal static class MeasurementNodeContractDeclarations
             [
                 new("jlvision-only", "hybrid", "Supports JLVision shape matching on Windows and ManagedShapeMatch OpenCV Sobel fallback across platforms.")
             ],
-            PlatformVariance: NodeBackendResolver.JlVisionFallbackVariance));
+            PlatformVariance: NodeBackendResolver.HybridVariance));
 
         foreach (var calNode in new[] { "calibration.planar", "calibration.handEye2D", "calibration.handEye3D" })
         {

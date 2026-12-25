@@ -1,6 +1,5 @@
 // 由 scripts/generate-type-bindings.mjs 生成，不要手改。
 // 来源：frontend/src/generated/openapi.json + frontend/src/domain/types.ts
-// 更新时间：2026-12-25T09:04:27.688Z
 // 重新生成：npm run generate:type-bindings（改了 openapi.json 或 types.ts 之后）。
 //
 // 手写 UI 视图与后端契约的编译期绑定：每个断言要求「手写类型的键集是后端键集的子集」。

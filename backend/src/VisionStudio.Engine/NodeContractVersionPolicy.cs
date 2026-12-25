@@ -6,9 +6,9 @@ namespace VisionStudio.Engine;
 /// <summary>
 /// Resolves node contract metadata and compares runtime version compatibility.
 /// </summary>
-internal static class NodeContractVersionPolicy
+public static class NodeContractVersionPolicy
 {
-    public const string CurrentRuntimeVersion = "0.63.0";
+    public const string CurrentRuntimeVersion = VisionStudioVersionInfo.ProductVersion;
 
     public static NodeCatalogItem Apply(NodeCatalogItem item)
     {

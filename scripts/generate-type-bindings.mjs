@@ -83,10 +83,9 @@ for (const { name, body } of declarations) {
   bound.push(name);
 }
 
-const buildHeader = (updatedAt) => [
+const headerLines = [
   '// 由 scripts/generate-type-bindings.mjs 生成，不要手改。',
   '// 来源：frontend/src/generated/openapi.json + frontend/src/domain/types.ts',
-  `// 更新时间：${updatedAt}`,
   '// 重新生成：npm run generate:type-bindings（改了 openapi.json 或 types.ts 之后）。',
   '//',
   '// 手写 UI 视图与后端契约的编译期绑定：每个断言要求「手写类型的键集是后端键集的子集」。',
@@ -114,20 +113,14 @@ bodyLines.push('// 以下类型刻意不绑定（键集不是后端子集），�
 for (const name of exempted) bodyLines.push(`//  - ${name}: ${EXEMPT[name]}`);
 bodyLines.push('');
 
-const stripTimestamp = (text) =>
-  text.replace(/\r\n/g, '\n').replace(/^\/\/ 更新时间：.*$/m, '// 更新时间：<TIMESTAMP>');
-
-const candidatePlaceholder = [...buildHeader('<TIMESTAMP>'), ...bodyLines].join('\n');
+const content = [...headerLines, ...bodyLines].join('\n');
 if (existsSync(outputPath)) {
   const existing = readFileSync(outputPath, 'utf8').replace(/\r\n/g, '\n');
-  const hasTimestamp = /^\/\/ 更新时间：.+$/m.test(existing);
-  if (hasTimestamp && stripTimestamp(existing) === stripTimestamp(candidatePlaceholder)) {
+  if (existing === content) {
     console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union (unchanged)`);
     process.exit(0);
   }
 }
 
-const updatedAt = new Date().toISOString();
-const content = [...buildHeader(updatedAt), ...bodyLines].join('\n');
 writeFileSync(outputPath, content, 'utf8');
-console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union (updated ${updatedAt})`);
+console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union (updated)`);

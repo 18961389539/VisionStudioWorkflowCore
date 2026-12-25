@@ -68,10 +68,10 @@ const bundleSummary: UpgradePreflightSummary = {
   generatedAt: '2026-12-25T08:00:00Z',
   targetRuntimeVersion: '2.4.0',
   catalogHash: 'hash-abc',
-  totalDocuments: 3,
+  totalDocumentsScanned: 3,
   needsMigrationCount: 1,
   blockedCount: 1,
-  rollbackCreated: false
+  rollbackBackupId: null
 };
 
 const bundleDetail: UpgradePreflightBundle = {
@@ -80,6 +80,9 @@ const bundleDetail: UpgradePreflightBundle = {
   targetRuntimeVersion: '2.4.0',
   catalogHash: 'hash-abc',
   recipeCompatibility: {
+    generatedAt: '2026-12-25T08:00:00Z',
+    runtimeVersion: '2.4.0',
+    catalogHash: 'hash-abc',
     totalDocumentsScanned: 3,
     compatibleCount: 1,
     needsMigrationCount: 1,
@@ -87,22 +90,59 @@ const bundleDetail: UpgradePreflightBundle = {
     items: []
   },
   nodeMigration: {
+    generatedAt: '2026-12-25T08:00:00Z',
+    written: false,
+    totalNodesScanned: 0,
+    nodesNeedingMigration: 0,
+    nodesMigrated: 0,
+    nodesBlocked: 0,
     documents: [],
     legacyTelemetry: [],
     blockingReasons: []
   },
   configDiff: {
+    generatedAt: '2026-12-25T08:00:00Z',
     totalDiffEntries: 0,
-    nodeDiffs: []
+    parameterChangeCount: 0,
+    portChangeCount: 0,
+    defaultChangeCount: 0,
+    unitChangeCount: 0,
+    coordinateChangeCount: 0,
+    backendChangeCount: 0,
+    nodeDiffs: [],
+    fieldAssetBaseline: {
+      savedWorkflowCount: 0,
+      jobCount: 0,
+      jobVersionCount: 0,
+      moduleCount: 0,
+      resultRecordCount: 0,
+      validationRunCount: 0,
+      calibrationAssetCount: 0,
+      cameraCount: 0,
+      cameraFeatureProfileCount: 0,
+      cameraSyncGroupCount: 0,
+      runTraceCount: 0,
+      robotTraceFileCount: 0,
+      pluginCount: 0,
+      siteConfigPresent: false
+    }
   },
   rollbackPoint: {
     created: false,
+    backupId: null,
+    createdAt: null,
     visionStudioVersion: '2.4.0',
     schemaVersion: 12,
+    includesArtifacts: false,
+    includesSystemAssets: false,
+    archiveBytes: null,
     restoreInstructions: 'restore',
     protectedData: []
   },
   verificationChecklist: {
+    generatedAt: '2026-12-25T08:00:00Z',
+    totalItems: 0,
+    mandatoryBlockingItems: 0,
     items: []
   }
 };

@@ -109,7 +109,9 @@ public static partial class CircleFitting
         bool WeightedFit,
         int WeightedPointCount,
         double WeightSum,
-        IReadOnlyList<CircleCandidate> Candidates);
+        IReadOnlyList<CircleCandidate> Candidates,
+        string FailureReason = "ok",
+        bool IsDegenerate = false);
 
     public sealed class FixedRadiusFitOptions
     {
@@ -215,6 +217,104 @@ public static partial class CircleFitting
     // ---------------------------------------------------------------------
     // 自由圆拟合
     // ---------------------------------------------------------------------
+
+    public static CircleFitResult TryFit(IReadOnlyList<CirclePoint> points, CircleFitOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        if (points is null) throw new ArgumentNullException(nameof(points));
+        options ??= new CircleFitOptions();
+        cancellationToken.ThrowIfCancellationRequested();
+        var fitMethod = NormalizeFitMethod(options.FitMethod);
+        var outlierMethod = NormalizeOutlierMethod(options.OutlierMethod);
+        var selection = NormalizeSelection(options.CircleSelection);
+        var maxCircles = Math.Clamp(options.MaxCircles, 1, 20);
+
+        static CircleFitResult Failed(string reason, bool degenerate, int count, string method, string outlier) => new(
+            new VisionCircle(0, 0, 0), false, false, method, outlier,
+            0, 0, 0, 0, count, count, 0,
+            [], [], [], [], [], Enumerable.Range(0, count).ToArray(),
+            0, 0, 360, 0, 0, 0, 0, 0, "unknown", false, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, false, 0, 0, [], reason, degenerate);
+
+        if (points.Count < 3)
+            return Failed("insufficient-points", false, points.Count, fitMethod, outlierMethod);
+
+        var array = points.ToArray();
+        var positiveWeightCount = 0;
+        foreach (var point in array)
+        {
+            if (!double.IsFinite(point.X) || !double.IsFinite(point.Y))
+                return Failed("non-finite-points", true, array.Length, fitMethod, outlierMethod);
+            if (!double.IsFinite(point.Weight) || point.Weight < 0)
+                return Failed("invalid-weights", true, array.Length, fitMethod, outlierMethod);
+            if (point.Weight > 0) positiveWeightCount++;
+        }
+        if (positiveWeightCount < 3)
+            return Failed("insufficient-points", false, array.Length, fitMethod, outlierMethod);
+
+        PreparedData data;
+        try
+        {
+            data = Prepare(array, cancellationToken);
+        }
+        catch (InvalidOperationException ex)
+        {
+            var reason = ex.Message.Contains("coincident", StringComparison.OrdinalIgnoreCase) ? "coincident-points"
+                : ex.Message.Contains("weights", StringComparison.OrdinalIgnoreCase) ? "invalid-weights"
+                : "degenerate-circle";
+            return Failed(reason, true, array.Length, fitMethod, outlierMethod);
+        }
+
+        if (IsCollinear(data))
+            return Failed("collinear-points", true, array.Length, fitMethod, outlierMethod);
+
+        data.Priors = BuildPriors(options, data.Normalization, data.ActiveIndices.Length);
+        try
+        {
+            var result = maxCircles <= 1
+                ? FitSingle(data, options, fitMethod, outlierMethod, cancellationToken) with { Candidates = [] }
+                : FitMultiple(data, options, fitMethod, outlierMethod, selection, maxCircles, cancellationToken);
+            if (maxCircles <= 1)
+                result = result with { Candidates = [ToCandidate(result)] };
+            if (!double.IsFinite(result.Circle.Radius) || result.Circle.Radius <= 0 || !double.IsFinite(result.RmsError))
+                return Failed("degenerate-circle", true, array.Length, fitMethod, outlierMethod);
+            return result;
+        }
+        catch (InvalidOperationException)
+        {
+            return Failed("degenerate-circle", true, array.Length, fitMethod, outlierMethod);
+        }
+    }
+
+    private static bool IsCollinear(PreparedData data)
+    {
+        var active = data.ActiveIndices;
+        if (active.Length < 3) return true;
+        var sxx = new CompensatedSum();
+        var syy = new CompensatedSum();
+        var sxy = new CompensatedSum();
+        var sw = new CompensatedSum();
+        foreach (var index in active)
+        {
+            var w = data.BaseWeights[index];
+            var u = data.U[index];
+            var v = data.V[index];
+            sxx.Add(w * u * u);
+            syy.Add(w * v * v);
+            sxy.Add(w * u * v);
+            sw.Add(w);
+        }
+        var wSum = sw.Value;
+        if (wSum <= 0) return true;
+        var cxx = sxx.Value / wSum;
+        var cyy = syy.Value / wSum;
+        var cxy = sxy.Value / wSum;
+        var halfTrace = 0.5 * (cxx + cyy);
+        var disc = Math.Sqrt(Math.Max(0, 0.25 * (cxx - cyy) * (cxx - cyy) + cxy * cxy));
+        var lambdaMin = Math.Max(0, halfTrace - disc);
+        var lambdaMax = halfTrace + disc;
+        if (lambdaMax <= 1e-18) return true;
+        return Math.Sqrt(lambdaMin / lambdaMax) < 1e-5;
+    }
 
     public static CircleFitResult Fit(IReadOnlyList<CirclePoint> points, CircleFitOptions? options = null, CancellationToken cancellationToken = default)
     {

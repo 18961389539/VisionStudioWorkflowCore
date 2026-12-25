@@ -174,6 +174,7 @@ export type DebugMenuState = {
   hasSideEffectNodes: boolean;
   hasModuleCalls: boolean;
   breakpointCount: number;
+  conditionalBreakpointCount?: number;
   compileBusy: boolean;
   lang?: Lang;
 };
@@ -187,14 +188,16 @@ export type DebugMenuHandlers = {
   runFromHere: () => void;
   setAllowSideEffects: (value: boolean) => void;
   setBreakOnNg: (value: boolean) => void;
+  openConditionalBreakpoints?: () => void;
   startDebugSession: () => void;
   inspectDsl: () => void;
 };
 
 export function buildDebugMenuItems(state: DebugMenuState, handlers: DebugMenuHandlers): NonNullable<MenuProps['items']> {
   const { debugSession, statusText, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects, breakOnNg,
-    hasSideEffectNodes, hasModuleCalls, breakpointCount, compileBusy, lang = 'zh' } = state;
+    hasSideEffectNodes, hasModuleCalls, breakpointCount, conditionalBreakpointCount = 0, compileBusy, lang = 'zh' } = state;
   const text = (zh: string, en: string) => txt(lang, zh, en);
+  const totalBreakpoints = breakpointCount + conditionalBreakpointCount;
   return [
     ...(debugSession ? [
       { key: 'debug-state', label: text(`当前会话：${statusText}`, `Session: ${statusText}`), disabled: true },
@@ -204,12 +207,18 @@ export function buildDebugMenuItems(state: DebugMenuState, handlers: DebugMenuHa
       { type: 'divider' as const }
     ] : []),
     { key: 'breakpoint', label: text(`切换断点${targetSuffix}`, `Toggle breakpoint${targetSuffix}`), disabled: !selectedId, onClick: handlers.toggleBreakpoint },
+    ...(handlers.openConditionalBreakpoints ? [{
+      key: 'conditional-breakpoints',
+      label: text(`条件断点${conditionalBreakpointCount ? `（${conditionalBreakpointCount}）` : ''}…`, `Conditional breakpoints${conditionalBreakpointCount ? ` (${conditionalBreakpointCount})` : ''}…`),
+      disabled: anyBusy || Boolean(debugSession),
+      onClick: handlers.openConditionalBreakpoints
+    }] : []),
     { key: 'run-node', label: text(`运行节点${targetSuffix}`, `Run node${targetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runNode },
     { key: 'run-from-here', label: text(`从此处运行${targetSuffix}`, `Run from here${targetSuffix}`), disabled: anyBusy || Boolean(debugSession) || !selectedId || selectedTypeKey === 'module.call', onClick: handlers.runFromHere },
     { type: 'divider' },
     ...(hasSideEffectNodes ? [{ key: 'debug-side-effects', label: <Checkbox checked={allowSideEffects} disabled={anyBusy || Boolean(debugSession)} onChange={(event) => handlers.setAllowSideEffects(event.target.checked)}>{text('允许真实设备写入', 'Allow real device writes')}</Checkbox> }] : []),
     { key: 'debug-ng-breakpoint', label: <Checkbox checked={breakOnNg} disabled={anyBusy || Boolean(debugSession)} onChange={(event) => handlers.setBreakOnNg(event.target.checked)}>{text('NG 判定时中断（NG 断点）', 'Break when disposition is NG')}</Checkbox> },
-    { key: 'debug-breakpoints', label: text(`开始断点调试${breakpointCount ? `（${breakpointCount}）` : ''}`, `Start breakpoint debugging${breakpointCount ? ` (${breakpointCount})` : ''}`), disabled: anyBusy || hasModuleCalls || Boolean(debugSession) || breakpointCount === 0, onClick: () => handlers.startDebugSession() },
+    { key: 'debug-breakpoints', label: text(`开始断点调试${totalBreakpoints ? `（${totalBreakpoints}）` : ''}`, `Start breakpoint debugging${totalBreakpoints ? ` (${totalBreakpoints})` : ''}`), disabled: anyBusy || hasModuleCalls || Boolean(debugSession) || (totalBreakpoints === 0 && !breakOnNg), onClick: () => handlers.startDebugSession() },
     { key: 'core-dsl', label: text('查看核心 DSL', 'Inspect core DSL'), disabled: compileBusy, onClick: handlers.inspectDsl }
   ];
 }

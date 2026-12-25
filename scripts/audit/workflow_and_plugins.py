@@ -20,7 +20,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     api_smoke = host_ctx['api_smoke']
 
     replay_source = ctx.read_safe("backend/src/VisionStudio.Api/Operations/OfflineReplay.cs")
-    replay_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ReplayEndpoints.cs")
+    replay_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Traceability/TraceabilityEndpoints.cs")
     replay_ui = ctx.read_safe("frontend/src/components/ReplayDebuggerPanel.tsx")
     models_source = ctx.read_safe("backend/src/VisionStudio.Engine/Models.cs")
     workflow_data_source = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData*.cs")
@@ -74,7 +74,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.48 persistent labeled datasets + Trace/Media batch validation + false OK/NG + A/B comparison present")
 
     tuning_source = ctx.read_safe("backend/src/VisionStudio.Api/Workflow/ParameterTuning.cs")
-    tuning_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ParameterTuningEndpoints.cs")
+    tuning_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Workflow/WorkflowEndpoints.cs")
     ctx.read_safe("frontend/src/components/ParameterTuningPanel.tsx")
     tuning_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Recipe/ParameterTuningTests.cs")
     for token in ["ParameterTuningService", "ParameterTuningPreviewRequest", "persistTrace: false", "RunNode", "FALSE_OK", "FALSE_NG"]:
@@ -93,7 +93,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.49 transient single-image tuning + catalog-driven controls + ROI + persisted Dataset validation candidates present")
 
     product_recipe_source = ctx.read_safe("backend/src/VisionStudio.Api/Workflow/ProductRecipeStore.cs")
-    product_recipe_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ProductRecipeEndpoints.cs")
+    product_recipe_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Production/ProductionEndpoints.cs")
     product_recipe_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Recipe/ProductRecipeLifecycleTests.cs")
     for token in ["ProductDescriptor", "ValidationAcceptancePolicy", "LinkValidationAsync", "CloneRecipeAsync", "DiffAsync", "False OK"]:
         if token not in product_recipe_source:
@@ -110,7 +110,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.50 Product → Recipe → validated immutable version → publish lifecycle present")
 
     parameter_source = ctx.read_safe("backend/src/VisionStudio.Api/Workflow/RecipeParameterization.cs")
-    parameter_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/RecipeParameterEndpoints.cs")
+    parameter_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Production/ProductionEndpoints.cs")
     parameter_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Recipe/RecipeParameterBindingTests.cs")
     ef_job_config = ctx.read_safe("backend/src/VisionStudio.Api/Storage/EfCore/Configurations/JobAndRecipeConfigurations.cs")
     for token in ["RecipeParameterStore", "ResolvedRecipeParameterization", "ResolveForJobAsync", "ProductParameterValues", "RecipeParameterValues", "IsCompatible"]:
@@ -133,7 +133,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.51 Product/Recipe parameter drafts → frozen binding snapshot → effective immutable Workflow present")
 
     module_source = ctx.read_safe("backend/src/VisionStudio.Api/Workflow/WorkflowModules.cs")
-    module_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/WorkflowModuleEndpoints.cs")
+    module_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Workflow/WorkflowEndpoints.cs")
     module_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Workflow/WorkflowModuleTests.cs")
     ctx.read_safe("frontend/src/components/WorkflowModulePanel.tsx")
     for token in ["WorkflowModuleStore", "WorkflowModuleExpander", "WorkflowModuleAuthoringService", "ModuleAwareVisionWorkflowRunner", "module.call", "ModuleHash", "ExpandAsync", "DeleteAuthoringRollbackAsync"]:
@@ -155,7 +155,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
         ctx.fail("V0.52 module-aware runtime DI is incomplete")
     ctx.ok("V0.52 immutable typed Subflow/Reusable Module extraction + expansion + version pinning present")
 
-    plugin_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/PluginEndpoints.cs")
+    plugin_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs")
     plugin_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Plugin/PluginSdkV2Tests.cs")
     plugin_lifetime_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/PluginLifetimeTests.cs")
     plugin_manifest = json.loads(ctx.read_safe("backend/src/VisionStudio.Plugin.Sample/plugin.json"))
@@ -185,7 +185,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.53 manifest-based SDK 2.0 + PerNode lifetime + safe runtime discovery + tool-version provenance present")
 
     plugin_package_source = ctx.read_family("backend/src/VisionStudio.Api/Plugin/PluginPackageManagement*.cs")
-    plugin_package_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/PluginPackageEndpoints.cs")
+    plugin_package_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs")
     plugin_package_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Plugin/PluginPackageManagementTests.cs")
     plugin_packager = ctx.read_safe("backend/src/VisionStudio.Plugin.Packager/Program.cs")
     ctx.read_safe("frontend/src/components/PluginPackagePanel.tsx")
@@ -213,7 +213,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     worker_pool = ctx.read_safe("backend/src/VisionStudio.Api/Workers/WorkerProcessPool.cs")
     worker_runtime = worker_supervisor + "\n" + worker_pool
     worker_program = ctx.read_safe("backend/src/VisionStudio.Plugin.Worker/Program.cs") + "\n" + ctx.read_safe("backend/src/VisionStudio.Engine/PluginWorkerHost.cs")
-    worker_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/PluginWorkerEndpoints.cs")
+    worker_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs")
     worker_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Plugin/PluginWorkerTests.cs")
     for token in ["VisionPluginIsolationMode", "WorkerProcess", "PluginWorkerDiscovery", "PluginWorkerExecutionResult", "ProtocolVersion"]:
         if token not in worker_contracts:
@@ -305,7 +305,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
             ctx.fail(f"Phase 2 ScriptWorkers configuration missing: {key}")
     if script_worker_settings.get("IsolationMode") != "InProcess":
         ctx.fail("Phase 2 must keep InProcess as the default script isolation mode")
-    if "/api/script-workers" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ScriptWorkerEndpoints.cs"):
+    if "/api/script-workers" not in ctx.read_safe("backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs"):
         ctx.fail("Phase 2 script worker status endpoint missing")
     if "MapScriptWorkerEndpoints" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/EndpointMapping.cs"):
         ctx.fail("Phase 2 script worker endpoints are not mapped")
@@ -353,7 +353,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.57 stage-level worker performance profiler + advisory 1/2/4 pool recommendation present")
 
     benchmark_source = ctx.read_safe("backend/src/VisionStudio.Api/Plugin/PluginPerformanceBenchmark.cs")
-    benchmark_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/PluginBenchmarkEndpoints.cs")
+    benchmark_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs")
     benchmark_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Plugin/PluginPerformanceBenchmarkTests.cs")
     for token in ["PluginBenchmarkRegressionPolicy", "PluginBenchmarkPoolResult", "PluginBenchmarkRecommendation", "PluginBenchmarkRegressionGate", "RunBenchmarkAsync", "DatasetId", "ValidationRunId", "BaselineRunId", "ThroughputPerSecond", "ObservedWorkingSetBytes", "MaximumP95RegressionPercent", "MinimumThroughputRatio"]:
         if token not in benchmark_source and token not in worker_supervisor:
@@ -433,7 +433,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.61 nearest-OK trace comparison + deterministic recurring failure signatures present")
 
     investigation_source = ctx.read_safe("backend/src/VisionStudio.Api/Operations/InvestigationCases.cs")
-    investigation_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/InvestigationEndpoints.cs")
+    investigation_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Traceability/TraceabilityEndpoints.cs")
     ctx.read_safe("frontend/src/components/InvestigationPanel.tsx")
     investigation_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Operations/InvestigationCaseTests.cs")
     for token in ["InvestigationCaseService", 'Open", "Investigating", "Resolved", "Verified", "Closed', "CaseKey", "reopenCount", "Resolution note is required", "Verification note is required", "InvestigationTrendDashboard"]:
@@ -448,7 +448,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     for token in ["V063TrackFromTrace_DeduplicatesSignatureAndPersistsSchemaV19", "V063TrendDashboard_AggregatesTrackedSignatureEvidence"]:
         if token not in investigation_tests:
             ctx.fail(f"V0.62 investigation regression test missing: {token}")
-    if "InvestigationCaseService" not in host_registration or "MapInvestigationEndpoints" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/EndpointMapping.cs"):
+    if "InvestigationCaseService" not in host_registration or "MapInvestigationRoutes" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/EndpointMapping.cs"):
         ctx.fail("V0.62 investigation DI/endpoint mapping missing")
     ctx.ok("V0.62 deduplicated investigation lifecycle + linked trace evidence + signature trend dashboard present")
 
@@ -532,7 +532,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     station_models = ctx.read_safe("backend/src/VisionStudio.Engine/Device/VisionStationHandshakeModels.cs")
     station_session = ctx.read_safe("backend/src/VisionStudio.Engine/Device/VisionStationHandshake.cs")
     station_service = ctx.read_safe("backend/src/VisionStudio.Api/Devices/StationHandshakeService.cs")
-    station_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/StationHandshakeEndpoints.cs")
+    station_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Station/StationEndpoints.cs")
     station_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/VisionStationHandshakeTests.cs")
     station_sim_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/VisionStationHandshakeSimulationTests.cs")
     station_service_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Devices/StationHandshakeServiceTests.cs")

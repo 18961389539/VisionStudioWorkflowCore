@@ -12,6 +12,7 @@
 | 路径 | 内容 |
 |---|---|
 | [`VisionStudio.slnx`](VisionStudio.slnx) | Windows 下统一打开、构建后端；分层解决方案仍保留 |
+| [`version.json`](version.json) | 单一版本来源（MSBuild、OpenAPI、前端、节点合约与安装包统一读取；修改后运行 `node scripts/sync-version.mjs`） |
 | `backend/src/VisionStudio.Api` | 宿主：Minimal API、认证/审计、限流、存储、发布与运行入口 |
 | `backend/src/VisionStudio.Engine` | 执行引擎：节点执行器、图调度、设备/机器人实现、诊断 |
 | `backend/src/VisionStudio.Abstractions` | 跨层契约：图定义、目录条目、数据值、相机/溯源/标定/卡尺诊断 DTO、成熟度 |
@@ -66,8 +67,8 @@ dotnet build .\VisionStudio.slnx
 dotnet build backend/src/VisionStudio.Api
 bash scripts/run-dev.sh --no-build
 
-# 终端 2，检查宿主并启动前端
-curl -fsS http://127.0.0.1:5280/healthz
+# 终端 2，检查宿主并启动前端（匿名探针：/health/live、/health/ready、/health/production-ready，兼容别名 /healthz）
+curl -fsS http://127.0.0.1:5280/health/ready
 cd frontend && npm ci && npm run dev
 ```
 
@@ -147,7 +148,7 @@ cd frontend; npm install; npm run dev
 
 - **Windows**：`install.cmd` / `install.ps1`（注册 Windows 服务与 WER 崩溃转储 + 健康检查）、`upgrade.cmd` / `upgrade.ps1`、一键卸载 `uninstall.cmd` / `uninstall.ps1`（默认保留配置与数据根，仅 `-PurgeData` 才清理）
 - **Linux（`.tar.gz` 与 `.deb`）**：`install.sh`、`upgrade.sh`、`uninstall.sh` 与 [`deploy/systemd/visionstudio-api.service`](deploy/systemd/visionstudio-api.service)（优雅 `SIGTERM` 停机、`TimeoutStopSec=90`、数据根 `/var/lib/visionstudio` 与环境配置 `/etc/visionstudio/visionstudio.env` 隔离）
-- **升级闭环**：`VisionStudio.OfflineTool upgrade` 按「升级前检查（路径隔离 / 包签名与 SHA-256 / SBOM / 磁盘空间 / SQLite 完整性 / 插件 API 2 & Worker 协议 v3 兼容性预检查 / 在线配方兼容性）→ 停服 → 配置（`config/`）与数据（`data/` + SQLite Online Backup）独立双轨备份 → 暂存与原子切换 → 启服 → 升级后健康检查（`/healthz` + 前端 + 匿名 401 + 插件日志）」执行；任一环节失败时自动将旧包与备份的配置/数据库一并回滚并复检健康状态。
+- **升级闭环**：`VisionStudio.OfflineTool upgrade` 按「升级前检查（路径隔离 / 包签名与 SHA-256 / SBOM / 磁盘空间 / SQLite 完整性 / 插件 API 2 & Worker 协议 v3 兼容性预检查 / 在线配方兼容性）→ 停服 → 配置（`config/`）与数据（`data/` + SQLite Online Backup）独立双轨备份 → 暂存与原子切换 → 启服 → 升级后健康检查（`/health/live`、`/health/ready`、`/health/production-ready`、兼容别名 `/healthz` + 前端 + 匿名 401 + 插件日志）」执行；任一环节失败时自动将旧包与备份的配置/数据库一并回滚并复检健康状态。
 
 ### 现场配置要点
 

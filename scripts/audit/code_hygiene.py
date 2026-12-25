@@ -44,12 +44,46 @@ def audit_frontend_json_parsing(ctx: AuditContext) -> None:
 
 
 def audit_changelog_version(ctx: AuditContext) -> None:
-    api_project = ctx.read_safe("backend/src/VisionStudio.Api/VisionStudio.Api.csproj")
-    version_match = re.search(r"<Version>\s*([^<\s]+)\s*</Version>", api_project)
-    if not version_match:
-        ctx.fail("VisionStudio.Api.csproj is missing <Version>")
+    version_meta = json.loads(ctx.read_safe("version.json"))
+    api_version = str(version_meta.get("version", "")).strip()
+    plugin_sdk_api = version_meta.get("pluginSdkApiVersion")
+    api_major = str(version_meta.get("apiMajorVersion", "")).strip()
+    if not api_version:
+        ctx.fail("version.json is missing 'version'")
         return
-    api_version = version_match.group(1)
+
+    for csproj_rel in [
+        "backend/src/VisionStudio.Api/VisionStudio.Api.csproj",
+        "backend/src/VisionStudio.OfflineTool/VisionStudio.OfflineTool.csproj",
+    ]:
+        csproj_text = ctx.read_safe(csproj_rel)
+        if re.search(r"<Version>\s*[^<\s]+\s*</Version>", csproj_text):
+            ctx.fail(f"{csproj_rel} must not hardcode <Version>; version is injected by backend/Directory.Build.props from version.json")
+
+    frontend_pkg = json.loads(ctx.read_safe("frontend/package.json"))
+    if frontend_pkg.get("version") != api_version:
+        ctx.fail(f"frontend/package.json version ({frontend_pkg.get('version')}) != version.json ({api_version})")
+
+    openapi = json.loads(ctx.read_safe("frontend/src/generated/openapi.json"))
+    openapi_ver = openapi.get("info", {}).get("version")
+    if openapi_ver != api_version:
+        ctx.fail(f"frontend/src/generated/openapi.json info.version ({openapi_ver}) != version.json ({api_version})")
+
+    expected_generated_ts = "\n".join([
+        "/**",
+        " * AUTO-GENERATED FILE — DO NOT EDIT MANUALLY.",
+        " * Source: version.json",
+        " * Generator: scripts/sync-version.mjs",
+        " */",
+        f'export const GENERATED_APP_VERSION = {json.dumps(api_version)} as const;',
+        f'export const GENERATED_PLUGIN_SDK_API_VERSION = {plugin_sdk_api} as const;',
+        f'export const GENERATED_API_MAJOR_VERSION = {json.dumps(api_major)} as const;',
+        "",
+    ])
+    actual_generated_ts = ctx.read_safe("frontend/src/generated/version.generated.ts").replace("\r\n", "\n")
+    if actual_generated_ts != expected_generated_ts:
+        ctx.fail("frontend/src/generated/version.generated.ts is out of sync with version.json or was manually modified (run: node scripts/sync-version.mjs)")
+
     changelog = ctx.read_safe("CHANGELOG.md")
     if f"## {api_version}" not in changelog:
         ctx.fail(
@@ -57,7 +91,7 @@ def audit_changelog_version(ctx: AuditContext) -> None:
             f'(expected a "## {api_version} - YYYY-MM-DD" heading)'
         )
     else:
-        ctx.ok(f"CHANGELOG covers the shipped version {api_version}")
+        ctx.ok(f"Unified version {api_version} is consistent across version.json, csproj, frontend, OpenAPI, and CHANGELOG")
 
 
 def scan_empty_catch_violations(root: pathlib.Path) -> dict[str, list[int]]:

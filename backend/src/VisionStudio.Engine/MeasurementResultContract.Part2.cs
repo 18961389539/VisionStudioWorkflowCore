@@ -56,8 +56,9 @@ public static partial class MeasurementResultContract
                 break;
 
             case "measure.caliperarray":
-                f.Value = Num(o, "widthMean");
-                f.Unit = "px";
+                f.Value = Num(o, "value") ?? Num(o, "widthMean");
+                f.Unit = Str(o, "unit") ?? "px";
+                f.Uncertainty = Num(o, "uncertainty") ?? Num(o, "widthUncertainty");
                 f.Repeatability = Num(o, "widthStd");
                 f.SampleCount = Int(o, "validCount");
                 if (Int(o, "caliperCount") is { } stations && Int(o, "validCount") is { } valid)
@@ -67,15 +68,16 @@ public static partial class MeasurementResultContract
                 }
                 if (Bool(o, "toleranceEnabled") == true)
                 {
-                    f.Nominal = node.GetDouble("nominalWidth", 0);
+                    f.Nominal = Num(o, "nominal") ?? node.GetDouble("nominalWidth", 0);
                     f.Tolerance = EnvelopeTolerance(node.GetDouble("lowerTolerance", 0), node.GetDouble("upperTolerance", 0));
                     f.Deviation = Num(o, "widthDeviation");
                 }
                 break;
 
             case "measure.calipercircle":
-                f.Value = Num(o, "radius");
-                f.Unit = "px";
+                f.Value = Num(o, "value") ?? Num(o, "radius");
+                f.Unit = Str(o, "unit") ?? "px";
+                f.Uncertainty = Num(o, "uncertainty") ?? Num(o, "radiusUncertainty");
                 f.SampleCount = Int(o, "sampleCount");
                 if (Int(o, "sampleCount") is { } used && Int(o, "ignoredCount") is { } ignored)
                 {
@@ -85,8 +87,9 @@ public static partial class MeasurementResultContract
                 break;
 
             case "measure.caliperline":
-                f.Value = Num(o, "lineSpan");
-                f.Unit = "px";
+                f.Value = Num(o, "value") ?? Num(o, "lineSpan");
+                f.Unit = Str(o, "unit") ?? "px";
+                f.Uncertainty = Num(o, "uncertainty");
                 f.SampleCount = Int(o, "sampleCount");
                 if (Int(o, "sampleCount") is { } fitUsed && Int(o, "ignoredCount") is { } ignoredStations)
                 {
@@ -96,10 +99,12 @@ public static partial class MeasurementResultContract
                 break;
 
             case "measure.caliper":
-                f.Unit = "px";
+                f.Unit = Str(o, "unit") ?? "px";
                 f.SampleCount = Int(o, "sampleCount");
-                f.Uncertainty = Num(o, "positionUncertainty");
-                if (TryGet(o, "point", out var pointValue) && pointValue.Value is VisionPoint2D edgePoint
+                f.Uncertainty = Num(o, "uncertainty") ?? Num(o, "positionUncertainty");
+                if (Num(o, "value") is { } calibratedValue)
+                    f.Value = calibratedValue;
+                else if (TryGet(o, "point", out var pointValue) && pointValue.Value is VisionPoint2D edgePoint
                     && TryGet(o, "effectiveSearchLine", out var lineValue) && lineValue.Value is VisionLine2D searchLine)
                     f.Value = MeasurementMath.Hypot(edgePoint.X - searchLine.Start.X, edgePoint.Y - searchLine.Start.Y);
                 else if (SummaryNum(s, "position") is { } position)
@@ -107,13 +112,13 @@ public static partial class MeasurementResultContract
                 break;
 
             case "measure.caliperwidth":
-                f.Value = Num(o, "width");
-                f.Unit = "px";
-                f.Uncertainty = Num(o, "widthUncertainty");
+                f.Value = Num(o, "value") ?? Num(o, "width");
+                f.Unit = Str(o, "unit") ?? "px";
+                f.Uncertainty = Num(o, "uncertainty") ?? Num(o, "widthUncertainty");
                 f.SampleCount = Int(o, "sampleCount");
                 if (Bool(o, "toleranceEnabled") == true)
                 {
-                    f.Nominal = node.GetDouble("nominalWidth", 0);
+                    f.Nominal = Num(o, "nominal") ?? node.GetDouble("nominalWidth", 0);
                     f.Tolerance = EnvelopeTolerance(node.GetDouble("lowerTolerance", 0), node.GetDouble("upperTolerance", 0));
                     f.Deviation = Num(o, "widthDeviation");
                 }
@@ -225,6 +230,16 @@ public static partial class MeasurementResultContract
                 f.Value = Num(o, "length");
                 f.Unit = "px";
                 f.Uncertainty = Num(o, "positionStdDev");
+                f.Confidence = Num(o, "confidence");
+                f.SampleCount = Int(o, "pointCount");
+                f.InlierCount = Int(o, "inlierCount");
+                f.OutlierCount = Int(o, "outlierCount");
+                break;
+
+            case "measure.fitgeometry":
+                f.Value = Num(o, "radius") ?? Num(o, "semiMajor") ?? Num(o, "length");
+                f.Unit = Str(o, "unit") ?? "px";
+                f.Uncertainty = Num(o, "radiusUncertainty") ?? Num(o, "majorAxisStdDev") ?? Num(o, "positionStdDev");
                 f.Confidence = Num(o, "confidence");
                 f.SampleCount = Int(o, "pointCount");
                 f.InlierCount = Int(o, "inlierCount");
@@ -628,6 +643,11 @@ public static partial class MeasurementResultContract
             case "measure.fitellipse":
                 f.ResidualRms ??= Num(o, "rmsError");
                 f.CoverageRatio ??= Ratio(Num(o, "coverageDeg"), 360);
+                f.QualityScore ??= Num(o, "inlierRatio") ?? Num(o, "confidence");
+                break;
+            case "measure.fitgeometry":
+                f.ResidualRms ??= Num(o, "residual") ?? Num(o, "rmsError");
+                f.CoverageRatio ??= Ratio(Num(o, "angleCoverageDeg") ?? Num(o, "coverageDeg"), 360);
                 f.QualityScore ??= Num(o, "inlierRatio") ?? Num(o, "confidence");
                 break;
             case "measure.arcfit":

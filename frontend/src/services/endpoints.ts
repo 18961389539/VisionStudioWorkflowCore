@@ -666,4 +666,39 @@ export const metrologyThreeD = {
     apiUrl(`metrology/3d/deviation-report?format=${format}`)
 } as const;
 
+export const systemInfo = {
+  components: apiUrl('system/components')
+} as const;
+
+export const license = {
+  fingerprint: apiUrl('license/fingerprint'),
+  status: apiUrl('license/status'),
+  revocations: apiUrl('license/revocations'),
+  audit: (limit = 100) => apiUrl(`license/audit?limit=${limit}`),
+  import: apiUrl('license/import'),
+  verify: apiUrl('license/verify')
+} as const;
+
+export const engineeringTemplates = {
+  list: apiUrl('templates'),
+  detail: (id: string) => apiUrl(`templates/${encodeURIComponent(id)}`),
+  preflight: (id: string, version: number) => apiUrl(`templates/${encodeURIComponent(id)}/versions/${version}/preflight`),
+  instantiate: (id: string, version: number) => apiUrl(`templates/${encodeURIComponent(id)}/versions/${version}/instantiate`),
+  snapshots: (jobId: string) => apiUrl(`templates/projects/${encodeURIComponent(jobId)}/snapshots`),
+  rollback: (jobId: string, snapshotId: string) =>
+    apiUrl(`templates/projects/${encodeURIComponent(jobId)}/rollback/${encodeURIComponent(snapshotId)}`),
+  diff: (id: string, fromVersion: number, toVersion: number) =>
+    apiUrl(`templates/${encodeURIComponent(id)}/diff?fromVersion=${fromVersion}&toVersion=${toVersion}`)
+} as const;
+
+export const tuningHistory = {
+  list: (workflowId: string) => apiUrl(`tuning/history/${encodeURIComponent(workflowId)}`),
+  append: (workflowId: string) => apiUrl(`tuning/history/${encodeURIComponent(workflowId)}`),
+  clear: (workflowId: string) => apiUrl(`tuning/history/${encodeURIComponent(workflowId)}`)
+} as const;
+
+export const debugResultLock = {
+  byWorkflow: (workflowId: string) => apiUrl(`debug/result-lock/${encodeURIComponent(workflowId)}`)
+} as const;
+
 

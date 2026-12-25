@@ -3,8 +3,7 @@
     <TargetFramework>net10.0</TargetFramework>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <!-- 程序版本单一来源：备份清单（StorageBackupService.VisionStudioVersion）、/api/health 与前端 version.ts 对齐 -->
-    <Version>0.63.0</Version>
+    <!-- 版本号由 backend/Directory.Build.props 从根目录 version.json 统一注入 -->
     <UserSecretsId>e0a4f027-01a2-4b90-8e20-96582d6c3d9c</UserSecretsId>
   </PropertyGroup>
   <ItemGroup>

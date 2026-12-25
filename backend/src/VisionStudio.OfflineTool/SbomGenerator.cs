@@ -93,7 +93,7 @@ public static class SbomGenerator
             }
             catch (JsonException) { /* fallback */ }
         }
-        return "0.63.0";
+        return VisionStudio.Abstractions.VisionStudioVersionInfo.ProductVersion;
     }
 
     private static void CollectDotNetDependencies(

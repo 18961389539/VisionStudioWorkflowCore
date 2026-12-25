@@ -277,23 +277,66 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
         return Math.Sqrt(sum / samples);
     }
 
+    private static readonly HashSet<string> AllowedLengthUnits = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mm", "um", "cm", "m", "inch"
+    };
+
     public PointCloudCompare3DResponse ComparePointCloud3D(PointCloudCompare3DRequest request, CancellationToken ct)
     {
         ct.ThrowIfCancellationRequested();
         var identity = RegistrationResult.Identity4x4();
+        var unit = string.IsNullOrWhiteSpace(request.Unit) ? "mm" : request.Unit.Trim();
+        var coordJson = BuildCoordinateSystemJson(request.CameraFrame, request.WorkpieceFrame, request.RobotFrame, unit);
 
+        if (!AllowedLengthUnits.Contains(unit))
+        {
+            return EmptyCompareResponse(
+                "invalid_input",
+                "invalid_unit_or_frame",
+                $"Unsupported length unit '{unit}'. Allowed units: mm, um, cm, m, inch.",
+                unit,
+                identity,
+                coordJson,
+                request.CalibrationId,
+                request.CalibrationVersion,
+                request.CadVersion);
+        }
+
+        if (string.IsNullOrWhiteSpace(request.CameraFrame) ||
+            string.IsNullOrWhiteSpace(request.WorkpieceFrame) ||
+            string.IsNullOrWhiteSpace(request.RobotFrame))
+        {
+            return EmptyCompareResponse(
+                "invalid_input",
+                "invalid_unit_or_frame",
+                "cameraFrame, workpieceFrame, and robotFrame must be non-empty coordinate frame identifiers.",
+                unit,
+                identity,
+                coordJson,
+                request.CalibrationId,
+                request.CalibrationVersion,
+                request.CadVersion);
+        }
+
+        Parsed3DGeometry measuredParsed;
         PointCloud3D measuredCloud;
         try
         {
-            measuredCloud = PointCloudParsers.ParsePointCloud(request.PointCloudData, request.PointCloudFormat);
+            measuredParsed = PointCloudParsers.ParseGeometry(request.PointCloudData, request.PointCloudFormat);
+            measuredCloud = measuredParsed.PointCloud is { Count: > 0 }
+                ? measuredParsed.PointCloud
+                : measuredParsed.Mesh is { IsEmpty: false }
+                    ? measuredParsed.Mesh.ToVertexPointCloud()
+                    : PointCloud3D.Empty;
         }
         catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or NotSupportedException or IOException)
         {
-            return EmptyCompareResponse("pointcloud_missing", "pointcloud_parse_failed", $"Failed to parse source point cloud: {ex.Message}", request.Unit, identity);
+            return EmptyCompareResponse("pointcloud_missing", "pointcloud_parse_failed", $"Failed to parse source point cloud: {ex.Message}", unit, identity, coordJson, request.CalibrationId, request.CalibrationVersion, request.CadVersion);
         }
 
         if (measuredCloud.IsEmpty || measuredCloud.Count < 3)
-            return EmptyCompareResponse("pointcloud_missing", "pointcloud_missing", "Source point cloud is missing or contains fewer than 3 points.", request.Unit, identity);
+            return EmptyCompareResponse("pointcloud_missing", "pointcloud_missing", "Source point cloud is missing or contains fewer than 3 points.", unit, identity, coordJson, request.CalibrationId, request.CalibrationVersion, request.CadVersion);
 
         Parsed3DGeometry refParsed;
         try
@@ -302,7 +345,7 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
         }
         catch (Exception ex) when (ex is FormatException or System.Text.Json.JsonException or NotSupportedException or IOException)
         {
-            return EmptyCompareResponse("pointcloud_missing", "reference_parse_failed", $"Failed to parse reference CAD/point cloud: {ex.Message}", request.Unit, identity);
+            return EmptyCompareResponse("pointcloud_missing", "reference_parse_failed", $"Failed to parse reference CAD/point cloud: {ex.Message}", unit, identity, coordJson, request.CalibrationId, request.CalibrationVersion, request.CadVersion);
         }
 
         var refMesh = refParsed.Mesh;
@@ -311,7 +354,7 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
             : refParsed.PointCloud;
 
         if (refCloud is null || refCloud.IsEmpty || refCloud.Count < 3)
-            return EmptyCompareResponse("pointcloud_missing", "reference_pointcloud_missing", "Reference CAD mesh or point cloud is missing or contains fewer than 3 points.", request.Unit, identity);
+            return EmptyCompareResponse("pointcloud_missing", "reference_pointcloud_missing", "Reference CAD mesh or point cloud is missing or contains fewer than 3 points.", unit, identity, coordJson, request.CalibrationId, request.CalibrationVersion, request.CadVersion);
 
         ct.ThrowIfCancellationRequested();
 
@@ -369,16 +412,39 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
                 OcclusionRegionsJson: "[]",
                 AnomalyRegionsJson: "[]",
                 HeatmapJson: "{}",
-                UncertaintyReportJson: "{}");
+                UncertaintyReportJson: "{}",
+                InvalidPointCount: measuredParsed.InvalidPointCount,
+                ValidPointRatio: (measuredCloud.Count + measuredParsed.InvalidPointCount) > 0
+                    ? Math.Round((double)measuredCloud.Count / (measuredCloud.Count + measuredParsed.InvalidPointCount), 6)
+                    : 0.0,
+                RegistrationMeanError: double.IsFinite(reg.MeanError) ? reg.MeanError : 0,
+                RegistrationMaxError: double.IsFinite(reg.MaxError) ? reg.MaxError : 0,
+                CoordinateSystemJson: coordJson,
+                CalibrationId: request.CalibrationId,
+                CalibrationVersion: request.CalibrationVersion,
+                CadVersion: request.CadVersion);
         }
 
         ct.ThrowIfCancellationRequested();
 
         var aligned = reg.TransformedSource;
-        var density = PointCloudQualityAnalyzer.Analyze(aligned, refCloud, request.OcclusionRadius, request.MinDensityRatio);
+        var density = PointCloudQualityAnalyzer.Analyze(
+            aligned,
+            refCloud,
+            request.OcclusionRadius,
+            request.MinDensityRatio,
+            invalidPointCount: measuredParsed.InvalidPointCount);
         var deviation = refMesh is not null && !refMesh.IsEmpty
             ? CadDeviationAnalyzer.CompareToMesh(aligned, refMesh, request.Tolerance, request.MaxHeatmapPoints, request.ColorScale)
             : CadDeviationAnalyzer.CompareToPointCloud(aligned, refCloud, request.Tolerance, request.MaxHeatmapPoints, request.ColorScale);
+
+        var heightMap = CadDeviationAnalyzer.BuildHeightMap(
+            aligned,
+            request.HeightMapMode,
+            request.HeightMapGridResolution,
+            request.HeightMapVoidFill,
+            unit,
+            deviation.SignedDeviations);
 
         var uncertainty = ThreeDUncertaintyAndCalibration.Propagate3DUncertainty(
             request.SensorNoiseSigma,
@@ -388,20 +454,39 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
             request.CalibrationRotationRmsDeg,
             request.LeverArm,
             coverageFactor: request.CoverageFactor,
-            unit: request.Unit);
+            unit: unit);
 
-        var passed = deviation.Passed && density.IsDensityAdequate;
-        var reasonCode = passed ? "ok" : !deviation.Passed ? "tolerance_exceeded" : "low_pointcloud_density";
+        var missingOk = density.MissingPointRatio <= request.MaxMissingPointRatio;
+        var outlierOk = density.OutlierRatio <= request.MaxOutlierRatio;
+        var passed = deviation.Passed && density.IsDensityAdequate && missingOk && outlierOk;
+        var failureCategory = passed
+            ? null
+            : !missingOk || !outlierOk || !density.IsDensityAdequate
+                ? "pointcloud_quality_failed"
+                : "tolerance_exceeded";
+        var reasonCode = passed
+            ? "ok"
+            : !missingOk
+                ? "high_missing_point_ratio"
+                : !outlierOk
+                    ? "high_outlier_ratio"
+                    : !density.IsDensityAdequate
+                        ? "low_pointcloud_density"
+                        : "tolerance_exceeded";
         var reason = passed
             ? "3D point cloud comparison passed."
-            : !deviation.Passed
-                ? $"Max surface deviation {deviation.MaxDeviation:0.####} exceeds tolerance {request.Tolerance:0.####}."
-                : $"Point cloud density/coverage inadequate (occlusionRatio={density.OcclusionCoverageRatio:0.###}).";
+            : !missingOk
+                ? $"Missing point ratio {density.MissingPointRatio:0.###} exceeds threshold {request.MaxMissingPointRatio:0.###}."
+                : !outlierOk
+                    ? $"Outlier point ratio {density.OutlierRatio:0.###} exceeds threshold {request.MaxOutlierRatio:0.###}."
+                    : !density.IsDensityAdequate
+                        ? $"Point cloud density/coverage inadequate (occlusionRatio={density.OcclusionCoverageRatio:0.###})."
+                        : $"Max surface deviation {deviation.MaxDeviation:0.####} {unit} exceeds tolerance {request.Tolerance:0.####} {unit}.";
 
         return new PointCloudCompare3DResponse(
             Found: true,
             Passed: passed,
-            FailureCategory: null,
+            FailureCategory: failureCategory,
             ReasonCode: reasonCode,
             Reason: reason,
             SourcePointCount: measuredCloud.Count,
@@ -432,7 +517,26 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
             OcclusionRegionsJson: System.Text.Json.JsonSerializer.Serialize(density.OcclusionRegions),
             AnomalyRegionsJson: System.Text.Json.JsonSerializer.Serialize(deviation.AnomalyRegions),
             HeatmapJson: System.Text.Json.JsonSerializer.Serialize(deviation.Heatmap),
-            UncertaintyReportJson: System.Text.Json.JsonSerializer.Serialize(uncertainty));
+            UncertaintyReportJson: System.Text.Json.JsonSerializer.Serialize(uncertainty),
+            InvalidPointCount: density.InvalidPointCount,
+            ValidPointRatio: density.ValidPointRatio,
+            MissingPointRatio: density.MissingPointRatio,
+            OutlierRatio: density.OutlierRatio,
+            OutlierCount: density.OutlierCount,
+            PointCloudQualityScore: density.QualityScore,
+            RegistrationMeanError: reg.MeanError,
+            RegistrationMaxError: reg.MaxError,
+            MaxPositiveDeviation: deviation.MaxPositiveDeviation,
+            MaxNegativeDeviation: deviation.MaxNegativeDeviation,
+            RmsDeviation: deviation.RmsDeviation,
+            MedianAbsDeviation: deviation.MedianAbsDeviation,
+            P95AbsDeviation: deviation.P95AbsDeviation,
+            WithinToleranceCount: deviation.WithinToleranceCount,
+            CoordinateSystemJson: coordJson,
+            HeightMapJson: System.Text.Json.JsonSerializer.Serialize(heightMap),
+            CalibrationId: request.CalibrationId,
+            CalibrationVersion: request.CalibrationVersion,
+            CadVersion: request.CadVersion);
     }
 
     public CalibrationQualityReport3DResult BuildHandEyeQualityReport(CalibrationQualityReport3DInput input)
@@ -455,14 +559,32 @@ public sealed class ThreeDAlgorithmPackage : IVisionAlgorithmPackage, IThreeDAlg
             System.Text.Json.JsonSerializer.Serialize(report));
     }
 
+    private static string BuildCoordinateSystemJson(string cameraFrame, string workpieceFrame, string robotFrame, string unit) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            cameraFrame = string.IsNullOrWhiteSpace(cameraFrame) ? "Camera" : cameraFrame.Trim(),
+            workpieceFrame = string.IsNullOrWhiteSpace(workpieceFrame) ? "Workpiece" : workpieceFrame.Trim(),
+            robotFrame = string.IsNullOrWhiteSpace(robotFrame) ? "RobotBase" : robotFrame.Trim(),
+            unit,
+            handedness = "RightHanded"
+        });
+
     private static PointCloudCompare3DResponse EmptyCompareResponse(
         string failureCategory,
         string reasonCode,
         string reason,
         string unit,
-        double[] identity) =>
+        double[] identity,
+        string coordinateSystemJson = "{}",
+        string? calibrationId = null,
+        string? calibrationVersion = null,
+        string? cadVersion = null) =>
         new(false, false, failureCategory, reasonCode, reason, 0, 0, 0, 0, 0, 0, false, 0, identity,
-            0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, "NotAvailable", "{}", "[]", "[]", "{}", "{}");
+            0, 0, 0, 0, 0, 0, 0, false, 0, 0, 0, 0, 0, 0, "NotAvailable", "{}", "[]", "[]", "{}", "{}",
+            CoordinateSystemJson: coordinateSystemJson,
+            CalibrationId: calibrationId,
+            CalibrationVersion: calibrationVersion,
+            CadVersion: cadVersion);
 
     private static double[] RodriguesOf(double[] pose)
     {

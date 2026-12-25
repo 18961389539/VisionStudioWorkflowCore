@@ -29,6 +29,10 @@ export const optionLabelsDefect: Record<string, Record<string, Record<string, st
       "class-stratified": "选项：Round-robin class strata",
       "severity": "Largest 面积 first",
     },
+    "hardSampleKind": {
+      "uncertain": "不确定样本",
+      "defect": "缺陷样本",
+    },
   },
   'defect.filter': {
     'maxCountStrategy': {

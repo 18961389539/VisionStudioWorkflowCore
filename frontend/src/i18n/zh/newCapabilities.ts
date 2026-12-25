@@ -20,6 +20,8 @@ export const descriptions: Record<string, string> = {
   'measure.skeletonWidth': '沿区域骨架路径按弧长采样测量法向宽度，标记分叉/端部/跨孔无效，并支持灰度图亚像素边缘细化。',
   'measure.uncertaintyPropagation': '基于 GUM 准则 (u² = J Σ Jᵀ) 的测量不确定度传播，支持单位换算、协方差正定校验、二维零距离蒙特卡洛回退与保守公差判定。',
   'surface.photometricStereo': '基于多光源标定帧组的光度立体表面法向与反照率重建，支持暗场扣除、光照矩阵秩与条件数检查及阴影/饱和掩膜。',
+  'measure.fitGeometry': '统一直线、圆与椭圆拟合节点，支持 RANSAC/M-估计离群点剔除、退化几何检测、结构化失败原因与统一 JSON 输出。',
+  'measure.pointCloudCompare3D': '3D 点云与 CAD 参考模型配准比对，输出法向偏差统计、高度图、缺失点覆盖率与热力图可视化结果。',
 };
 
 export const portNames: Record<string, string> = {

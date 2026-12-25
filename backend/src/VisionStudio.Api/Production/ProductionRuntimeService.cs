@@ -27,6 +27,7 @@ public sealed class ProductionRuntimeService
     private readonly ConcurrentDictionary<string, ProductionStationResultSnapshot> _latestResults = new(StringComparer.OrdinalIgnoreCase);
     private readonly SemaphoreSlim? _executionSlotGate;
     private readonly ProductionStationRuntime _defaultStation;
+    private readonly FrameDropTelemetryService _frameDropTelemetry;
     private readonly string _fallbackRoot;
 
     public ProductionRuntimeService(
@@ -53,7 +54,9 @@ public sealed class ProductionRuntimeService
         ILogger<DeviceActionSafetyStore>? safetyLogger = null,
         ProductionSafetyLedgerRegistry? safetyLedgers = null,
         VisionStudio.Api.Shadow.ShadowRunService? shadowRunService = null,
-        VisionStudio.Api.Security.AuditEventStore? audit = null)
+        VisionStudio.Api.Security.AuditEventStore? audit = null,
+        VisionStudio.Api.Storage.EfCore.IVisionStudioDbFactory? dbFactory = null,
+        FrameDropTelemetryService? frameDropTelemetry = null)
     {
         _leases = leases;
         _logger = logger;
@@ -61,6 +64,7 @@ public sealed class ProductionRuntimeService
         _configuration = configuration;
         _safetyLogger = safetyLogger;
         _safetyLedgers = safetyLedgers ?? new ProductionSafetyLedgerRegistry();
+        _frameDropTelemetry = frameDropTelemetry ?? new FrameDropTelemetryService(alarms, configuration);
         authorization?.AttachSafetyLedgers(_safetyLedgers);
         var maxConcurrent = configuration?.GetValue<int?>("Production:MaxConcurrentCycles") ?? 0;
         if (maxConcurrent > 0) _executionSlotGate = new SemaphoreSlim(maxConcurrent, maxConcurrent);
@@ -90,7 +94,9 @@ public sealed class ProductionRuntimeService
             _safetyLedgers,
             hostRealtime,
             shadowRunService,
-            audit);
+            audit,
+            dbFactory,
+            _frameDropTelemetry);
 
         _defaultStation = new ProductionStationRuntime(
             ProductionRuntimeStationIds.DefaultStationId,
@@ -112,6 +118,8 @@ public sealed class ProductionRuntimeService
 
     public ProductionRuntimeStatus Status => _defaultStation.Status;
 
+    public FrameDropTelemetryService FrameDropTelemetry => _frameDropTelemetry;
+
     public ProductionSafetyLedgerRegistry SafetyLedgers => _safetyLedgers;
 
     public IReadOnlyList<string> TriggerQueuePaths => _triggerQueues.Values.Select(queue => queue.StatePath).ToArray();
@@ -127,8 +135,8 @@ public sealed class ProductionRuntimeService
     public Task<ProductionRuntimeConfig> UpdateConfigAsync(ProductionRuntimeConfig config, CancellationToken ct, string? expectedRevision = null)
         => _defaultStation.UpdateConfigAsync(config, ct, expectedRevision);
 
-    public Task<ProductionRuntimeStatus> StartAsync(string? jobId, CancellationToken ct)
-        => _defaultStation.StartAsync(jobId, ct);
+    public Task<ProductionRuntimeStatus> StartAsync(string? jobId, CancellationToken ct, string? batchId = null)
+        => _defaultStation.StartAsync(jobId, ct, batchId);
 
     public Task<ProductionRuntimeStatus> StopAsync(CancellationToken ct)
         => _defaultStation.StopAsync(ct);
@@ -163,10 +171,10 @@ public sealed class ProductionRuntimeService
     public Task<ProductionRuntimeConfig> UpdateConfigAsync(string stationId, ProductionRuntimeConfig config, CancellationToken ct, string? expectedRevision = null)
         => GetOrCreateStation(stationId).UpdateConfigAsync(config, ct, expectedRevision);
 
-    public async Task<ProductionStationRuntimeStatus> StartAsync(string stationId, string? jobId, CancellationToken ct)
+    public async Task<ProductionStationRuntimeStatus> StartAsync(string stationId, string? jobId, CancellationToken ct, string? batchId = null)
     {
         var station = GetOrCreateStation(stationId);
-        var status = await station.StartAsync(jobId, ct);
+        var status = await station.StartAsync(jobId, ct, batchId);
         return ProductionStationRuntimeStatus.From(station.StationId, status);
     }
 

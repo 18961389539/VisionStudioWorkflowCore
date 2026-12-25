@@ -13,6 +13,33 @@ public enum FrameAdmissionDecision
     RejectedCancelled
 }
 
+public enum FrameLifecycleEventKind
+{
+    Received,
+    Queued,
+    Dropped,
+    Started,
+    Completed,
+    TimedOut,
+    Rejected,
+    Retried,
+    Cancelled
+}
+
+public sealed record FrameLifecycleEvent(
+    FrameLifecycleEventKind Kind,
+    string FrameId,
+    long Sequence,
+    FrameAdmissionDecision? Decision = null,
+    string? Reason = null,
+    string? Detail = null,
+    string? RecipeVersion = null,
+    string? BatchId = null,
+    string? StationId = null,
+    string? CameraId = null,
+    string? ProductId = null,
+    DateTimeOffset Timestamp = default);
+
 public sealed record FrameAdmission(FrameAdmissionDecision Decision, long Sequence, string? Detail);
 
 public sealed record OrderedFrameResult<TResult>(
@@ -43,7 +70,13 @@ public sealed record FrameLaneStats(
     long Failed,
     int Queued,
     int Inflight,
-    long ReservedBytes);
+    long ReservedBytes)
+{
+    public long TotalDropped => DroppedOldest + DroppedNewest;
+    public long TotalRejected => RejectedBackpressure + RejectedMemory + RejectedDisk + RejectedCancelled;
+    public long TotalReceived => Accepted + DroppedNewest + TotalRejected;
+    public double DropRate => TotalReceived > 0 ? (double)(TotalDropped + TotalRejected) / TotalReceived : 0.0;
+}
 
 /// <summary>
 /// 把相机采集和算法处理拆开的有界车道。
@@ -57,6 +90,7 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
     private readonly Func<AdmittedWork<TFrame>, CancellationToken, ValueTask<TResult>> _process;
     private readonly Action<TFrame>? _release;
     private readonly Func<long?>? _freeDiskBytes;
+    private readonly Action<FrameLifecycleEvent>? _onLifecycleEvent;
     private readonly object _gate = new();
     private readonly LinkedList<Slot> _queued = new();
     private readonly SortedDictionary<long, OrderedFrameResult<TResult>> _ready = new();
@@ -87,12 +121,14 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
         RealtimeResourcePolicy policy,
         Func<AdmittedWork<TFrame>, CancellationToken, ValueTask<TResult>> process,
         Action<TFrame>? release = null,
-        Func<long?>? freeDiskBytes = null)
+        Func<long?>? freeDiskBytes = null,
+        Action<FrameLifecycleEvent>? onLifecycleEvent = null)
     {
         _policy = (policy ?? throw new ArgumentNullException(nameof(policy))).MaterializeForLane();
         _process = process ?? throw new ArgumentNullException(nameof(process));
         _release = release;
         _freeDiskBytes = freeDiskBytes;
+        _onLifecycleEvent = onLifecycleEvent;
         _workers = new Task[_policy.MaxParallelism];
         for (var index = 0; index < _workers.Length; index++)
             _workers[index] = Task.Run(WorkerLoop);
@@ -113,6 +149,7 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
     public ValueTask<FrameAdmission> SubmitAsync(AdmittedWork<TFrame> work, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(work);
+        EmitLifecycle(FrameLifecycleEventKind.Received, work);
         if (Volatile.Read(ref _disposed) != 0 || _cts.IsCancellationRequested)
             return ValueTask.FromResult(Reject(work, FrameAdmissionDecision.RejectedCancelled, ref _rejectedCancelled, "Lane is shutting down."));
 
@@ -165,6 +202,8 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
             foreach (var slot in leftover)
             {
                 Release(slot.Work.Payload);
+                EmitLifecycle(FrameLifecycleEventKind.Cancelled, slot.Work, FrameAdmissionDecision.RejectedCancelled,
+                    "Cancelled", "Lane shut down before this frame was processed.");
                 Publish(CancelledResult(slot, "Lane shut down before this frame was processed."));
             }
         }
@@ -286,6 +325,7 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
         _queued.AddLast(new Slot(work, bytes));
         _accepted++;
         _work.Release();
+        EmitLifecycle(FrameLifecycleEventKind.Queued, work, FrameAdmissionDecision.Accepted);
         return new FrameAdmission(
             FrameAdmissionDecision.Accepted,
             sequence,
@@ -324,6 +364,8 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
         _droppedOldest++;
         var dropped = node.Value;
         PublishLocked(DropResult(dropped));
+        EmitLifecycle(FrameLifecycleEventKind.Dropped, dropped.Work, FrameAdmissionDecision.DroppedOldest,
+            "DropOldest", "Frame was dropped from queue to keep the capture queue inside its limit.");
         (released ??= new List<TFrame>()).Add(dropped.Work.Payload);
         try { _space.Release(); } catch (SemaphoreFullException) { /* 没有提交侧在等 */ }
         return true;
@@ -355,6 +397,11 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
     {
         counter++;
         (released ??= new List<TFrame>()).Add(work.Payload);
+        var kind = decision == FrameAdmissionDecision.DroppedNewest
+            ? FrameLifecycleEventKind.Dropped
+            : FrameLifecycleEventKind.Rejected;
+        var reason = decision == FrameAdmissionDecision.DroppedNewest ? "DropNewest" : decision.ToString();
+        EmitLifecycle(kind, work, decision, reason, detail);
         return new FrameAdmission(decision, 0, detail);
     }
 
@@ -401,6 +448,7 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
 
     private async Task ProcessAsync(Slot slot)
     {
+        EmitLifecycle(FrameLifecycleEventKind.Started, slot.Work);
         var memoryBefore = ExecutionDiagnostics.SampleWorkingSet();
         var started = System.Diagnostics.Stopwatch.GetTimestamp();
         using var item = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);
@@ -469,6 +517,7 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
     private OrderedFrameResult<TResult> Success(Slot slot, TResult value, long memoryBefore, long started)
     {
         lock (_gate) _completed++;
+        EmitLifecycle(FrameLifecycleEventKind.Completed, slot.Work);
         return new OrderedFrameResult<TResult>(
             slot.Work.Sequence, slot.Work.FrameId, slot.Work.RecipeVersion, slot.Work.DeviceTimestampNs, slot.Work.Priority,
             true, value, null, null, Elapsed(started), memoryBefore, ExecutionDiagnostics.SampleWorkingSet());
@@ -484,6 +533,10 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
             else if (cancelled) _cancelled++;
             else if (failed) _failed++;
         }
+        if (timedOut)
+            EmitLifecycle(FrameLifecycleEventKind.TimedOut, slot.Work, reason: code, detail: error);
+        else if (cancelled)
+            EmitLifecycle(FrameLifecycleEventKind.Cancelled, slot.Work, reason: code, detail: error);
         return new OrderedFrameResult<TResult>(
             slot.Work.Sequence, slot.Work.FrameId, slot.Work.RecipeVersion, slot.Work.DeviceTimestampNs, slot.Work.Priority,
             false, default, error, code, Elapsed(started), memoryBefore, ExecutionDiagnostics.SampleWorkingSet());
@@ -497,6 +550,37 @@ public sealed class FrameProcessingLane<TFrame, TResult> : IAsyncDisposable
     private static OrderedFrameResult<TResult> CancelledResult(Slot slot, string error) => new(
         slot.Work.Sequence, slot.Work.FrameId, slot.Work.RecipeVersion, slot.Work.DeviceTimestampNs, slot.Work.Priority,
         false, default, error, VisionRunErrorCodes.Cancelled, 0, 0, 0);
+
+    private void EmitLifecycle(
+        FrameLifecycleEventKind kind,
+        AdmittedWork<TFrame> work,
+        FrameAdmissionDecision? decision = null,
+        string? reason = null,
+        string? detail = null)
+    {
+        var handler = _onLifecycleEvent;
+        if (handler is null) return;
+        try
+        {
+            handler(new FrameLifecycleEvent(
+                Kind: kind,
+                FrameId: work.FrameId,
+                Sequence: work.Sequence,
+                Decision: decision,
+                Reason: reason,
+                Detail: detail,
+                RecipeVersion: work.RecipeVersion,
+                BatchId: work.BatchId,
+                StationId: work.StationId,
+                CameraId: work.CameraId,
+                ProductId: work.ProductId,
+                Timestamp: DateTimeOffset.UtcNow));
+        }
+        catch
+        {
+            // Telemetry observer failures must never disrupt frame acquisition or processing.
+        }
+    }
 
     private void Release(TFrame payload)
     {
@@ -521,5 +605,9 @@ public sealed class AdmittedWork<TFrame>
     public long? DeviceTimestampNs { get; init; }
     public int Priority { get; init; }
     public long ByteSize { get; init; }
+    public string? BatchId { get; init; }
+    public string? StationId { get; init; }
+    public string? CameraId { get; init; }
+    public string? ProductId { get; init; }
     public required TFrame Payload { get; init; }
 }

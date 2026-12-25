@@ -77,8 +77,8 @@ public static partial class CircleFitting
         }
 
         var outlierMethod = (options.OutlierMethod ?? "none").Trim().ToLowerInvariant();
-        if (outlierMethod is not ("none" or "ransac"))
-            throw new InvalidOperationException("Fixed-radius outlierMethod must be none or ransac.");
+        if (outlierMethod is not ("none" or "ransac" or "huber" or "tukey"))
+            throw new InvalidOperationException("Fixed-radius outlierMethod must be none, ransac, huber or tukey.");
         if (!double.IsFinite(options.RansacThresholdPx) || options.RansacThresholdPx <= 0)
             throw new InvalidOperationException("Fixed-radius ransacThresholdPx must be finite and > 0.");
         if (!double.IsFinite(options.RansacConfidence) || options.RansacConfidence is <= 0 or >= 1)
@@ -119,7 +119,48 @@ public static partial class CircleFitting
         var converged = fit.Converged;
         var iterations = fit.Iterations;
         var maxCenterStep = fit.MaxStep;
-        if (outlierMethod == "ransac")
+        var mEstWeights = (double[])normalizedWeights.Clone();
+        if (outlierMethod is "huber" or "tukey")
+        {
+            var res = new double[active.Count];
+            for (var iter = 0; iter < 10; iter++)
+            {
+                for (var k = 0; k < active.Count; k++)
+                {
+                    var idx = active[k];
+                    res[k] = Math.Abs(Math.Sqrt((u[idx] - finalCx) * (u[idx] - finalCx) + (v[idx] - finalCy) * (v[idx] - finalCy)) - 1);
+                }
+                var sorted = res.OrderBy(x => x).ToArray();
+                var med = sorted.Length % 2 == 1 ? sorted[sorted.Length / 2] : 0.5 * (sorted[sorted.Length / 2 - 1] + sorted[sorted.Length / 2]);
+                var scaleEst = Math.Max(1.4826 * med, 1e-6);
+                var cutoff = outlierMethod == "huber" ? 1.345 * scaleEst : 4.685 * scaleEst;
+                var wSum = 0d;
+                for (var k = 0; k < active.Count; k++)
+                {
+                    var idx = active[k];
+                    var r = res[k];
+                    double rw;
+                    if (outlierMethod == "huber")
+                        rw = r <= cutoff ? 1d : cutoff / r;
+                    else
+                    {
+                        var uRatio = r / cutoff;
+                        rw = uRatio >= 1d ? 0d : (1 - uRatio * uRatio) * (1 - uRatio * uRatio);
+                    }
+                    mEstWeights[idx] = normalizedWeights[idx] * rw;
+                    wSum += mEstWeights[idx];
+                }
+                if (wSum <= 1e-12) break;
+                var stepFit = FixedRadiusSpath(u, v, mEstWeights, active, finalCx, finalCy,
+                    priorU, priorV, priorWeight, maxIterations, toleranceNorm, cancellationToken);
+                finalCx = stepFit.Cx;
+                finalCy = stepFit.Cy;
+                converged = stepFit.Converged;
+                iterations += stepFit.Iterations;
+                maxCenterStep = Math.Max(maxCenterStep, stepFit.MaxStep);
+            }
+        }
+        else if (outlierMethod == "ransac")
         {
             var refined = new List<int>();
             foreach (var index in active)
@@ -154,7 +195,11 @@ public static partial class CircleFitting
         var inlierIndices = new List<int>(active.Count);
         foreach (var index in active)
         {
-            var keep = outlierMethod != "ransac" || Math.Abs(signed[index]) <= options.RansacThresholdPx + 1e-9;
+            var keep = outlierMethod == "ransac"
+                ? Math.Abs(signed[index]) <= options.RansacThresholdPx + 1e-9
+                : outlierMethod is "huber" or "tukey"
+                    ? mEstWeights[index] > 1e-6 * normalizedWeights[index]
+                    : true;
             if (!keep) continue;
             inlierMask[index] = true;
             inlierIndices.Add(index);

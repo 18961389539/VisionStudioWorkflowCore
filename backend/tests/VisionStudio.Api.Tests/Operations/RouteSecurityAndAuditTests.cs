@@ -115,4 +115,48 @@ public sealed class RouteSecurityAndAuditTests
         Assert.Contains("production.maturity-policy.update", actions);
         Assert.Contains("workflow.delete", actions);
     }
+
+    [Fact]
+    public async Task OcrTemplateRuleUpdate_BumpsVersionAndRecordsAuditEntry()
+    {
+        using var factory = new SecureVisionStudioApiFactory();
+        using var admin = factory.CreateFreshClient();
+        await admin.PostAsJsonAsync("/api/auth/bootstrap", new { username = "admin", displayName = "Admin", password = "AdminPass!234" });
+        await admin.PostAsJsonAsync("/api/auth/login", new { username = "admin", password = "AdminPass!234" });
+
+        var createResp = await admin.PostAsJsonAsync("/api/ocr/templates", new
+        {
+            templateName = "lot-tpl",
+            expectedText = "AB1234",
+            regexPattern = "^[A-Z]{2}[0-9]{4}$",
+            minCharConfidence = 0.75,
+            activate = true
+        });
+        Assert.Equal(HttpStatusCode.Created, createResp.StatusCode);
+        var created = await createResp.Content.ReadFromJsonAsync<JsonElement>();
+        var id = created.GetProperty("id").GetString()!;
+        Assert.Equal(1, created.GetProperty("version").GetInt32());
+
+        var updateResp = await admin.PutAsJsonAsync($"/api/ocr/templates/{id}/rules", new
+        {
+            regexPattern = "^[A-Z]{2}[0-9]{6}$",
+            expectedText = "AB123456",
+            minCharConfidence = 0.85,
+            activate = true
+        });
+        Assert.Equal(HttpStatusCode.OK, updateResp.StatusCode);
+        var updated = await updateResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, updated.GetProperty("version").GetInt32());
+        Assert.Equal("^[A-Z]{2}[0-9]{6}$", updated.GetProperty("regexPattern").GetString());
+        Assert.True(updated.GetProperty("isActive").GetBoolean());
+
+        var audit = await admin.GetFromJsonAsync<JsonElement>("/api/security/audit?take=50");
+        var entries = audit.EnumerateArray().ToArray();
+        Assert.Contains(entries, e =>
+            e.GetProperty("action").GetString() == "ocr.template.create" &&
+            e.GetProperty("target").GetString() == "lot-tpl:v1");
+        Assert.Contains(entries, e =>
+            e.GetProperty("action").GetString() == "ocr.template.update_rules" &&
+            e.GetProperty("target").GetString() == "lot-tpl:v1->v2");
+    }
 }

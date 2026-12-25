@@ -7,7 +7,7 @@ namespace VisionStudio.Api.Infrastructure;
 
 public static class ApiVersionConstants
 {
-    public const string CurrentVersion = "1.0";
+    public const string CurrentVersion = VisionStudio.Abstractions.VisionStudioVersionInfo.ApiMajorVersion;
     public const string PathPrefix = "/api/v1";
     public const string LegacyPrefix = "/api";
     public const string VersionHeaderName = "X-API-Version";

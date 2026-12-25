@@ -366,7 +366,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     bundle_code = "\n".join(line for line in bundle.splitlines() if not line.strip().startswith("//"))
     if "appsettings" in bundle_code:
         ctx.fail("Diagnostic bundle must not zip configuration files (appsettings may contain secrets)")
-    if "RequireAdministrator" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/DiagnosticsEndpoints.cs"):
+    if "RequireAdministrator" not in ctx.read_safe("backend/src/VisionStudio.Api/Modules/Diagnostics/DiagnosticsEndpoints.cs"):
         ctx.fail("Diagnostic bundle endpoint is not administrator-only (audit tail + logs contain user names and paths)")
     ctx.ok("Diagnostic bundle stays administrator-only and excludes configuration files")
 
@@ -380,7 +380,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
             ctx.fail(f"Login lockout EF Core mapping missing: {token}")
     if "account_locked" not in ctx.read_safe("backend/src/VisionStudio.Api/Infrastructure/ApiExceptions.cs"):
         ctx.fail("Locked accounts must answer 429 account_locked (401 makes clients retry and extends the lockout)")
-    if "users/{id}/unlock" not in ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs"):
+    if "users/{id}/unlock" not in ctx.read_safe("backend/src/VisionStudio.Api/Modules/Security/SecurityEndpoints.cs"):
         ctx.fail("Administrator unlock endpoint is missing (a locked account would need a database edit)")
     ctx.ok("Login failure counter + lockout window + administrator unlock present")
 

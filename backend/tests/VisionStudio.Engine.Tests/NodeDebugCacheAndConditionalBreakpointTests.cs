@@ -226,4 +226,40 @@ public sealed class NodeDebugCacheAndConditionalBreakpointTests
         Assert.Equal("src", matching.HaltNodeId);
         Assert.Contains("Conditional breakpoint matched", matching.HaltReason);
     }
+
+    [Fact]
+    public void NodeExecutionCacheKey_IncludesAllEightDimensions()
+    {
+        var baseNode = new NodeDefinition("n1", "image.threshold", "Threshold", null, Params(new { threshold = 100 }));
+        var baseInputs = new Dictionary<string, VisionValue>();
+        var baseCtx = new NodeCacheContext("1.0", "cal-v1", "model-v1", "opencv-4.9", "win-x64");
+
+        var baseKey = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx);
+        var diffNodeType = NodeExecutionCacheKey.Compute(baseNode with { Type = "image.filter" }, baseInputs, null, baseCtx);
+        var diffNodeVer = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx with { NodeVersion = "2.0" });
+        var diffParam = NodeExecutionCacheKey.Compute(baseNode with { Parameters = Params(new { threshold = 101 }) }, baseInputs, null, baseCtx);
+        var diffCal = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx with { CalibrationVersion = "cal-v2" });
+        var diffModel = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx with { ModelVersion = "model-v2" });
+        var diffBackend = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx with { BackendVersion = "onnx-1.19" });
+        var diffEnv = NodeExecutionCacheKey.Compute(baseNode, baseInputs, null, baseCtx with { RuntimeEnvironment = "linux-x64" });
+
+        var all = new[] { baseKey, diffNodeType, diffNodeVer, diffParam, diffCal, diffModel, diffBackend, diffEnv };
+        Assert.Equal(all.Length, all.Distinct(StringComparer.Ordinal).Count());
+    }
+
+    [Theory]
+    [InlineData("result.confidence < 0.8", "*", "result.confidence", "<", "0.8")]
+    [InlineData("edgeCount < 2", "*", "edgeCount", "<", "2")]
+    [InlineData("nodeId == thr", "thr", "nodeId", "==", "thr")]
+    [InlineData("output == NG", "*", "output", "==", "NG")]
+    public void BreakpointCondition_TryParseExpression_ParsesSupportedForms(
+        string expr, string expectedNode, string expectedField, string expectedOp, string expectedValue)
+    {
+        Assert.True(BreakpointCondition.TryParseExpression(expr, out var cond));
+        Assert.NotNull(cond);
+        Assert.Equal(expectedNode, cond!.NodeId);
+        Assert.Equal(expectedField, cond.Field);
+        Assert.Equal(expectedOp, cond.Operator);
+        Assert.Equal(expectedValue, cond.Value);
+    }
 }

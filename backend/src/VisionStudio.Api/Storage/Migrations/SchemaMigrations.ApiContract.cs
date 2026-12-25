@@ -52,6 +52,35 @@ public sealed partial class SqliteSchemaMigrationRunner
     private static async Task ApplyApiContractAndAuditDeviceColumnsAsync(
         SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
     {
+        if (!await TableExistsAsync(connection, tx, "audit_events", ct))
+        {
+            await ExecuteAsync(connection, tx, """
+                CREATE TABLE IF NOT EXISTS audit_events (
+                    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                    at TEXT NOT NULL,
+                    user_id TEXT NULL,
+                    username TEXT NULL,
+                    role TEXT NULL,
+                    action TEXT NOT NULL,
+                    resource TEXT NOT NULL,
+                    method TEXT NOT NULL,
+                    path TEXT NOT NULL,
+                    status_code INTEGER NOT NULL,
+                    success INTEGER NOT NULL,
+                    target TEXT NULL,
+                    correlation_id TEXT NULL,
+                    client_ip TEXT NULL,
+                    prev_hash TEXT NULL,
+                    hash TEXT NULL
+                );
+                CREATE INDEX IF NOT EXISTS ix_audit_events_at ON audit_events(at DESC);
+                CREATE INDEX IF NOT EXISTS ix_audit_events_user_at ON audit_events(username, at DESC);
+                CREATE INDEX IF NOT EXISTS ix_audit_events_action_at ON audit_events(action, at DESC);
+                """, ct);
+        }
+
+        await EnsureColumnAsync(connection, tx, "audit_events", "prev_hash", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "audit_events", "hash", "TEXT NULL", ct);
         await EnsureColumnAsync(connection, tx, "audit_events", "device_id", "TEXT NULL", ct);
         await EnsureColumnAsync(connection, tx, "audit_events", "device_name", "TEXT NULL", ct);
         await EnsureColumnAsync(connection, tx, "audit_events", "service_token_id", "TEXT NULL", ct);

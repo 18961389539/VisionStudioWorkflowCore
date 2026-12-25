@@ -19,7 +19,13 @@ public sealed record PointCloudDensityReport(
     double LowDensityRatio,
     bool IsDensityAdequate,
     double OcclusionCoverageRatio,
-    IReadOnlyList<OcclusionRegion3D> OcclusionRegions);
+    IReadOnlyList<OcclusionRegion3D> OcclusionRegions,
+    int InvalidPointCount = 0,
+    double ValidPointRatio = 1.0,
+    double MissingPointRatio = 0.0,
+    int OutlierCount = 0,
+    double OutlierRatio = 0.0,
+    double QualityScore = 1.0);
 
 public static class PointCloudQualityAnalyzer
 {
@@ -28,7 +34,9 @@ public static class PointCloudQualityAnalyzer
         PointCloud3D? reference = null,
         double occlusionRadius = 2.0,
         double minDensityRatio = 0.5,
-        int kNeighbors = 6)
+        int kNeighbors = 6,
+        int invalidPointCount = 0,
+        double outlierSigmaFactor = 3.0)
     {
         if (measured is null || measured.IsEmpty)
         {
@@ -42,7 +50,13 @@ public static class PointCloudQualityAnalyzer
                 LowDensityRatio: 1.0,
                 IsDensityAdequate: false,
                 OcclusionCoverageRatio: 1.0,
-                OcclusionRegions: []);
+                OcclusionRegions: [],
+                InvalidPointCount: Math.Max(0, invalidPointCount),
+                ValidPointRatio: 0.0,
+                MissingPointRatio: 1.0,
+                OutlierCount: 0,
+                OutlierRatio: 0.0,
+                QualityScore: 0.0);
         }
 
         var tree = new KdTree3D(measured);
@@ -121,6 +135,34 @@ public static class PointCloudQualityAnalyzer
 
         var adequate = (1.0 - occlusionCoverageRatio) >= minDensityRatio && lowDensityRatio <= (1.0 - minDensityRatio);
 
+        // Statistical outlier detection using robust MAD on nearest-neighbor spacing
+        var absDevs = new double[spacings.Length];
+        for (var i = 0; i < spacings.Length; i++)
+            absDevs[i] = Math.Abs(spacings[i] - medianSpacing);
+        Array.Sort(absDevs);
+        var madSigma = 1.4826 * absDevs[absDevs.Length / 2];
+        var outlierThreshold = Math.Max(
+            Math.Max(1e-9, medianSpacing * 3.0),
+            medianSpacing + Math.Max(1.0, outlierSigmaFactor) * madSigma);
+        var outlierCount = pts.Count >= 4 ? spacings.Count(s => s > outlierThreshold) : 0;
+        var outlierRatio = (double)outlierCount / pts.Count;
+
+        var invalid = Math.Max(0, invalidPointCount);
+        var totalRaw = pts.Count + invalid;
+        var validPointRatio = totalRaw > 0 ? (double)pts.Count / totalRaw : 0.0;
+        var parseMissingRatio = totalRaw > 0 ? (double)invalid / totalRaw : 0.0;
+        var missingPointRatio = reference is not null && !reference.IsEmpty
+            ? Math.Clamp(Math.Max(occlusionCoverageRatio, parseMissingRatio), 0.0, 1.0)
+            : Math.Clamp(Math.Max(lowDensityRatio, parseMissingRatio), 0.0, 1.0);
+
+        var qualityScore = Math.Clamp(
+            0.35 * validPointRatio +
+            0.35 * (1.0 - missingPointRatio) +
+            0.20 * (1.0 - outlierRatio) +
+            0.10 * (adequate ? 1.0 : 0.0),
+            0.0,
+            1.0);
+
         return new PointCloudDensityReport(
             PointCount: pts.Count,
             MeanNearestNeighborSpacing: meanSpacing,
@@ -131,7 +173,13 @@ public static class PointCloudQualityAnalyzer
             LowDensityRatio: lowDensityRatio,
             IsDensityAdequate: adequate,
             OcclusionCoverageRatio: occlusionCoverageRatio,
-            OcclusionRegions: occlusionRegions);
+            OcclusionRegions: occlusionRegions,
+            InvalidPointCount: invalid,
+            ValidPointRatio: Math.Round(validPointRatio, 6),
+            MissingPointRatio: Math.Round(missingPointRatio, 6),
+            OutlierCount: outlierCount,
+            OutlierRatio: Math.Round(outlierRatio, 6),
+            QualityScore: Math.Round(qualityScore, 4));
     }
 
     private static List<OcclusionRegion3D> ClusterOcclusionPoints(

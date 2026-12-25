@@ -15,6 +15,7 @@ import {
 } from './editorContexts';
 import EditorPanels, { type EditorPanelsProps } from '../components/EditorPanels';
 import EditorOverlays, { type EditorOverlaysProps } from '../components/EditorOverlays';
+import ConditionalBreakpointsModal from '../components/ConditionalBreakpointsModal';
 import { HEADER_HEIGHT, LAYOUT_LIMITS } from './layout';
 import { useI18n } from '../i18n/provider';
 import { useThemeMode } from './theme';
@@ -248,10 +249,12 @@ function Editor() {
 
   // 运行 / 调试控制 + 图像资源管理（独立模块）：anyBusy 是全局唯一执行闸门；
   // 结果与图像以 result.runId 为代际统一管理（详见 useRunController.ts / useRunImages.ts）
+  const [conditionalBpOpen, setConditionalBpOpen] = useState(false);
   const {
     running, runStartedAt, runProgress, result, resultReceivedAt, clearResult, applyResult, resultStale,
     run, abortRun, runNode, runFromHere, previewNode,
-    debugSession, debugBusy, allowSideEffects, setAllowSideEffects, breakOnNg, setBreakOnNg, anyBusy,
+    debugSession, debugBusy, allowSideEffects, setAllowSideEffects, breakOnNg, setBreakOnNg,
+    conditionalBreakpoints, setConditionalBreakpoints, anyBusy,
     hasSideEffectNodes, hasModuleCalls,
     startDebugSession, continueDebugSession, runSelectedNodeInSession, endDebugSession, debugStatus
   } = useRunController({
@@ -650,10 +653,11 @@ function Editor() {
     locateIssue, openers, validate, graph, edges, catalog, focusMode, fitView, toggleFocusMode, toggleTheme,
     toggleLang, setEditorPersona, setReadOnlyRun, requestBatchReplace, readOnlyRun,
     debugStatusText: debugStatus.text, selectedId, selectedNode, allowSideEffects, setAllowSideEffects, breakOnNg, setBreakOnNg,
-    hasSideEffectNodes, hasModuleCalls, breakpoints, compileBusy, continueDebugSession,
+    hasSideEffectNodes, hasModuleCalls, breakpoints, conditionalBreakpointCount: conditionalBreakpoints.length,
+    openConditionalBreakpoints: () => setConditionalBpOpen(true), compileBusy, continueDebugSession,
     runSelectedNodeInSession, endDebugSession, runNode, runFromHere, startDebugSession, inspectDsl,
     nodeContextMenu, nodes, nodeLabels, canvasLocked, requestRenameNode, catalogSource,
-    catalogLength: catalog.length, catalogSchemaVersion, plugins, themeMode, undo, redo,
+    catalogLength: catalog.length, catalogSchemaVersion, plugins, themeMode: themeMode === 'light' ? 'light' : 'dark', undo, redo,
     openWorkflowPicker, reopenOnboarding, onboardingCompleted, showTemplates, applyLayoutPreset,
     layoutPreset: layout.preset
   });
@@ -765,7 +769,7 @@ function Editor() {
 
   const editorLayout: EditorLayoutValue = {
     layout, applyLayoutPreset, focusMode, toggleFocusMode, exitFocusMode,
-    compactNodes, setCompactNodes, imagePreviewOpen, setImagePreviewOpen, themeMode, locale,
+    compactNodes, setCompactNodes, imagePreviewOpen, setImagePreviewOpen, themeMode: themeMode === 'light' ? 'light' : 'dark', locale,
     editorPersona, readOnlyRun, canvasLocked, batchReplaceTick
   };
 
@@ -1004,6 +1008,14 @@ function Editor() {
 
       <EditorOverlays {...overlays} />
       <EditorPanels {...panels} />
+      <ConditionalBreakpointsModal
+        open={conditionalBpOpen}
+        onClose={() => setConditionalBpOpen(false)}
+        conditions={conditionalBreakpoints}
+        onChange={setConditionalBreakpoints}
+        nodes={nodes.map((n) => ({ id: n.id, label: nodeLabels[n.id] ?? n.id }))}
+        disabled={anyBusy || Boolean(debugSession)}
+      />
     </div>
   );
 }

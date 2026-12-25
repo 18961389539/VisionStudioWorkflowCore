@@ -21,7 +21,7 @@ await PluginWorkerHost.RunAsync(
         new VisionPluginDescriptor(
             "builtin.script",
             "C# Script Runtime",
-            typeof(CSharpScriptNode).Assembly.GetName().Version?.ToString() ?? "0.63.0",
+            typeof(CSharpScriptNode).Assembly.GetName().Version?.ToString() ?? VisionStudioVersionInfo.ProductVersion,
             "Trusted-code C# script host running in an isolated worker process."),
         VisionPluginCompatibility.Current,
         VisionPluginSdk.ApiVersion,

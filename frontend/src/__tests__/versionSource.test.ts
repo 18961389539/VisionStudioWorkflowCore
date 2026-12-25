@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 import { describe, expect, it } from 'vitest';
+import pkg from '../../package.json';
 import { APP_VERSION } from '../domain/version';
+import { GENERATED_APP_VERSION } from '../generated/version.generated';
 
 /**
  * 产品版本号单一来源的棘轮（2026-10-25）：此前 WorkflowModulePanel 标题写死 V0.52、
@@ -20,8 +22,10 @@ const sources = import.meta.glob('/src/**/*.{ts,tsx}', {
 }) as Record<string, string>;
 
 describe('product version single source', () => {
-  it('APP_VERSION 来自 package.json 而不是字面量', () => {
+  it('APP_VERSION 来自 version.json 生成文件且与 package.json 一致', () => {
     expect(APP_VERSION).toMatch(/^\d+\.\d+\.\d+/);
+    expect(APP_VERSION).toBe(GENERATED_APP_VERSION);
+    expect(APP_VERSION).toBe(pkg.version);
   });
 
   it(`does not hardcode display versions (baseline ${HARDCODED_VERSION_BASELINE})`, () => {

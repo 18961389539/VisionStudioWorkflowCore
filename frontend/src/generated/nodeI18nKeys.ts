@@ -804,6 +804,10 @@ export const NODE_LOCALIZATION_KEYS = {
     "key": "nodes.measure.fitEllipse",
     "fallbackDisplayName": "Ellipse Fit"
   },
+  "measure.fitGeometry": {
+    "key": "nodes.measure.fitGeometry",
+    "fallbackDisplayName": "Unified Geometry Fit"
+  },
   "measure.fitLine": {
     "key": "nodes.measure.fitLine",
     "fallbackDisplayName": "Fit Line"
@@ -855,6 +859,10 @@ export const NODE_LOCALIZATION_KEYS = {
   "measure.parallelism": {
     "key": "nodes.measure.parallelism",
     "fallbackDisplayName": "Line Parallelism / Perpendicularity"
+  },
+  "measure.pointCloudCompare3D": {
+    "key": "nodes.measure.pointCloudCompare3D",
+    "fallbackDisplayName": "3D Point Cloud & CAD Compare"
   },
   "measure.pointLineDistance": {
     "key": "nodes.measure.pointLineDistance",

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Space, Spin, Table, Tag, message } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Space, Spin, Table, Tag, Tooltip, message } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiFetch, readJsonResponse } from '../../services/apiClient';
 import { alarms as alarmEndpoints, production, traces } from '../../services/endpoints';
@@ -9,8 +9,15 @@ import {
   validateStationId,
   type StationSummary,
 } from '../../services/stationCatalog';
+import { useSecurityAccount } from '../../services/security';
 import { useProductionActions } from '../../hooks/useProductionActions';
 import { useCriticalAlarmSound } from '../../hooks/useCriticalAlarmSound';
+import { useNetworkStatus } from '../../hooks/useNetworkStatus';
+import { reconnectMonitorStream, useMonitorConnectionState, useMonitorSnapshot } from '../../hooks/useMonitorStream';
+import { ProductionShortcutHelpModal, useProductionShortcuts } from '../../hooks/useProductionShortcuts';
+import { AccessibilityToolbar } from '../../components/AccessibilityToolbar';
+import { ConnectionStatusBanner, DataFreshnessIndicator, SignalRStatusBadge } from '../../components/ConnectionStatusBanner';
+import { DispositionBadge, formatDispositionLabel } from '../../components/DispositionBadge';
 import { useI18n } from '../../i18n/provider';
 import { useProductionConsole } from './useProductionConsole';
 import {
@@ -42,14 +49,6 @@ const stateColor: Record<string, string> = {
   Stopped: 'default',
 };
 
-const outcomeColor: Record<string, string> = {
-  Pass: 'green',
-  Fail: 'red',
-  Uncertain: 'orange',
-  Error: 'volcano',
-  Unknown: 'default',
-};
-
 /**
  * 独立生产运行界面（2026-12）。
  *
@@ -63,6 +62,12 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
+  const { enabled: securityEnabled, user } = useSecurityAccount();
+  const canEngineer = !securityEnabled || user?.role === 'Engineer' || user?.role === 'Administrator';
+  const isOperatorRestricted = securityEnabled && user?.role === 'Operator';
+  const network = useNetworkStatus();
+  useMonitorSnapshot(true);
+  const signalrConnection = useMonitorConnectionState();
   const [activeStationId, setActiveStationId] = useState<string | undefined>(() => validateStationId(stationId));
   const [stations, setStations] = useState<StationSummary[]>(() => getCachedStations());
   const { snapshot, error, stale: networkStale, lastUpdatedAt, paused, setPaused, refresh } = useProductionConsole(activeStationId);
@@ -71,6 +76,8 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const alarmSectionRef = useRef<HTMLDivElement | null>(null);
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
   const [frozenFrame, setFrozenFrame] = useState<{ trace: OperatorTrace | null; cycle: OperatorCycleSnapshot | null } | null>(null);
   const [batchAckBusy, setBatchAckBusy] = useState(false);
@@ -107,7 +114,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   );
   const equipmentLevel = overallEquipmentLevel(equipmentRows);
 
-  const startBlocked = !snapshot || !jobId || Boolean(status?.productionLocked) || error !== undefined;
+  const startBlocked = !network.online || !snapshot || !jobId || Boolean(status?.productionLocked) || error !== undefined;
   const startProduction = () => {
     if (!jobId) return;
     void call({
@@ -207,11 +214,8 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       render: (value: string) => <span className="production-mono">{value}</span>,
     },
     {
-      title: text('判定', 'Result'), width: 110,
-      render: (_: unknown, row: OperatorTraceSummary) => {
-        const outcome = outcomeFromDisposition(row.disposition);
-        return <Tag color={outcomeColor[outcome]}>{localizeStatus(row.disposition) ?? row.disposition}</Tag>;
-      },
+      title: text('判定', 'Result'), width: 170,
+      render: (_: unknown, row: OperatorTraceSummary) => <DispositionBadge disposition={row.disposition} compact />,
     },
     {
       title: text('耗时', 'Duration'), dataIndex: 'totalDurationMs', width: 110, align: 'right',

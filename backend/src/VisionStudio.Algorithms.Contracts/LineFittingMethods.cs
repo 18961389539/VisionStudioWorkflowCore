@@ -79,6 +79,49 @@ public static class LineFittingMethods
         }
     }
 
+    public static bool TryFit(
+        IReadOnlyList<VisionPoint2D> points,
+        Options options,
+        out Result? result,
+        out string failureReason,
+        out bool isDegenerate,
+        CancellationToken cancellationToken = default)
+    {
+        result = null;
+        isDegenerate = false;
+        if (points is null || points.Count < 2)
+        {
+            failureReason = "insufficient-points";
+            return false;
+        }
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (!double.IsFinite(points[i].X) || !double.IsFinite(points[i].Y))
+            {
+                failureReason = "non-finite-points";
+                isDegenerate = true;
+                return false;
+            }
+        }
+        try
+        {
+            result = Fit(points, options, cancellationToken);
+            failureReason = "ok";
+            return true;
+        }
+        catch (InvalidOperationException ex)
+        {
+            isDegenerate = true;
+            failureReason = ex.Message.Contains("coincide", StringComparison.OrdinalIgnoreCase)
+                ? "coincident-points"
+                : ex.Message.Contains("two points", StringComparison.OrdinalIgnoreCase)
+                    ? "insufficient-points"
+                    : "degenerate-line";
+            if (failureReason == "insufficient-points") isDegenerate = false;
+            return false;
+        }
+    }
+
     public static Result Fit(IReadOnlyList<VisionPoint2D> points, Options options, CancellationToken cancellationToken = default)
     {
         if (points.Count < 2) throw new InvalidOperationException("A line fit requires at least two points.");

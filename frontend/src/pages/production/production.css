@@ -509,3 +509,39 @@
 .is-kiosk .production-current-result > strong {
   font-size: clamp(40px, 4vw, 64px);
 }
+
+.production-image-card[data-frozen='true'] {
+  border: 2px dashed var(--vs-warn);
+}
+
+.production-image-frozen-badge {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  color: var(--vs-text-on-color);
+  font-weight: 600;
+}
+
+:root[data-vs-touch='true'] .production-actions {
+  gap: 10px;
+}
+
+:root[data-vs-touch='true'] .production-actions .ant-btn {
+  min-height: 46px;
+  min-width: 72px;
+  font-size: 15px;
+}
+
+:root[data-vs-touch='true'] .production-card-head-tools {
+  gap: 8px;
+}
+
+:root[data-vs-font-scale='large'] .production-status-item > strong {
+  font-size: 19px;
+}
+
+:root[data-vs-font-scale='xlarge'] .production-status-item > strong {
+  font-size: 22px;
+}

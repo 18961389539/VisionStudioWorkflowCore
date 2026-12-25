@@ -45,7 +45,7 @@ REQUIRED_ARTIFACTS = [
     "backend/src/VisionStudio.Api/Security/SecurityStore.cs",
     "backend/src/VisionStudio.Api/Security/VisionStudioAuthenticationHandler.cs",
     "backend/src/VisionStudio.Api/Security/Audit.cs",
-    "backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Security/SecurityEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Operations/SecurityTests.cs",
     "frontend/src/services/security.tsx",
     "backend/src/VisionStudio.Api/RuntimeDependencies.cs",
@@ -58,7 +58,7 @@ REQUIRED_ARTIFACTS = [
     "backend/src/VisionStudio.Api/Diagnostics/AssetHealthProviders.cs",
     "backend/src/VisionStudio.Api/Diagnostics/DiagnosticsCenterService.cs",
     "backend/src/VisionStudio.Api/Diagnostics/DiagnosticsHub.cs",
-    "backend/src/VisionStudio.Api/Endpoints/DiagnosticsEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Diagnostics/DiagnosticsEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Operations/DiagnosticsTests.cs",
     "frontend/src/components/DiagnosticsPanel.tsx",
     "backend/src/VisionStudio.Engine/CatalogSnapshot.cs",
@@ -77,12 +77,12 @@ REQUIRED_ARTIFACTS = [
     "backend/tests/VisionStudio.Engine.Tests/Runtime/RecursiveStructuredWorkflowTests.cs",
     "samples/nested-structured-workflow.json",
     "backend/src/VisionStudio.Api/Media/MediaLibraryService.cs",
-    "backend/src/VisionStudio.Api/Endpoints/MediaEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Storage/StorageEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Assets/MediaLibraryTests.cs",
     "backend/src/VisionStudio.Hardware.Abstractions/HardwareProvenance.cs",
     "backend/src/VisionStudio.Api/Provenance/HardwareProvenanceStore.cs",
     "backend/src/VisionStudio.Api/Provenance/HardwareProvenanceService.cs",
-    "backend/src/VisionStudio.Api/Endpoints/HardwareProvenanceEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Device/DeviceEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Camera/HardwareProvenanceTests.cs",
     "frontend/src/components/HardwareProvenancePanel.tsx",
     "backend/src/VisionStudio.Api/Provenance/VendorProvenance.cs",
@@ -104,42 +104,42 @@ REQUIRED_ARTIFACTS = [
     "backend/src/VisionStudio.Camera.Basler/BaslerCameraFeatures.cs",
     "backend/src/VisionStudio.Camera.Hikrobot/HikrobotCameraFeatures.cs",
     "backend/src/VisionStudio.Api/Camera/CameraFeatureProfileStore.cs",
-    "backend/src/VisionStudio.Api/Endpoints/CameraFeatureProfileEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Camera/CameraEndpoints.cs",
     "backend/tests/VisionStudio.Engine.Tests/Camera/CameraFeatureProfileTests.cs",
     "backend/tests/VisionStudio.Api.Tests/Camera/CameraFeatureProfileStoreTests.cs",
     "backend/src/VisionStudio.Api/Camera/CameraSynchronizationContracts.cs",
     "backend/src/VisionStudio.Api/Camera/CameraSynchronizationStores.cs",
     "backend/src/VisionStudio.Api/Camera/CameraSynchronizationService.cs",
-    "backend/src/VisionStudio.Api/Endpoints/CameraSynchronizationEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Camera/CameraApplicationService.cs",
     "backend/tests/VisionStudio.Api.Tests/Camera/CameraSynchronizationTests.cs",
     "backend/src/VisionStudio.Api/Operations/OfflineReplay.cs",
-    "backend/src/VisionStudio.Api/Endpoints/ReplayEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Traceability/TraceabilityEndpoints.cs",
     "frontend/src/components/ReplayDebuggerPanel.tsx",
     "backend/src/VisionStudio.Api/Operations/DatasetValidation.cs",
     "backend/src/VisionStudio.Api/Endpoints/DatasetValidationEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Operations/DatasetValidationTests.cs",
     "frontend/src/components/DatasetValidationPanel.tsx",
     "backend/src/VisionStudio.Api/Workflow/ParameterTuning.cs",
-    "backend/src/VisionStudio.Api/Endpoints/ParameterTuningEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Workflow/WorkflowEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Recipe/ParameterTuningTests.cs",
     "frontend/src/components/ParameterTuningPanel.tsx",
     "backend/src/VisionStudio.Api/Workflow/ProductRecipeStore.cs",
-    "backend/src/VisionStudio.Api/Endpoints/ProductRecipeEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Production/ProductionEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Recipe/ProductRecipeLifecycleTests.cs",
     "backend/src/VisionStudio.Api/Workflow/RecipeParameterization.cs",
-    "backend/src/VisionStudio.Api/Endpoints/RecipeParameterEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Production/ProductionEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Recipe/RecipeParameterBindingTests.cs",
     "backend/src/VisionStudio.Api/Workflow/WorkflowModules.cs",
-    "backend/src/VisionStudio.Api/Endpoints/WorkflowModuleEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Workflow/WorkflowEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Workflow/WorkflowModuleTests.cs",
     "frontend/src/components/WorkflowModulePanel.tsx",
-    "backend/src/VisionStudio.Api/Endpoints/PluginEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Plugin/PluginSdkV2Tests.cs",
     "backend/src/VisionStudio.Plugin.Sample/plugin.json",
     "backend/src/VisionStudio.Engine/PluginWorkerSharedMemoryStore.cs",
     "backend/src/VisionStudio.Api/Plugin/PluginWorkerPerformance.cs",
     "backend/src/VisionStudio.Api/Plugin/PluginPerformanceBenchmark.cs",
-    "backend/src/VisionStudio.Api/Endpoints/PluginBenchmarkEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Plugin/PluginEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Plugin/PluginPerformanceBenchmarkTests.cs",
     "backend/src/VisionStudio.Api/Plugin/PluginBenchmarkCi.cs",
     "backend/src/VisionStudio.Benchmark.Cli/VisionStudio.Benchmark.Cli.csproj",
@@ -149,7 +149,7 @@ REQUIRED_ARTIFACTS = [
     "scripts/plugin-benchmark-gate.sh",
     ".github/workflows/plugin-performance-gate.yml",
     "backend/src/VisionStudio.Api/Operations/InvestigationCases.cs",
-    "backend/src/VisionStudio.Api/Endpoints/InvestigationEndpoints.cs",
+    "backend/src/VisionStudio.Api/Modules/Traceability/TraceabilityEndpoints.cs",
     "backend/tests/VisionStudio.Api.Tests/Operations/InvestigationCaseTests.cs",
     "frontend/src/components/InvestigationPanel.tsx",
 ]
@@ -177,10 +177,15 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     api_smoke = host_ctx["api_smoke"]
 
     media_service = ctx.read_safe("backend/src/VisionStudio.Api/Media/MediaLibraryService.cs")
-    media_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/MediaEndpoints.cs")
+    media_endpoints = (
+        ctx.read_safe("backend/src/VisionStudio.Api/Modules/Storage/StorageEndpoints.cs")
+        + "\n"
+        + ctx.read_safe("backend/src/VisionStudio.Api/Modules/Storage/StorageValidator.cs")
+    )
     file_camera = ctx.read_safe("backend/src/VisionStudio.Engine/Camera/FileCameraDevice.cs")
     media_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Assets/MediaLibraryTests.cs")
-    camera_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/CameraEndpoints.cs")
+    camera_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Camera/CameraEndpoints.cs")
+    camera_app_service = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Camera/CameraApplicationService.cs")
     ctx.read_safe("frontend/src/components/CameraPanel.tsx")
     for token in ["media://", "ResolveSource", "NormalizeRelative", "EnsureNoReparseTraversal", "MaxImportBytes", "MaxBatchBytes", "MaxLibraryBytes", "EnsureImportCapacity", "ValidateImageSignature", "ImportAsync", "ListCollections", "ListItems"]:
         if token not in media_service:
@@ -210,7 +215,11 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     hardware_contracts = ctx.read_source("HardwareProvenance.cs")
     hardware_store = ctx.read_safe("backend/src/VisionStudio.Api/Provenance/HardwareProvenanceStore.cs")
     hardware_service = ctx.read_safe("backend/src/VisionStudio.Api/Provenance/HardwareProvenanceService.cs")
-    hardware_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/HardwareProvenanceEndpoints.cs")
+    hardware_endpoints = (
+        ctx.read_safe("backend/src/VisionStudio.Api/Modules/Device/DeviceEndpoints.cs")
+        + "\n"
+        + ctx.read_safe("backend/src/VisionStudio.Api/Modules/Device/DeviceApplicationService.cs")
+    )
     hardware_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Camera/HardwareProvenanceTests.cs")
     hardware_frontend = ctx.read_safe("frontend/src/components/HardwareProvenancePanel.tsx")
     for token in ["HardwareProvenanceData", "IHardwareProvenanceProvider", "SerialNumber", "FirmwareVersion", "ControllerVersion", "ProgramHash"]:
@@ -302,7 +311,7 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
         if token not in hik_provider and token not in ctx.read_safe("backend/src/VisionStudio.Camera.Hikrobot/HikrobotSdkReflection.cs"):
             ctx.fail(f"V0.33 Hikrobot discovery/provider token missing: {token}")
     for token in ["/api/cameras/adapters", "/api/cameras/discover", "/api/cameras/vendor", "ICameraAdapterProvider"]:
-        if token not in camera_endpoints:
+        if token not in camera_endpoints and token not in camera_app_service:
             ctx.fail(f"V0.33 camera endpoint missing: {token}")
     for token in ["CameraAdapters", "Configured vendor camera requires Driver and Id", "requires unavailable adapter"]:
         if token not in host_bootstrap and token != "CameraAdapters":
@@ -329,7 +338,7 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     basler_features = ctx.read_safe("backend/src/VisionStudio.Camera.Basler/BaslerCameraFeatures.cs")
     hik_features = ctx.read_safe("backend/src/VisionStudio.Camera.Hikrobot/HikrobotCameraFeatures.cs")
     profile_store = ctx.read_safe("backend/src/VisionStudio.Api/Camera/CameraFeatureProfileStore.cs")
-    profile_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/CameraFeatureProfileEndpoints.cs")
+    profile_endpoints = camera_endpoints + "\n" + camera_app_service
     profile_tests = ctx.read_safe("backend/tests/VisionStudio.Engine.Tests/Camera/CameraFeatureProfileTests.cs")
     profile_store_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Camera/CameraFeatureProfileStoreTests.cs")
     for token in ["CameraFeatureDescriptor", "CameraCommissioningProfile", "CameraCommissioningCapabilities", "ICameraFeatureProvider", "CommissioningProfileHash"]:
@@ -362,12 +371,13 @@ def audit_camera_and_hardware(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     for token in ["SchemaV5_CreatesCameraFeatureProfilesTable", "CameraFeatureProfileStore_RoundTripsPortableProfileAndHash"]:
         if token not in profile_store_tests:
             ctx.fail(f"V0.34 profile store regression test missing: {token}")
-    if frontend_package.get("version") != "0.63.0" or "v63" not in frontend_package.get("name", ""):
-        ctx.fail("Frontend package identity is not V0.63")
+    root_version = json.loads(ctx.read_safe("version.json"))["version"]
+    if frontend_package.get("version") != root_version:
+        ctx.fail(f"Frontend package version ({frontend_package.get('version')}) does not match version.json ({root_version})")
     ctx.ok("V0.34 normalized camera commissioning profile + feature browser + SQLite profile persistence present")
 
     sync_runtime = ctx.read_family("backend/src/VisionStudio.Api/Camera/CameraSynchronization*.cs")
-    sync_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/CameraSynchronizationEndpoints.cs")
+    sync_endpoints = camera_endpoints + "\n" + camera_app_service
     basler_sync = ctx.read_safe("backend/src/VisionStudio.Camera.Basler/BaslerCameraSynchronization.cs")
     hik_sync = ctx.read_safe("backend/src/VisionStudio.Camera.Hikrobot/HikrobotCameraSynchronization.cs")
     sync_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Camera/CameraSynchronizationTests.cs")

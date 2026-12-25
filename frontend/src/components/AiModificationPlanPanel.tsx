@@ -49,7 +49,7 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
       setCaseTitle('');
       setCaseSymptom('');
     }
-  }, [selectedPlan?.planId]);
+  }, [selectedPlan]);
 
   const load = useCallback(async () => {
     try {

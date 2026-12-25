@@ -70,6 +70,21 @@ export const optionLabelsRecognition: Record<string, Record<string, Record<strin
     },
   },
   'recognition.ocr': {
+    'arcMode': {
+      'none': '关闭',
+      'polar': '极坐标展开',
+    },
+    'preprocessPreset': {
+      'dotMatrix': '点阵字符桥接',
+      'laserMarked': '激光打标增强',
+      'lowContrast': '低对比度（CLAHE）',
+      'none': '无',
+    },
+    'rotationMode': {
+      'auto': '自动纠偏',
+      'fixed': '固定角度',
+      'none': '无',
+    },
     'binarize': {
       'adaptive': '自适应高斯',
       'none': '无（灰度）',

@@ -23,7 +23,7 @@ public sealed record SchemaMigrationHistoryEntry(
 /// </summary>
 public sealed partial class SqliteSchemaMigrationRunner
 {
-    public const int CurrentVersion = 55;
+    public const int CurrentVersion = 56;
 
     public async Task<SchemaMigrationStatus> MigrateAsync(SqliteConnection connection, CancellationToken ct = default)
     {
@@ -50,7 +50,7 @@ public sealed partial class SqliteSchemaMigrationRunner
             if (current > 0)
                 await BaselineHistoryAsync(connection, current, ct);
 
-            foreach (var migration in Migrations.Where(x => x.Version > current).OrderBy(x => x.Version))
+            foreach (var migration in Migrations.Where(x => x.Version > current && x.Version <= CurrentVersion).OrderBy(x => x.Version))
             {
                 if (await HistoryContainsAsync(connection, migration.Version, ct))
                     continue;

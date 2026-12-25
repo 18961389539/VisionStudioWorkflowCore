@@ -231,7 +231,8 @@ public static partial class Batch5PrecisionCatalog
                 new("image", VisionDataType.Image),
                 new("searchLine", VisionDataType.Line2D, Required: false),
                 new("transform", VisionDataType.Transform2D, Required: false),
-                new("roi", VisionDataType.Roi, Required: false)
+                new("roi", VisionDataType.Roi, Required: false),
+                new("calibration", VisionDataType.Transform2D, Required: false)
             ],
             [
                 new("image", VisionDataType.Image),
@@ -259,6 +260,21 @@ public static partial class Batch5PrecisionCatalog
                 new("polarityConfidence", VisionDataType.Double, Required: false),
                 new("glareDetected", VisionDataType.Boolean, Required: false),
                 new("glareSaturatedRatio", VisionDataType.Double, Required: false),
+                new("exposureAnomalyDetected", VisionDataType.Boolean, Required: false),
+                new("underexposedRatio", VisionDataType.Double, Required: false),
+                new("overexposedRatio", VisionDataType.Double, Required: false),
+                new("localDynamicRange", VisionDataType.Double, Required: false),
+                new("exposureAnomalyReason", VisionDataType.String, Required: false),
+                new("isCalibrated", VisionDataType.Boolean, Required: false),
+                new("calibrationSource", VisionDataType.String, Required: false),
+                new("scaleToUnit", VisionDataType.Double, Required: false),
+                new("unit", VisionDataType.String, Required: false),
+                new("calibrationId", VisionDataType.String, Required: false),
+                new("calibrationVersion", VisionDataType.String, Required: false),
+                new("value", VisionDataType.Double, Required: false),
+                new("edgeStrength", VisionDataType.Double, Required: false),
+                new("candidateCount", VisionDataType.Integer, Required: false),
+                new("selectedCandidate", VisionDataType.Integer, Required: false),
                 new("blurCompensated", VisionDataType.Boolean, Required: false),
                 new("blurSigma", VisionDataType.Double, Required: false),
                 new("qualityScore", VisionDataType.Double, Required: false),
@@ -315,7 +331,8 @@ public static partial class Batch5PrecisionCatalog
                 new("image", VisionDataType.Image),
                 new("searchLine", VisionDataType.Line2D, Required: false),
                 new("transform", VisionDataType.Transform2D, Required: false),
-                new("roi", VisionDataType.Roi, Required: false)
+                new("roi", VisionDataType.Roi, Required: false),
+                new("calibration", VisionDataType.Transform2D, Required: false)
             ],
             [
                 new("image", VisionDataType.Image),
@@ -348,6 +365,15 @@ public static partial class Batch5PrecisionCatalog
                 new("detectedPolarity", VisionDataType.String, Required: false),
                 new("polarityConfidence", VisionDataType.Double, Required: false),
                 new("glareDetected", VisionDataType.Boolean, Required: false),
+                new("exposureAnomalyDetected", VisionDataType.Boolean, Required: false),
+                new("exposureAnomalyStations", VisionDataType.Integer, Required: false),
+                new("exposureAnomalyReason", VisionDataType.String, Required: false),
+                new("isCalibrated", VisionDataType.Boolean, Required: false),
+                new("calibrationSource", VisionDataType.String, Required: false),
+                new("scaleToUnit", VisionDataType.Double, Required: false),
+                new("candidateCount", VisionDataType.Integer, Required: false),
+                new("selectedCandidate", VisionDataType.Integer, Required: false),
+                new("blurCompensated", VisionDataType.Boolean, Required: false),
                 new("blurSigma", VisionDataType.Double, Required: false),],
             [
                 new("startX", "Start X", "number", 120, -10000000, 10000000, 1, Unit: "px", Group: "Search Line", Description: "Search-line start X in image pixels before the optional rigid transform.") { OverriddenByPorts = ["searchLine"] },
@@ -391,8 +417,11 @@ public static partial class Batch5PrecisionCatalog
                 new("minAxialCoverageRatio", "Min Axial Coverage (0=off)", "number", 0, 0, 1, 0.05, Group: "Fit",
                     Description: "Require the used edge points to span at least this fraction of the caliper span. Count alone is not enough: three clustered points can fit a numerically stable line that says nothing about the measured edge."),
                 new("extrapolatePx", "Extrapolate Line (0=off)", "number", 0, 0, 100000, 0.5, Unit: "px", Group: "Fit",
-                    Description: "Extend the fitted line this far on both ends into extrapolatedLine without changing line. fitSpan/requestedSpan/lineSpan make the measured versus extrapolated extent explicit so downstream position checks cannot mistake an extrapolated segment for measured support.")
-            ,
+                    Description: "Extend the fitted line this far on both ends into extrapolatedLine without changing line. fitSpan/requestedSpan/lineSpan make the measured versus extrapolated extent explicit so downstream position checks cannot mistake an extrapolated segment for measured support."),
+                new("suppressGlare", "Suppress Glare", "boolean", true, Group: "Sampling",
+                    Description: "Suppresses localized specular glare spikes in each 1D grayscale profile before edge detection.") { SinceVersion = "v0.63" },
+                new("blurCompensation", "Blur Compensation", "boolean", true, Group: "Sampling",
+                    Description: "Applies subpixel blur compensation to reduce bias on defocused edges.") { SinceVersion = "v0.63" }
                 ],
             "Caliper line measurement with orthogonal RMS fit error, bounded outlier rejection, and an optional maximum fit-error quality gate. Measurements use 8-bit grayscale; UInt16 input is scaled linearly from its full range to 0..255. Out-of-image profiles are clipped without changing their direction and the visible profile lines are shown in the result. Green points were used for the fit; orange points were ignored. requestedSpan is the requested caliper span, fitSpan is the extent of the returned fitted line from retained points, lineSpan adds extrapolatePx on both ends, and angleUncertaintyDeg is the slope standard error from the retained residuals and axial spread (omitted when not estimable). Optional rigid px-to-px transform maps reference searchLine/endpoint parameters and the parallel sampling layout into the current image. ROI inputs are already in current image coordinates. The minimum valid caliper gate is checked after outlier rejection.",
             "builtin",

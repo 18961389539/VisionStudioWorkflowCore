@@ -5,7 +5,7 @@ using System.Text.Json;
 
 namespace VisionStudio.Algorithms.ThreeD;
 
-public sealed record Parsed3DGeometry(PointCloud3D? PointCloud, TriangleMesh3D? Mesh, string Format);
+public sealed record Parsed3DGeometry(PointCloud3D? PointCloud, TriangleMesh3D? Mesh, string Format, int InvalidPointCount = 0);
 
 public static class PointCloudParsers
 {
@@ -44,9 +44,9 @@ public static class PointCloudParsers
             "ply" => rawBytes is not null ? ParsePly(rawBytes) : ParsePly(text),
             "stl" => rawBytes is not null ? ParseStl(rawBytes) : ParseStl(text),
             "obj" => ParseObj(text),
-            "csv" => new Parsed3DGeometry(ParseCsv(text), null, "csv"),
+            "csv" => ParseCsvGeometry(text),
             "json" => ParseJson(text),
-            _ => new Parsed3DGeometry(ParseCsv(text), null, "csv")
+            _ => ParseCsvGeometry(text)
         };
     }
 
@@ -461,11 +461,15 @@ public static class PointCloudParsers
     }
 
     public static PointCloud3D ParseCsv(string text, char? delimiter = null)
+        => ParseCsvGeometry(text, delimiter).PointCloud ?? PointCloud3D.Empty;
+
+    private static Parsed3DGeometry ParseCsvGeometry(string text, char? delimiter = null)
     {
         var points = new List<Vec3d>();
         var normals = new List<Vec3d>();
         var hasNormals = false;
         var checkedHeader = false;
+        var invalidCount = 0;
 
         using var reader = new StringReader(text);
         string? line;
@@ -476,7 +480,11 @@ public static class PointCloudParsers
 
             var seps = delimiter is { } d ? new[] { d } : new[] { ',', ';', '\t', ' ' };
             var tokens = t.Split(seps, StringSplitOptions.RemoveEmptyEntries);
-            if (tokens.Length < 3) continue;
+            if (tokens.Length < 3)
+            {
+                invalidCount++;
+                continue;
+            }
 
             if (!checkedHeader)
             {
@@ -500,9 +508,14 @@ public static class PointCloudParsers
                     normals.Add(new Vec3d(nx, ny, nz).Normalized());
                 }
             }
+            else
+            {
+                invalidCount++;
+            }
         }
 
-        return new PointCloud3D(points, hasNormals && normals.Count == points.Count ? normals : null);
+        var cloud = new PointCloud3D(points, hasNormals && normals.Count == points.Count ? normals : null);
+        return new Parsed3DGeometry(cloud, null, "csv", invalidCount);
     }
 
     public static Parsed3DGeometry ParseJson(string json)
@@ -537,29 +550,48 @@ public static class PointCloudParsers
             return new Parsed3DGeometry(PointCloud3D.Empty, null, "json");
         }
 
-        var pts = ParseVecArray(pointsEl);
+        var invalidCount = 0;
+        var rawPts = ParseVecArray(pointsEl, ref invalidCount);
         Vec3d[]? norms = null;
         if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("normals", out var normsEl))
-            norms = [.. ParseVecArray(normsEl)];
+        {
+            var dummy = 0;
+            var parsedNorms = ParseVecArray(normsEl, ref dummy);
+            if (parsedNorms.Count == rawPts.Count) norms = [.. parsedNorms];
+        }
 
-        return new Parsed3DGeometry(new PointCloud3D(pts, norms), null, "json");
+        return new Parsed3DGeometry(new PointCloud3D(rawPts, norms), null, "json", invalidCount);
     }
 
     private static List<Vec3d> ParseVecArray(JsonElement arrayEl)
+    {
+        var dummy = 0;
+        return ParseVecArray(arrayEl, ref dummy);
+    }
+
+    private static List<Vec3d> ParseVecArray(JsonElement arrayEl, ref int invalidCount)
     {
         var list = new List<Vec3d>();
         foreach (var el in arrayEl.EnumerateArray())
         {
             if (el.ValueKind == JsonValueKind.Array && el.GetArrayLength() >= 3)
             {
-                list.Add(new Vec3d(el[0].GetDouble(), el[1].GetDouble(), el[2].GetDouble()));
+                var p = new Vec3d(el[0].GetDouble(), el[1].GetDouble(), el[2].GetDouble());
+                if (p.IsFinite()) list.Add(p);
+                else invalidCount++;
             }
             else if (el.ValueKind == JsonValueKind.Object)
             {
                 var x = GetPropDouble(el, "x", "X");
                 var y = GetPropDouble(el, "y", "Y");
                 var z = GetPropDouble(el, "z", "Z");
-                list.Add(new Vec3d(x, y, z));
+                var p = new Vec3d(x, y, z);
+                if (p.IsFinite()) list.Add(p);
+                else invalidCount++;
+            }
+            else
+            {
+                invalidCount++;
             }
         }
         return list;

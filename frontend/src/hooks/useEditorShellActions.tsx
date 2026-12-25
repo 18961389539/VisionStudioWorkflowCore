@@ -103,6 +103,8 @@ export type EditorShellActionsOptions = {
   hasSideEffectNodes: boolean;
   hasModuleCalls: boolean;
   breakpoints: string[];
+  conditionalBreakpointCount?: number;
+  openConditionalBreakpoints?: () => void;
   compileBusy: boolean;
   continueDebugSession: ReturnType<typeof useRunController>['continueDebugSession'];
   runSelectedNodeInSession: ReturnType<typeof useRunController>['runSelectedNodeInSession'];
@@ -140,7 +142,8 @@ export function useEditorShellActions(options: EditorShellActionsOptions) {
     setEdges, setHighlightedEdgeId, documentGenerationRef, workflowRevisionRef, setLastSavedAt, restoreWorkflow,
     locateIssue, openers, validate, graph, edges, catalog, focusMode, fitView, toggleFocusMode, toggleTheme,
     toggleLang, setEditorPersona, setReadOnlyRun, requestBatchReplace, readOnlyRun, debugStatusText, selectedId,
-    selectedNode, allowSideEffects, setAllowSideEffects, breakOnNg, setBreakOnNg, hasSideEffectNodes, hasModuleCalls, breakpoints, compileBusy,
+    selectedNode, allowSideEffects, setAllowSideEffects, breakOnNg, setBreakOnNg, hasSideEffectNodes, hasModuleCalls, breakpoints,
+    conditionalBreakpointCount, openConditionalBreakpoints, compileBusy,
     continueDebugSession, runSelectedNodeInSession, endDebugSession, runNode, runFromHere, startDebugSession,
     inspectDsl, nodeContextMenu, nodes, nodeLabels, canvasLocked, requestRenameNode, catalogSource, catalogLength,
     catalogSchemaVersion, plugins, themeMode, undo, redo, openWorkflowPicker, reopenOnboarding, onboardingCompleted,
@@ -370,13 +373,16 @@ export function useEditorShellActions(options: EditorShellActionsOptions) {
   }, lang), [newBlankWorkflow, openSaveAs, triggerImportJson, exportWorkflowJson, lang]);
   const debugMenuItems = useMemo(() => buildDebugMenuItems({
     debugSession, statusText: debugStatusText, anyBusy, selectedId, selectedTypeKey, targetSuffix,
-    allowSideEffects, breakOnNg, hasSideEffectNodes, hasModuleCalls, breakpointCount: breakpoints.length, compileBusy, lang
+    allowSideEffects, breakOnNg, hasSideEffectNodes, hasModuleCalls, breakpointCount: breakpoints.length,
+    conditionalBreakpointCount, compileBusy, lang
   }, {
     toggleBreakpoint: graph.toggleBreakpoint, continueDebugSession, runSelectedNodeInSession, endDebugSession,
-    runNode, runFromHere, setAllowSideEffects, setBreakOnNg, startDebugSession, inspectDsl
+    runNode, runFromHere, setAllowSideEffects, setBreakOnNg, openConditionalBreakpoints,
+    startDebugSession, inspectDsl
   }), [debugSession, debugStatusText, anyBusy, selectedId, selectedTypeKey, targetSuffix, allowSideEffects, breakOnNg,
-    hasSideEffectNodes, hasModuleCalls, breakpoints.length, compileBusy, graph, continueDebugSession,
-    runSelectedNodeInSession, endDebugSession, runNode, runFromHere, setAllowSideEffects, setBreakOnNg, startDebugSession, inspectDsl, lang]);
+    hasSideEffectNodes, hasModuleCalls, breakpoints.length, conditionalBreakpointCount, openConditionalBreakpoints,
+    compileBusy, graph, continueDebugSession, runSelectedNodeInSession, endDebugSession, runNode, runFromHere,
+    setAllowSideEffects, setBreakOnNg, startDebugSession, inspectDsl, lang]);
   const contextNode = nodeContextMenu ? nodes.find((node) => node.id === nodeContextMenu.nodeId) : undefined;
   const contextNodeLabel = contextNode ? (nodeLabels[contextNode.id] ?? contextNode.id) : '';
   const contextTargetSuffix = contextNodeLabel ? `${lang === 'en' ? ': ' : '：'}${contextNodeLabel}` : '';

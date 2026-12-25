@@ -14,6 +14,8 @@ internal sealed class ValidationDatasetConfiguration : IEntityTypeConfiguration<
         b.Property(x => x.Name).HasColumnName("name");
         b.Property(x => x.Description).HasColumnName("description");
         b.Property(x => x.TopologyHash).HasColumnName("topology_hash");
+        b.Property(x => x.DatasetVersion).HasColumnName("dataset_version").HasDefaultValue("1");
+        b.Property(x => x.SampleSource).HasColumnName("sample_source");
         b.Property(x => x.CreatedAt).HasColumnName("created_at");
         b.Property(x => x.UpdatedAt).HasColumnName("updated_at");
 

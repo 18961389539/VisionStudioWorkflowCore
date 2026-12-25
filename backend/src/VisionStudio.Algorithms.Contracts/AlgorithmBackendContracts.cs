@@ -152,7 +152,18 @@ public sealed record PointCloudCompare3DRequest(
     double CalibrationTranslationRms,
     double CalibrationRotationRmsDeg,
     double LeverArm,
-    double CoverageFactor);
+    double CoverageFactor,
+    string CameraFrame = "Camera",
+    string WorkpieceFrame = "Workpiece",
+    string RobotFrame = "RobotBase",
+    string? CalibrationId = null,
+    string? CalibrationVersion = null,
+    string? CadVersion = null,
+    double MaxMissingPointRatio = 1.0,
+    double MaxOutlierRatio = 1.0,
+    string HeightMapMode = "cadNormalDeviation",
+    double HeightMapGridResolution = 0.0,
+    string HeightMapVoidFill = "none");
 
 public sealed record PointCloudCompare3DResponse(
     bool Found,
@@ -188,7 +199,26 @@ public sealed record PointCloudCompare3DResponse(
     string OcclusionRegionsJson,
     string AnomalyRegionsJson,
     string HeatmapJson,
-    string UncertaintyReportJson);
+    string UncertaintyReportJson,
+    int InvalidPointCount = 0,
+    double ValidPointRatio = 1.0,
+    double MissingPointRatio = 0.0,
+    double OutlierRatio = 0.0,
+    int OutlierCount = 0,
+    double PointCloudQualityScore = 0.0,
+    double RegistrationMeanError = 0.0,
+    double RegistrationMaxError = 0.0,
+    double MaxPositiveDeviation = 0.0,
+    double MaxNegativeDeviation = 0.0,
+    double RmsDeviation = 0.0,
+    double MedianAbsDeviation = 0.0,
+    double P95AbsDeviation = 0.0,
+    int WithinToleranceCount = 0,
+    string CoordinateSystemJson = "{}",
+    string HeightMapJson = "{}",
+    string? CalibrationId = null,
+    string? CalibrationVersion = null,
+    string? CadVersion = null);
 
 public sealed record CalibrationQualityReport3DInput(
     double TranslationRms,

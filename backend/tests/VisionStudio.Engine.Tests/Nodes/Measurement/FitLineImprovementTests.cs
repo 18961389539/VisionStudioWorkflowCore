@@ -118,7 +118,9 @@ public sealed class FitLineImprovementTests
         Assert.True(two.Outputs["found"].Require<bool>("found"));
         Assert.InRange(two.Outputs["supportSpan"].Require<double>("supportSpan"), 11.17, 11.19);
 
-        await Assert.ThrowsAsync<InvalidOperationException>(async () => await Run(new(), new { fitMethod = "tls" }));
+        var emptyResult = await Run(new(), new { fitMethod = "tls" });
+        Assert.False(emptyResult.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("insufficient-points", emptyResult.Outputs["failureReason"].Require<string>("failureReason"));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await Run(Points([new(0, 0), new(double.NaN, 5)]), new { fitMethod = "tls" }));
         await Assert.ThrowsAsync<InvalidOperationException>(async () => await Run(Points([new(0, 0), new(double.PositiveInfinity, 5)]), new { fitMethod = "tls" }));
         var mixed = Points([new(0, 0), new(10, 0)]);

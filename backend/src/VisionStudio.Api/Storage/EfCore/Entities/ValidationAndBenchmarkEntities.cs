@@ -6,6 +6,8 @@ public sealed class ValidationDatasetEntity
     public string Name { get; set; } = string.Empty;
     public string Description { get; set; } = string.Empty;
     public string? TopologyHash { get; set; }
+    public string DatasetVersion { get; set; } = "1";
+    public string? SampleSource { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
     public DateTimeOffset UpdatedAt { get; set; }
 }

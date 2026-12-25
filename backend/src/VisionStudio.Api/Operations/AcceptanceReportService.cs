@@ -49,6 +49,7 @@ public sealed class AcceptanceReportService
     private readonly OpticalActuatorRegistry _actuators;
     private readonly FailureAnalysisCenterService _failureAnalysis;
     private readonly AlarmStore? _alarms;
+    private readonly FrameDropTelemetryService? _frameDrops;
     private readonly string _storageDir;
 
     public AcceptanceReportService(
@@ -62,7 +63,8 @@ public sealed class AcceptanceReportService
         FailureAnalysisCenterService failureAnalysis,
         IWebHostEnvironment environment,
         IConfiguration configuration,
-        AlarmStore? alarms = null)
+        AlarmStore? alarms = null,
+        FrameDropTelemetryService? frameDrops = null)
     {
         _traces = traces;
         _datasets = datasets;
@@ -73,6 +75,7 @@ public sealed class AcceptanceReportService
         _actuators = actuators;
         _failureAnalysis = failureAnalysis;
         _alarms = alarms;
+        _frameDrops = frameDrops;
         _storageDir = Path.Combine(VisionStudioDataRoot.Resolve(environment.ContentRootPath, configuration), "acceptance-reports");
         Directory.CreateDirectory(_storageDir);
         LoadExisting();
@@ -210,7 +213,9 @@ public sealed class AcceptanceReportService
                     blockers.Add($"工单 '{job.Id}' 缺少发布依赖清单哈希，需重新发布后再验收。");
             }
         }
-        var swVersion = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "0.63.0";
+        var swVersion = Assembly.GetExecutingAssembly().GetName().Version is { } asmVer
+            ? $"{asmVer.Major}.{asmVer.Minor}.{asmVer.Build}"
+            : VisionStudio.Abstractions.VisionStudioVersionInfo.ProductVersion;
         var versions = new AcceptanceVersionInfo(
             SoftwareVersion: swVersion,
             RuntimeOs: Environment.OSVersion.ToString(),
@@ -255,7 +260,21 @@ public sealed class AcceptanceReportService
         var faultedRuns = totalRuns - successRuns;
         double? uptime = totalRuns > 0 ? Math.Round(100.0 * successRuns / totalRuns, 2) : null;
         var longestStreak = ComputeLongestStreak(recentTraces);
-        var droppedFrames = cameraSnapshot.Sum(c => c.Acquisition.DriverDroppedFrames);
+        var driverDroppedFrames = cameraSnapshot.Sum(c => c.Acquisition.DriverDroppedFrames);
+        var dropSummary = _frameDrops?.QueryDrops(new FrameDropQuery(
+            StationId: request.StationId,
+            ProductId: requestedJobId,
+            From: from,
+            To: to));
+        var telemetryDroppedFrames = (dropSummary?.TotalDropped ?? 0) + (dropSummary?.TotalRejected ?? 0);
+        var droppedFrames = driverDroppedFrames + telemetryDroppedFrames;
+        var frameDropRate = dropSummary is { TotalReceived: > 0 }
+            ? dropSummary.DropRate
+            : totalRuns + droppedFrames > 0
+                ? (double)droppedFrames / (totalRuns + droppedFrames)
+                : 0.0;
+        if (droppedFrames > 0 || frameDropRate > 0)
+            issues.Add($"帧丢弃统计（FrameDropCount={droppedFrames}, FrameDropRate={frameDropRate:P2}）。");
 
         var stability = new AcceptanceStabilityInfo(totalRuns, successRuns, faultedRuns, uptime, longestStreak, droppedFrames);
 
@@ -508,6 +527,19 @@ public sealed class AcceptanceReportService
                 errTrace.Error!,
                 errTrace.StartedAt,
                 errTrace.ExecutionStatus));
+        }
+        if (dropSummary is not null)
+        {
+            foreach (var drop in dropSummary.Events.Take(20))
+            {
+                exceptionRecords.Add(new AcceptanceExceptionRecord(
+                    drop.StationId ?? request.StationId,
+                    $"FRAME-DROP:{drop.Reason}",
+                    "Warning",
+                    drop.Detail ?? $"Frame drop ({drop.Reason}, count={drop.DropCount}, batch={drop.BatchId}, camera={drop.CameraId ?? "-"})",
+                    drop.Timestamp,
+                    "Recorded"));
+            }
         }
 
         var report = new AcceptanceReport(

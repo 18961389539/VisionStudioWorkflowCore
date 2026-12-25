@@ -169,7 +169,9 @@ public static class OcrTextParsing
         double UncertainCharThreshold = 0.75,
         double MinCharQuality = 0,
         double MaxPositionDeviationPx = 0,
-        double SlotTolerancePx = 0);
+        double SlotTolerancePx = 0,
+        double MaxSpacingDeviationPx = 0,
+        double TouchingCharWidthRatio = 1.65);
 
     public sealed record OcrCharAnalysisReport(
         OcrCharAnalysis[] Chars,
@@ -180,7 +182,10 @@ public static class OcrTextParsing
         string[] ConstraintViolations,
         double MeanCharQualityScore,
         double MinCharQualityScore,
-        double MaxPositionDeviationPx);
+        double MaxPositionDeviationPx,
+        bool PatternMatched = true,
+        bool ExpectedLengthMatched = true,
+        double MaxSpacingDeviationPx = 0);
 
     public static double ComputeCharQualityScore(OcrChar ch, double medianWidth, double medianHeight, double? localContrast = null)
     {
@@ -234,6 +239,7 @@ public static class OcrTextParsing
 
         var dxArr = new double[chars.Count];
         var dyArr = new double[chars.Count];
+        var spacingDevArr = new double[chars.Count];
         var missingList = new List<int>();
 
         if (options.ExpectedPositions is { Count: > 0 } expectedPositions)
@@ -288,6 +294,7 @@ public static class OcrTextParsing
                 if (i > 0 && medianPitch > 0)
                 {
                     var step = (chars[i].X + chars[i].Width / 2d) - (chars[i - 1].X + chars[i - 1].Width / 2d);
+                    spacingDevArr[i] = Math.Abs(step - medianPitch);
                     dxArr[i] = (medianWidth <= 0 || step <= 1.8 * Math.Max(medianWidth, medianPitch))
                         ? step - medianPitch
                         : 0d;
@@ -320,10 +327,44 @@ public static class OcrTextParsing
             }
         }
 
+        // Ensure spacing deviation is always measured across consecutive characters
+        if (medianPitch > 0)
+        {
+            for (var i = 1; i < chars.Count; i++)
+            {
+                if (spacingDevArr[i] == 0d)
+                {
+                    var step = (chars[i].X + chars[i].Width / 2d) - (chars[i - 1].X + chars[i - 1].Width / 2d);
+                    spacingDevArr[i] = Math.Abs(step - medianPitch);
+                }
+            }
+        }
+
         // Constraint validation
         var violations = new List<string>();
         var violatedCharIndices = new HashSet<int>();
         var trimmedText = (recognizedText ?? string.Empty).Trim();
+        var patternMatched = true;
+        var expectedLengthMatched = true;
+
+        var nonWhitespaceCount = chars.Count > 0
+            ? chars.Count(c => !string.IsNullOrWhiteSpace(c.Text))
+            : trimmedText.Count(c => !char.IsWhiteSpace(c));
+        var targetExpectedLength = options.ExpectedLength > 0
+            ? options.ExpectedLength
+            : !string.IsNullOrEmpty(options.ExpectedText)
+                ? options.ExpectedText.Count(c => !char.IsWhiteSpace(c))
+                : 0;
+        if (options.ExpectedLength > 0)
+        {
+            expectedLengthMatched = nonWhitespaceCount == options.ExpectedLength;
+            if (!expectedLengthMatched)
+                violations.Add($"length-mismatch:expected={options.ExpectedLength},actual={nonWhitespaceCount}");
+        }
+        else if (targetExpectedLength > 0)
+        {
+            expectedLengthMatched = nonWhitespaceCount == targetExpectedLength;
+        }
 
         if (!string.IsNullOrEmpty(options.AllowedCharset))
         {
@@ -357,7 +398,10 @@ public static class OcrTextParsing
         if (!string.IsNullOrEmpty(options.RegexPattern))
         {
             if (!Regex.IsMatch(trimmedText, options.RegexPattern, RegexOptions.CultureInvariant, TimeSpan.FromMilliseconds(200)))
+            {
                 violations.Add("regex-mismatch");
+                patternMatched = false;
+            }
         }
 
         if (!string.IsNullOrEmpty(options.PositionalPattern))
@@ -367,7 +411,11 @@ public static class OcrTextParsing
                 : trimmedText.Where(ch => !char.IsWhiteSpace(ch)).ToArray();
 
             if (actual.Length != options.PositionalPattern.Length)
+            {
                 violations.Add($"positional-length-mismatch:expected={options.PositionalPattern.Length},actual={actual.Length}");
+                patternMatched = false;
+                if (options.ExpectedLength <= 0) expectedLengthMatched = false;
+            }
 
             var checkLen = Math.Min(actual.Length, options.PositionalPattern.Length);
             for (var i = 0; i < checkLen; i++)
@@ -378,6 +426,7 @@ public static class OcrTextParsing
                 {
                     violations.Add($"positional-mismatch:index={i},expected='{p}',actual='{a}'");
                     violatedCharIndices.Add(i);
+                    patternMatched = false;
                 }
             }
         }
@@ -395,6 +444,14 @@ public static class OcrTextParsing
                 reasons.Add("low-quality");
             if (options.MaxPositionDeviationPx > 0 && posDev > options.MaxPositionDeviationPx)
                 reasons.Add("position-deviation");
+            if (options.MaxSpacingDeviationPx > 0 && spacingDevArr[i] > options.MaxSpacingDeviationPx)
+                reasons.Add("spacing-anomaly");
+            if (options.TouchingCharWidthRatio > 0 && validDims.Length >= 2 && medianWidth > 0 &&
+                (ch.Width >= options.TouchingCharWidthRatio * medianWidth || ch.Text.Trim().Length > 1))
+                reasons.Add("touching-character");
+            if (validDims.Length >= 3 && medianHeight > 0 && medianWidth > 0 &&
+                (ch.Height < 0.55 * medianHeight || ch.Width < 0.30 * medianWidth))
+                reasons.Add("defective-character");
             if (violatedCharIndices.Contains(i))
                 reasons.Add("constraint-violation");
 
@@ -418,6 +475,7 @@ public static class OcrTextParsing
         var meanQuality = analyzed.Length > 0 ? analyzed.Average(c => c.CharQualityScore) : 0d;
         var minQuality = analyzed.Length > 0 ? analyzed.Min(c => c.CharQualityScore) : 0d;
         var maxDev = analyzed.Length > 0 ? analyzed.Max(c => c.PositionDeviationPx) : 0d;
+        var maxSpacingDev = spacingDevArr.Length > 0 ? spacingDevArr.Max() : 0d;
 
         return new OcrCharAnalysisReport(
             Chars: analyzed,
@@ -428,7 +486,10 @@ public static class OcrTextParsing
             ConstraintViolations: violations.ToArray(),
             MeanCharQualityScore: meanQuality,
             MinCharQualityScore: minQuality,
-            MaxPositionDeviationPx: maxDev);
+            MaxPositionDeviationPx: maxDev,
+            PatternMatched: patternMatched,
+            ExpectedLengthMatched: expectedLengthMatched,
+            MaxSpacingDeviationPx: maxSpacingDev);
     }
 
     private static bool MatchesPositionalMask(char mask, char actual) => mask switch
@@ -439,6 +500,58 @@ public static class OcrTextParsing
         '?' => !char.IsWhiteSpace(actual),
         _ => mask == actual
     };
+
+    public sealed record OcrAccuracyStats(
+        int TotalStrings,
+        int ExactMatchedStrings,
+        double StringAccuracy,
+        int TotalCharacters,
+        int EditDistance,
+        double CharacterAccuracy);
+
+    /// <summary>Computes both character-level accuracy (1 - CER via Levenshtein distance) and string-level exact-match accuracy.</summary>
+    public static OcrAccuracyStats ComputeAccuracyStats(IReadOnlyList<(string Expected, string Actual)> samples)
+    {
+        if (samples is null || samples.Count == 0)
+            return new OcrAccuracyStats(0, 0, 0d, 0, 0, 0d);
+
+        var exactMatches = 0;
+        var totalChars = 0;
+        var totalDistance = 0;
+        foreach (var (expectedRaw, actualRaw) in samples)
+        {
+            var expected = (expectedRaw ?? string.Empty).Trim();
+            var actual = (actualRaw ?? string.Empty).Trim();
+            if (string.Equals(expected, actual, StringComparison.Ordinal))
+                exactMatches++;
+            totalChars += Math.Max(expected.Length, actual.Length);
+            totalDistance += LevenshteinDistance(expected, actual);
+        }
+
+        var stringAcc = Math.Round((double)exactMatches / samples.Count, 4);
+        var charAcc = totalChars == 0 ? 1d : Math.Round(Math.Clamp(1d - (double)totalDistance / totalChars, 0d, 1d), 4);
+        return new OcrAccuracyStats(samples.Count, exactMatches, stringAcc, totalChars, totalDistance, charAcc);
+    }
+
+    private static int LevenshteinDistance(string s, string t)
+    {
+        if (s.Length == 0) return t.Length;
+        if (t.Length == 0) return s.Length;
+        var prev = new int[t.Length + 1];
+        var curr = new int[t.Length + 1];
+        for (var j = 0; j <= t.Length; j++) prev[j] = j;
+        for (var i = 1; i <= s.Length; i++)
+        {
+            curr[0] = i;
+            for (var j = 1; j <= t.Length; j++)
+            {
+                var cost = s[i - 1] == t[j - 1] ? 0 : 1;
+                curr[j] = Math.Min(Math.Min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            (prev, curr) = (curr, prev);
+        }
+        return prev[t.Length];
+    }
 
     private static double Median(IEnumerable<double> values)
     {

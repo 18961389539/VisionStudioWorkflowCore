@@ -107,7 +107,7 @@ internal static class GeneralNodeContractDeclarations
             [
                 new("jlvision-only", "hybrid", "Uses jlvision for gaussian/median and opencv for bilateral.")
             ],
-            PlatformVariance: NodeBackendResolver.JlVisionFallbackVariance));
+            PlatformVariance: NodeBackendResolver.HybridVariance));
 
         add(new NodeContractMetadata(
             NodeType: "image.threshold",
@@ -163,7 +163,7 @@ internal static class GeneralNodeContractDeclarations
             [
                 new("mode", "separate contour.repair/mergeLinear/mergeCircular nodes", "repair", "Absorbed contour.repair, contour.mergeLinear, and contour.mergeCircular.")
             ],
-            PlatformVariance: NodeBackendResolver.JlVisionFallbackVariance));
+            PlatformVariance: NodeBackendResolver.OpenCvNumericVariance));
 
         add(new NodeContractMetadata(
             NodeType: "geometry.intersections",
@@ -350,5 +350,43 @@ internal static class GeneralNodeContractDeclarations
                 new("generator inputs", "mega-node image/region/contour inputs", "zero-input generator", "Split from mega-nodes; pruned legacy unused data input edges and imageGen.transform output.")
             ],
             PlatformVariance: NodeBackendResolver.JlVisionFallbackVariance));
+
+        add(new NodeContractMetadata(
+            NodeType: "defect.dataset",
+            SchemaVersion: 2,
+            InputPortVersion: 1,
+            OutputPortVersion: 1,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "opencv",
+            ParameterMigration: "defect.dataset.v1-to-v2",
+            PlatformVariance: NodeBackendResolver.OpenCvNumericVariance));
+
+        add(new NodeContractMetadata(
+            NodeType: "inference.classification",
+            SchemaVersion: 2,
+            InputPortVersion: 1,
+            OutputPortVersion: 1,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "onnx",
+            ParameterMigration: "inference.classification.v1-to-v2"));
+
+        add(new NodeContractMetadata(
+            NodeType: "inference.obb",
+            SchemaVersion: 2,
+            InputPortVersion: 1,
+            OutputPortVersion: 1,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "onnx",
+            ParameterMigration: "inference.obb.v1-to-v2"));
+
+        add(new NodeContractMetadata(
+            NodeType: "recognition.ocr",
+            SchemaVersion: 2,
+            InputPortVersion: 1,
+            OutputPortVersion: 1,
+            MinRuntimeVersion: CurrentRuntimeVersion,
+            AlgorithmBackend: "opencv",
+            ParameterMigration: "recognition.ocr.v1-to-v2",
+            PlatformVariance: NodeBackendResolver.OpenCvNumericVariance));
     }
 }

@@ -18,6 +18,7 @@ export const defaultProductionConfig: ProductionRuntimeConfig = {
   triggerMode: 'Continuous', triggerTimeoutMs: 30000,
   consecutiveNgWarningThreshold: 5, consecutiveNgStopThreshold: 0, consecutiveErrorWarningThreshold: 3,
   ngRecoveryPolicy: 'OnlyOk', consecutiveOkRecoveryCount: 1, requiresRecoveryPolicyConfirmation: false,
+  allowUnapprovedNodesInProduction: false,
 };
 
 export function isProductionConfig(value: unknown): value is ProductionRuntimeConfig {

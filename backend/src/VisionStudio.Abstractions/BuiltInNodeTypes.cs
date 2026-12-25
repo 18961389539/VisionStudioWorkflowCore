@@ -34,6 +34,7 @@ public static class BuiltInNodeTypes
     public const string CalibrationHandEye3D = "calibration.handEye3D";
 
     public const string MeasureCaliperCircle = "measure.caliperCircle";
+    public const string MeasureFitGeometry = "measure.fitGeometry";
     public const string MeasurePointCloudCompare3D = "measure.pointCloudCompare3D";
     public const string RoiTransform = "roi.transform";
     public const string GeometryIntersections = "geometry.intersections";

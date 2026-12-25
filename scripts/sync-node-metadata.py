@@ -79,9 +79,13 @@ def build_metadata_from_catalog() -> dict:
                     "name": param["name"],
                     "label": param.get("label", param["name"]),
                     "type": param.get("type", "text"),
+                    "required": bool(param.get("required", False)),
                     "defaultValue": param.get("defaultValue"),
+                    "unit": param.get("unit"),
                     "group": param.get("group"),
                     "description": param.get("description"),
+                    "sinceVersion": param.get("sinceVersion"),
+                    "deprecatedSince": param.get("deprecatedSince"),
                 }
                 for param in item.get("parameters", [])
             ],

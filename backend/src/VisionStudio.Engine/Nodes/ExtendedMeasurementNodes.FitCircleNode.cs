@@ -126,16 +126,29 @@ public sealed partial class FitCircleNode : IVisionNodeExecutor
             && name.Equals($"point{slot}", StringComparison.OrdinalIgnoreCase));
         if (hasPointList && hasIndividualPoints)
             throw new InvalidOperationException("measure.fitCircle accepts either the points PointList or point1..point12 inputs, not both.");
+        var defaultPointSource = hasPointList ? "points" : "point1..12";
+        var meta = UnifiedGeometryFitHelper.ResolveMetadata(context, node, defaultPointSource, minInlierCount);
+        var effectiveMinValidPoints = meta.MinValidPoints > 0 ? meta.MinValidPoints : minInlierCount;
+        var effectiveMaxResidualLimit = meta.MaxResidualLimit > 0 ? meta.MaxResidualLimit : maxRms;
+        var effectiveMaxOutlierRatio = meta.MaxOutlierRatio;
+
         VisionPoint2D[] points;
         if (hasPointList)
         {
             var list = pointListValue.Require<IReadOnlyList<VisionPoint2D>>("points");
-            BestFitMath.ValidatePoints(list, Type, "points");
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (!double.IsFinite(list[i].X) || !double.IsFinite(list[i].Y))
+                    return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                        "circle", fitMethodOutput, list.Count, "non-finite-points", true, "non-finite-coordinates", meta));
+            }
             points = list.ToArray();
-            if (points.Length < 3)
-                throw new InvalidOperationException("measure.fitCircle points input requires at least 3 points.");
         }
-        else points = MultiPointFit.Read(context, cancellationToken, minimumCount: 3);
+        else points = MultiPointFit.Read(context, cancellationToken, minimumCount: 0);
+
+        if (points.Length < 3)
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "circle", fitMethodOutput, points.Length, "insufficient-points", false, "none", meta));
 
         double[]? inputWeights = null;
         if (context.TryGetValue("weights", out var weightsValue))
@@ -160,13 +173,13 @@ public sealed partial class FitCircleNode : IVisionNodeExecutor
         for (var i = 0; i < points.Length; i++)
             fitPoints[i] = new CircleFitting.CirclePoint(points[i].X, points[i].Y, inputWeights is null ? 1d : inputWeights[i]);
 
-        var result = CircleFitting.Fit(fitPoints, new CircleFitting.CircleFitOptions
+        var result = CircleFitting.TryFit(fitPoints, new CircleFitting.CircleFitOptions
         {
             FitMethod = fitMethodKey,
             OutlierMethod = outlierMethod,
             OutlierThreshold = outlierThreshold,
             MaxIterations = maxIterations,
-            MinInlierCount = minInlierCount,
+            MinInlierCount = effectiveMinValidPoints,
             SeedInlierThresholdPx = seedTolerance,
             SeedAttempts = seedAttemptsParameter,
             KeepBestConsensus = keepBestConsensus,
@@ -178,9 +191,16 @@ public sealed partial class FitCircleNode : IVisionNodeExecutor
             ExpectedCenter = expectedCenter,
             CenterPriorTolerance = centerPriorTolerance
         }, cancellationToken);
+        if (!result.FitFound)
+        {
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "circle", fitMethodOutput, points.Length, result.FailureReason, result.IsDegenerate,
+                result.IsDegenerate ? result.FailureReason : "none", meta));
+        }
         var circle = result.Circle;
         if (!double.IsFinite(result.RmsError) || !double.IsFinite(result.MaxError) || !double.IsFinite(circle.Radius) || circle.Radius <= 0)
-            throw new InvalidOperationException("measure.fitCircle produced a non-finite or non-positive circle.");
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "circle", fitMethodOutput, points.Length, "degenerate-circle", true, "non-finite-or-non-positive-radius", meta));
         CircleFitting.CircleFitResult? unconstrainedFit = null;
         if (expectedRadius > 0 || expectedCenter is not null)
         {
@@ -248,9 +268,11 @@ public sealed partial class FitCircleNode : IVisionNodeExecutor
         if (validPrior && arcRiskLevel is "highRisk" or "priorRecommended") smallArcWarnings.Add("small-arc-prior-constrained");
 
         var violations = new List<string>();
-        if (minInlierCount > 0 && result.InlierCount < minInlierCount) violations.Add("insufficient-inliers");
+        var outlierRatio = points.Length > 0 ? (double)result.OutlierCount / points.Length : 0d;
+        if (effectiveMinValidPoints > 0 && result.InlierCount < effectiveMinValidPoints) violations.Add("insufficient-inliers");
         if (minInlierRatio > 0 && result.InlierRatio < minInlierRatio - 1e-12) violations.Add("insufficient-inlier-ratio");
-        if (maxRms > 0 && result.RmsError > maxRms + 1e-12) violations.Add("rms-exceeded");
+        if (effectiveMaxOutlierRatio > 0 && outlierRatio > effectiveMaxOutlierRatio + 1e-12) violations.Add("outlier-ratio-exceeded");
+        if (effectiveMaxResidualLimit > 0 && result.RmsError > effectiveMaxResidualLimit + 1e-12) violations.Add("rms-exceeded");
         if (minAngleCoverage > 0 && result.AngleCoverageDeg + 1e-9 < minAngleCoverage) violations.Add("angle-coverage-insufficient");
         if (minRadius > 0 && circle.Radius + 1e-12 < minRadius) violations.Add("radius-below-min");
         if (maxRadius > 0 && circle.Radius > maxRadius + 1e-12) violations.Add("radius-above-max");
@@ -654,6 +676,38 @@ public sealed partial class FitCircleNode : IVisionNodeExecutor
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
             ["algorithmBackend"] = "managed", ["diagnostics"] = diag
         };
+
+        var unified = new UnifiedGeometryFitResult(
+            GeometryType: "circle",
+            Found: found,
+            Center: new UnifiedGeometryPoint(circle.X, circle.Y),
+            Radius: circle.Radius,
+            SemiMajor: null,
+            SemiMinor: null,
+            Angle: null,
+            Length: null,
+            StartPoint: null,
+            EndPoint: null,
+            Residual: result.RmsError,
+            MaxResidual: result.MaxError,
+            InlierRatio: result.InlierRatio,
+            OutlierRatio: outlierRatio,
+            Confidence: result.RadiusConfidence,
+            Uncertainty: new UnifiedGeometryUncertainty(result.CenterStdDevX, result.CenterStdDevY, Radius: result.RadiusStdDev),
+            PointCount: points.Length,
+            InlierCount: result.InlierCount,
+            OutlierCount: result.OutlierCount,
+            MinValidPoints: effectiveMinValidPoints,
+            MaxResidualLimit: effectiveMaxResidualLimit,
+            FitMethod: fitMethodOutput,
+            IsDegenerate: result.IsDegenerate,
+            DegenerateReason: result.IsDegenerate ? result.FailureReason : "none",
+            FailureReason: found ? "none" : reason,
+            CoordinateSystem: meta.CoordinateSystem,
+            CalibrationVersion: meta.CalibrationVersion,
+            PointSource: meta.PointSource,
+            RoiCropped: meta.RoiCropped);
+        UnifiedGeometryFitHelper.ApplyToOutputsAndSummary(outputs, summary, unified);
 
         var overlays = BuildOverlays(result, points);
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));

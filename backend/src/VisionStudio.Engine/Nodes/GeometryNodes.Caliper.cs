@@ -56,6 +56,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
         var historicalPositions = ParseHistoricalPositions(node);
         var sigma = SubpixelEdgeCore.SigmaParameter(node);
         var roi = ContourNodesHelper.ResolveRoi(context, node);
+        var cal = CaliperCalibrationContext.Resolve(context, node, nodeType);
 
         Mat? mask = null;
         try
@@ -76,6 +77,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 double[] profile = [];
                 double[] rawProfile = [];
                 SubpixelEdgeRefinement.GlareAnalysisResult? glare = null;
+                SubpixelEdgeRefinement.LocalExposureResult? exposure = null;
                 SubpixelEdgeRefinement.AutoPolarityResult? autoPolarity = null;
                 SubpixelEdgeRefinement.BlurCompensationResult? blurComp = null;
                 var effectivePolarity = polarity;
@@ -89,6 +91,7 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 SubpixelEdgeCore.EdgeResult SampleAndFind()
                 {
                     rawProfile = SubpixelEdgeCore.SampleProfile(gray, mask, start, end, sampleWidth, out _, out spacing, cancellationToken);
+                    exposure = SubpixelEdgeRefinement.AnalyzeLocalExposure(rawProfile);
                     glare = suppressGlare
                         ? SubpixelEdgeRefinement.SuppressGlare(rawProfile)
                         : new SubpixelEdgeRefinement.GlareAnalysisResult(rawProfile, false, false, 0, 0, new bool[rawProfile.Length]);
@@ -165,7 +168,8 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         candidates.Select(c => (c.Position / spacing, c.Amplitude)).ToArray(),
                         glare, direction,
                         double.IsFinite(centerPosition) ? centerPosition : null,
-                        double.IsFinite(expectedEdgePosition) ? expectedEdgePosition : null);
+                        double.IsFinite(expectedEdgePosition) ? expectedEdgePosition : null,
+                        exposure);
                     outputs["rankedCandidatesJson"] = VisionValue.String(JsonSerializer.Serialize(rankedCandidates.Take(10)));
                 }
 
@@ -225,23 +229,43 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 outputs["polarityConfidence"] = VisionValue.Double(polarityConfidence);
                 outputs["glareDetected"] = VisionValue.Boolean(glare?.HasGlare ?? false);
                 outputs["glareSaturatedRatio"] = VisionValue.Double(glare?.SaturatedRatio ?? 0.0);
+                outputs["exposureAnomalyDetected"] = VisionValue.Boolean(exposure?.HasExposureAnomaly ?? false);
+                outputs["underexposedRatio"] = VisionValue.Double(exposure?.UnderexposedRatio ?? 0.0);
+                outputs["overexposedRatio"] = VisionValue.Double(exposure?.OverexposedRatio ?? 0.0);
+                outputs["localDynamicRange"] = VisionValue.Double(exposure?.DynamicRange ?? 0.0);
+                outputs["exposureAnomalyReason"] = VisionValue.String(exposure?.AnomalyReason ?? "ok");
                 outputs["blurCompensated"] = VisionValue.Boolean(blurComp?.Compensated ?? false);
+                var candidateCountOut = candidates?.Count ?? (found ? 1 : 0);
+                var selectedCandidateOut = found
+                    ? (rankedCandidates.Count > 0 ? SubpixelEdgeRefinement.SelectCandidateIndex(rankedCandidates, edge.Position) : 1)
+                    : 0;
+                outputs["candidateCount"] = VisionValue.Integer(candidateCountOut);
+                outputs["selectedCandidate"] = VisionValue.Integer(selectedCandidateOut);
 
                 SubpixelEdgeRefinement.EdgeAssessment? assessment = null;
+                double? measuredValueInUnit = null;
+                double? uncertaintyInUnit = null;
                 if (found && spacing > 0)
                 {
                     var runnerUpQuality = rankedCandidates.Count > 1 ? rankedCandidates[1].QualityScore : (double?)null;
                     assessment = SubpixelEdgeRefinement.AssessEdge(
                         rawProfile, edge.Position / spacing, edge.Strength, spacing,
-                        edge.FitError, strengthMarginForAssess, runnerUpQuality, glare, minContrast);
+                        edge.FitError, strengthMarginForAssess, runnerUpQuality, glare, minContrast,
+                        exposure: exposure);
+                    measuredValueInUnit = edgePoint.HasValue
+                        ? cal.MeasureDistance(searchLine.Start, edgePoint.Value)
+                        : cal.ConvertLength(edge.Position);
+                    uncertaintyInUnit = cal.ConvertLength(assessment.PositionUncertaintyPx);
                     var ci = VisionStudio.Algorithms.OpenCv.Measurement.UncertaintyPropagator.ComputeConfidenceInterval(
-                        edge.Position, assessment.PositionUncertaintyPx, confidenceLevel);
+                        measuredValueInUnit.Value, uncertaintyInUnit.Value, confidenceLevel);
+                    outputs["value"] = VisionValue.Double(measuredValueInUnit.Value);
                     outputs["edgeQuality"] = VisionValue.Double(assessment.QualityScore);
+                    outputs["edgeStrength"] = VisionValue.Double(assessment.QualityScore);
                     outputs["qualityScore"] = VisionValue.Double(assessment.QualityScore);
                     outputs["confidence"] = VisionValue.Double(assessment.Confidence);
                     outputs["edgeSignalToNoise"] = VisionValue.Double(assessment.SignalToNoise);
-                    outputs["positionUncertainty"] = VisionValue.Double(assessment.PositionUncertaintyPx);
-                    outputs["uncertainty"] = VisionValue.Double(assessment.PositionUncertaintyPx);
+                    outputs["positionUncertainty"] = VisionValue.Double(uncertaintyInUnit.Value);
+                    outputs["uncertainty"] = VisionValue.Double(uncertaintyInUnit.Value);
                     outputs["confidenceIntervalLower"] = VisionValue.Double(ci.Lower);
                     outputs["confidenceIntervalUpper"] = VisionValue.Double(ci.Upper);
                     outputs["confidenceLevel"] = VisionValue.Double(ci.Level);
@@ -259,9 +283,14 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                         : 0d;
                     var failCat = glare?.SevereGlare == true
                         ? SubpixelEdgeRefinement.EdgeFailureCategories.OverexposedGlare
-                        : reason == "ambiguous-edge" || (maxRawGrad > 1.0 && maxRawGrad < minContrast)
-                            ? SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast
-                            : SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                        : exposure?.SevereExposureAnomaly == true
+                            ? (exposure.HasUnderexposure && !exposure.HasOverexposure
+                                ? SubpixelEdgeRefinement.EdgeFailureCategories.UnderexposedDark
+                                : SubpixelEdgeRefinement.EdgeFailureCategories.ExposureAnomaly)
+                            : reason == "ambiguous-edge" || (maxRawGrad > 1.0 && maxRawGrad < minContrast)
+                                ? SubpixelEdgeRefinement.EdgeFailureCategories.LowContrast
+                                : SubpixelEdgeRefinement.EdgeFailureCategories.NoEdgeFound;
+                    outputs.Remove("value");
                     outputs["confidence"] = VisionValue.Double(0.0);
                     outputs["qualityScore"] = VisionValue.Double(0.0);
                     outputs["qualityPassed"] = VisionValue.Boolean(false);
@@ -319,49 +348,61 @@ public sealed class CaliperNode : IVisionNodeExecutor, IVisionNodeDefinitionVali
                 // 单个可反序列化 JSON：此前 edgeSubpixel 把两段 JSON 用空格拼接，调用方无法一次解析。
                 var diag = CoordinateValidation.Diagnostics(nodeType, [.. baseDiagnosticFields]);
                 outputs["diagnostics"] = VisionValue.String(diag);
-                return ValueTask.FromResult(new NodeExecutorResult(outputs,
-                    new Dictionary<string, object?>
-                    {
-                        ["found"] = found,
-                        ["reason"] = reason,
-                        ["position"] = found ? Math.Round(edge.Position, 4) : null,
-                        ["x"] = found ? Math.Round(edgePoint!.Value.X, 4) : null,
-                        ["y"] = found ? Math.Round(edgePoint!.Value.Y, 4) : null,
-                        ["strength"] = found ? Math.Round(edge.Strength, 3) : null,
-                        ["fitError"] = found && double.IsFinite(edge.FitError) && edge.FitError >= 0 ? Math.Round(edge.FitError, 4) : null,
-                        ["sampleCount"] = edge.SampleCount,
-                        ["polarity"] = polarity,
-                        ["direction"] = direction,
-                        ["refine"] = refine,
-                        ["edgeModelUsed"] = edge.Model,
-                        ["sigma"] = sigma,
-                        ["filterBackend"] = filter.Backend,
-                        ["effectiveSigma"] = filter.EffectiveSigma,
-                        ["fallbackReason"] = filter.FallbackReason,
-                        [contrastParameter] = minContrast,
-                        ["sampleWidth"] = sampleWidth,
-                        ["sourceBitDepth"] = sourceBitDepth, ["normalizationMode"] = normalizationMode,
-                        ["contrastUnit"] = "normalized-8bit-gray-levels",
-                        ["lineClampedToImage"] = clamped,
-                        ["autoGray"] = autoGray,
-                        ["roi"] = roi?.Type.ToString() ?? "FullImage",
-                        ["detectedPolarity"] = detectedPolarity,
-                        ["polarityConfidence"] = Math.Round(polarityConfidence, 4),
-                        ["glareDetected"] = glare?.HasGlare ?? false,
-                        ["glareSaturatedRatio"] = Math.Round(glare?.SaturatedRatio ?? 0.0, 4),
-                        ["blurCompensated"] = blurComp?.Compensated ?? false,
-                        ["blurSigma"] = assessment is not null ? Math.Round(assessment.BlurSigma, 4) : null,
-                        ["qualityScore"] = Math.Round(assessment?.QualityScore ?? 0.0, 4),
-                        ["confidence"] = Math.Round(assessment?.Confidence ?? 0.0, 4),
-                        ["uncertainty"] = assessment is not null ? Math.Round(assessment.PositionUncertaintyPx, 6) : null,
-                        ["confidenceLevel"] = assessment is not null ? confidenceLevel : null,
-                        ["confidenceIntervalLower"] = outputs.TryGetValue("confidenceIntervalLower", out var ciLow) ? ciLow.Value : null,
-                        ["confidenceIntervalUpper"] = outputs.TryGetValue("confidenceIntervalUpper", out var ciHigh) ? ciHigh.Value : null,
-                        ["qualityPassed"] = assessment?.IsStable ?? false,
-                        ["requiresManualReview"] = assessment?.RequiresManualReview ?? true,
-                        ["failureCategory"] = outputs["failureCategory"].Value,
-                        ["diagnostics"] = diag
-                    }, overlays));
+                var summary = new Dictionary<string, object?>
+                {
+                    ["found"] = found,
+                    ["reason"] = reason,
+                    ["value"] = measuredValueInUnit.HasValue ? Math.Round(measuredValueInUnit.Value, 4) : null,
+                    ["position"] = found ? Math.Round(edge.Position, 4) : null,
+                    ["x"] = found ? Math.Round(edgePoint!.Value.X, 4) : null,
+                    ["y"] = found ? Math.Round(edgePoint!.Value.Y, 4) : null,
+                    ["strength"] = found ? Math.Round(edge.Strength, 3) : null,
+                    ["edgeStrength"] = assessment is not null ? Math.Round(assessment.QualityScore, 4) : null,
+                    ["fitError"] = found && double.IsFinite(edge.FitError) && edge.FitError >= 0 ? Math.Round(edge.FitError, 4) : null,
+                    ["sampleCount"] = edge.SampleCount,
+                    ["candidateCount"] = candidateCountOut,
+                    ["selectedCandidate"] = selectedCandidateOut,
+                    ["polarity"] = polarity,
+                    ["direction"] = direction,
+                    ["refine"] = refine,
+                    ["edgeModelUsed"] = edge.Model,
+                    ["sigma"] = sigma,
+                    ["filterBackend"] = filter.Backend,
+                    ["effectiveSigma"] = filter.EffectiveSigma,
+                    ["fallbackReason"] = filter.FallbackReason,
+                    [contrastParameter] = minContrast,
+                    ["sampleWidth"] = sampleWidth,
+                    ["sourceBitDepth"] = sourceBitDepth,
+                    ["normalizationMode"] = normalizationMode,
+                    ["contrastUnit"] = "normalized-8bit-gray-levels",
+                    ["lineClampedToImage"] = clamped,
+                    ["autoGray"] = autoGray,
+                    ["roi"] = roi?.Type.ToString() ?? "FullImage",
+                    ["detectedPolarity"] = detectedPolarity,
+                    ["polarityConfidence"] = Math.Round(polarityConfidence, 4),
+                    ["glareDetected"] = glare?.HasGlare ?? false,
+                    ["glareSaturatedRatio"] = Math.Round(glare?.SaturatedRatio ?? 0.0, 4),
+                    ["exposureAnomalyDetected"] = exposure?.HasExposureAnomaly ?? false,
+                    ["underexposedRatio"] = Math.Round(exposure?.UnderexposedRatio ?? 0.0, 4),
+                    ["overexposedRatio"] = Math.Round(exposure?.OverexposedRatio ?? 0.0, 4),
+                    ["localDynamicRange"] = Math.Round(exposure?.DynamicRange ?? 0.0, 2),
+                    ["exposureAnomalyReason"] = exposure?.AnomalyReason ?? "ok",
+                    ["blurCompensated"] = blurComp?.Compensated ?? false,
+                    ["blurSigma"] = assessment is not null ? Math.Round(assessment.BlurSigma, 4) : null,
+                    ["qualityScore"] = Math.Round(assessment?.QualityScore ?? 0.0, 4),
+                    ["confidence"] = Math.Round(assessment?.Confidence ?? 0.0, 4),
+                    ["uncertainty"] = uncertaintyInUnit.HasValue ? Math.Round(uncertaintyInUnit.Value, 6) : null,
+                    ["confidenceLevel"] = assessment is not null ? confidenceLevel : null,
+                    ["confidenceIntervalLower"] = outputs.TryGetValue("confidenceIntervalLower", out var ciLow) ? ciLow.Value : null,
+                    ["confidenceIntervalUpper"] = outputs.TryGetValue("confidenceIntervalUpper", out var ciHigh) ? ciHigh.Value : null,
+                    ["qualityPassed"] = assessment?.IsStable ?? false,
+                    ["requiresManualReview"] = assessment?.RequiresManualReview ?? true,
+                    ["failureCategory"] = outputs["failureCategory"].Value,
+                    ["failureReason"] = outputs["failureReason"].Value,
+                    ["diagnostics"] = diag
+                };
+                cal.WriteTo(outputs, summary);
+                return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
             }
             finally { owned?.Dispose(); }
         }

@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Col, Descriptions, Input, Modal, Row, Select, Space, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
-import { ai } from '../services/endpoints';
+import { ai, engineeringTemplates } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type TemplateSummary = {
@@ -93,7 +93,9 @@ type TemplateRecommendResponse = {
 
 export default function EngineeringTemplatePanel() {
   const { lang } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const text = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
 
   const [templates, setTemplates] = useState<TemplateSummary[]>([]);
   const [selected, setSelected] = useState<TemplateDetail | null>(null);
@@ -118,12 +120,12 @@ export default function EngineeringTemplatePanel() {
 
   const loadList = useCallback(async () => {
     try {
-      const list = await apiJson<TemplateSummary[]>('/api/templates');
+      const list = await apiJson<TemplateSummary[]>(engineeringTemplates.list);
       setTemplates(list);
     } catch (err) {
       message.error(err instanceof Error ? err.message : text('加载模板失败', 'Failed to load templates'));
     }
-  }, []);
+  }, [text]);
 
   useEffect(() => {
     void loadList();
@@ -131,7 +133,7 @@ export default function EngineeringTemplatePanel() {
 
   const selectTemplate = async (id: string) => {
     try {
-      const detail = await apiJson<TemplateDetail>(`/api/templates/${encodeURIComponent(id)}`);
+      const detail = await apiJson<TemplateDetail>(engineeringTemplates.detail(id));
       setSelected(detail);
       setSelectedVer(detail.summary.latestVersion);
       setPreflight(null);
@@ -146,7 +148,7 @@ export default function EngineeringTemplatePanel() {
     try {
       const ov = JSON.parse(overridesJson);
       const res = await apiJson<PreflightResult>(
-        `/api/templates/${encodeURIComponent(selected.summary.id)}/versions/${selectedVer}/preflight`,
+        engineeringTemplates.preflight(selected.summary.id, selectedVer),
         { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(ov) }
       );
       setPreflight(res);
@@ -164,7 +166,7 @@ export default function EngineeringTemplatePanel() {
       const parameters = JSON.parse(paramJson);
       const deviceOverrides = JSON.parse(overridesJson);
       const res = await apiJson<{ jobId: string; jobVersion: number; snapshotId: string }>(
-        `/api/templates/${encodeURIComponent(selected.summary.id)}/versions/${selectedVer}/instantiate`,
+        engineeringTemplates.instantiate(selected.summary.id, selectedVer),
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -186,7 +188,7 @@ export default function EngineeringTemplatePanel() {
   const loadSnapshots = async (jobId: string) => {
     if (!jobId.trim()) return;
     try {
-      const list = await apiJson<SnapshotInfo[]>(`/api/templates/projects/${encodeURIComponent(jobId.trim())}/snapshots`);
+      const list = await apiJson<SnapshotInfo[]>(engineeringTemplates.snapshots(jobId.trim()));
       setSnapshots(list);
     } catch {
       setSnapshots([]);
@@ -195,7 +197,7 @@ export default function EngineeringTemplatePanel() {
 
   const handleRollback = async (jobId: string, snapshotId: string) => {
     try {
-      await apiJson(`/api/templates/projects/${encodeURIComponent(jobId)}/rollback/${encodeURIComponent(snapshotId)}`, {
+      await apiJson(engineeringTemplates.rollback(jobId, snapshotId), {
         method: 'POST'
       });
       message.success(text('工程已回滚到指定快照', 'Project rolled back'));
@@ -211,7 +213,7 @@ export default function EngineeringTemplatePanel() {
     const v2 = selected.versions[0].version;
     try {
       const res = await apiJson<DiffResult>(
-        `/api/templates/${encodeURIComponent(selected.summary.id)}/diff?fromVersion=${v1}&toVersion=${v2}`
+        engineeringTemplates.diff(selected.summary.id, v1, v2)
       );
       setDiff(res);
     } catch (err) {
@@ -222,7 +224,7 @@ export default function EngineeringTemplatePanel() {
   const handleCreateTemplate = async () => {
     try {
       const workflow = JSON.parse(newWorkflowJson);
-      await apiJson('/api/templates', {
+      await apiJson(engineeringTemplates.list, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: newId.trim(), name: newName.trim(), workflow })

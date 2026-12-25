@@ -73,7 +73,7 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
   return <>
     {holder}
     <label htmlFor="operator-layout-title">{text('面板标题', 'Panel title')}</label>
-    <Input id="operator-layout-title" maxLength={60} disabled={saving} value={draft.title ?? ''}
+    <Input data-testid="operator-layout-title-input" id="operator-layout-title" maxLength={60} disabled={saving} value={draft.title ?? ''}
       placeholder={text('操作员工作台', 'Operator workstation')} onChange={(event) => setDraft({ ...draft, title: event.target.value || null })} />
     <fieldset className="operator-layout-widgets" disabled={saving}>
       <legend>{text('显示组件', 'Visible widgets')}</legend>
@@ -85,13 +85,13 @@ function OperatorLayoutFields({ jobId, snapshot, reload, onBusy, onSaved }: {
       {draft.widgets.map((widget, index) => <li key={widget}>
         <span>{widgetLabel(widget, lang)}</span>
         <Space>
-          <Button size="small" aria-label={lang === 'en' ? `${text('上移', 'Move up')} ${widgetLabel(widget, lang)}` : `${text('上移', 'Move up')}${widgetLabel(widget, lang)}`} disabled={saving || index === 0} onClick={() => move(index, -1)}>{text('上移', 'Up')}</Button>
-          <Button size="small" aria-label={lang === 'en' ? `${text('下移', 'Move down')} ${widgetLabel(widget, lang)}` : `${text('下移', 'Move down')}${widgetLabel(widget, lang)}`} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>{text('下移', 'Down')}</Button>
+          <Button data-testid={`operator-layout-move-up-${widget}`} size="small" aria-label={lang === 'en' ? `${text('上移', 'Move up')} ${widgetLabel(widget, lang)}` : `${text('上移', 'Move up')}${widgetLabel(widget, lang)}`} disabled={saving || index === 0} onClick={() => move(index, -1)}>{text('上移', 'Up')}</Button>
+          <Button data-testid={`operator-layout-move-down-${widget}`} size="small" aria-label={lang === 'en' ? `${text('下移', 'Move down')} ${widgetLabel(widget, lang)}` : `${text('下移', 'Move down')}${widgetLabel(widget, lang)}`} disabled={saving || index === draft.widgets.length - 1} onClick={() => move(index, 1)}>{text('下移', 'Down')}</Button>
         </Space>
       </li>)}
     </ol>
     {error && <Alert type="error" showIcon title={error}
       action={<Button size="small" onClick={reload} disabled={saving}>{text('放弃草稿并重载', 'Discard draft and reload')}</Button>} />}
-    <Button type="primary" disabled={!changed || draft.widgets.length === 0} loading={saving} onClick={() => void save()}>{text('保存布局', 'Save layout')}</Button>
+    <Button data-testid="operator-layout-save-btn" type="primary" disabled={!changed || draft.widgets.length === 0} loading={saving} onClick={() => void save()}>{text('保存布局', 'Save layout')}</Button>
   </>;
 }

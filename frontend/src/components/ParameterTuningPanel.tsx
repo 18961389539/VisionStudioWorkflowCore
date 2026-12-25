@@ -11,6 +11,8 @@ import type {
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { isParameterVisible } from '../domain/validation';
+import { apiJson } from '../services/apiClient';
+import { tuningHistory } from '../services/endpoints';
 import { useTuningData } from '../hooks/useTuningData';
 import { useTuningPreview } from '../hooks/useTuningPreview';
 import { useTuningCandidates } from '../hooks/useTuningCandidates';
@@ -250,9 +252,30 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
     setHistory((current) => {
       const next = appendPreviewHistory(current, entry);
       historyRef.current = next;
+      try {
+        window.localStorage.setItem(`vs.tuning.history.${currentWorkflow.id}`, JSON.stringify(next));
+      } catch { /* ignore storage quota */ }
       return next;
     });
-  }, [preview, nodeId, selectedNode, currentWorkflow.nodes, previewControl.roundTripMs, workflowScope]);
+    if (entry.changes.length > 0 && currentWorkflow.id) {
+      for (const diff of entry.changes) {
+        void apiJson(tuningHistory.append(currentWorkflow.id), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            nodeId,
+            parameterKey: diff.key,
+            beforeValue: diff.before ?? null,
+            afterValue: diff.after ?? null,
+            operator: 'engineer',
+            reason: 'Parameter tuning preview',
+            workflowVersion: 'draft',
+            published: false
+          })
+        }).catch(() => undefined);
+      }
+    }
+  }, [preview, nodeId, selectedNode, currentWorkflow.id, currentWorkflow.nodes, previewControl.roundTripMs, workflowScope]);
 
   const saveCurrentBaseline = () => {
     const id = `baseline-${Date.now()}`;

@@ -46,6 +46,16 @@ internal sealed class DefectContractReport
     public required string AlgorithmBackend { get; init; }
     public string AlgorithmVersion { get; init; } = "1";
     public string ThresholdVersion { get; init; } = "1";
+    public string? ModelVersion { get; init; }
+    public double? Threshold { get; init; }
+    public string? TrainingSetVersion { get; init; }
+    public string? SampleId { get; init; }
+    public string? SampleSource { get; init; }
+    public bool? ReviewRequired { get; init; }
+    public bool? HardSample { get; init; }
+    public string? MaskRef { get; init; }
+    public double HardSampleConfidenceMin { get; init; } = 0.35;
+    public double HardSampleConfidenceMax { get; init; } = 0.75;
     public string Schema { get; init; } = DefectContract.Schema;
 
     // 三概念：null 表示由契约根据候选/确认/判定推导。
@@ -158,6 +168,40 @@ internal static class DefectContract
         var algorithmVersion = ReadString(outputs, summary, "algorithmVersion")
             ?? NullIfBlank(node.GetString("algorithmVersion", ""))
             ?? ResolveAlgorithmVersion(summary);
+        var modelVersion = ReadString(outputs, summary, "modelVersion")
+            ?? NullIfBlank(node.GetString("modelVersion", ""))
+            ?? NullIfBlank(node.GetString("referenceVersion", ""))
+            ?? algorithmVersion;
+        var threshold = ReadDouble(outputs, summary, "threshold")
+            ?? ReadDouble(outputs, summary, "minConfidence");
+        if (threshold is null)
+        {
+            var nodeThreshold = node.GetDouble("threshold", double.NaN);
+            if (double.IsFinite(nodeThreshold)) threshold = nodeThreshold;
+            else
+            {
+                var minConf = node.GetDouble("minConfidence", double.NaN);
+                if (double.IsFinite(minConf) && minConf > 0) threshold = minConf;
+            }
+        }
+        var trainingSetVersion = ReadString(outputs, summary, "trainingSetVersion")
+            ?? ReadString(outputs, summary, "datasetVersion")
+            ?? NullIfBlank(node.GetString("trainingSetVersion", ""))
+            ?? NullIfBlank(node.GetString("datasetVersion", ""));
+        var sampleId = ReadString(outputs, summary, "sampleId")
+            ?? ReadString(outputs, summary, "sampleRef")
+            ?? NullIfBlank(node.GetString("sampleId", ""));
+        var sampleSource = ReadString(outputs, summary, "sampleSource")
+            ?? NullIfBlank(node.GetString("sampleSource", ""))
+            ?? "workflow";
+        var maskRef = ReadString(outputs, summary, "maskRef")
+            ?? ReadString(outputs, summary, "defectImageRef");
+        bool? reviewRequired = TryReadBool(outputs, summary, "reviewRequired", out var revReq) ? revReq : null;
+        bool? hardSample = TryReadBool(outputs, summary, "hardSample", out var hardSamp) ? hardSamp : null;
+        var hardMin = node.GetDouble("hardSampleConfidenceMin", 0.35);
+        var hardMax = node.GetDouble("hardSampleConfidenceMax", 0.75);
+        if (!double.IsFinite(hardMin) || hardMin is < 0 or > 1) hardMin = 0.35;
+        if (!double.IsFinite(hardMax) || hardMax < hardMin || hardMax > 1) hardMax = 0.75;
         var scale = ReadDouble(outputs, summary, "scale") ?? node.GetDouble("scale", 1d);
         if (!double.IsFinite(scale) || scale <= 0) scale = 1d;
         var measurementUnit = ReadString(outputs, summary, "measurementUnit")
@@ -181,6 +225,16 @@ internal static class DefectContract
             AlgorithmBackend = ResolveBackend(summary),
             AlgorithmVersion = algorithmVersion,
             ThresholdVersion = thresholdVersion,
+            ModelVersion = modelVersion,
+            Threshold = threshold,
+            TrainingSetVersion = trainingSetVersion,
+            SampleId = sampleId,
+            SampleSource = sampleSource,
+            ReviewRequired = reviewRequired,
+            HardSample = hardSample,
+            MaskRef = maskRef,
+            HardSampleConfidenceMin = hardMin,
+            HardSampleConfidenceMax = hardMax,
             MeasurementUnit = measurementUnit,
             Unit = measurementUnit,
             Scale = scale,
@@ -326,6 +380,43 @@ internal static class DefectContract
             1d);
         quality = Math.Clamp(quality, 0, 1);
 
+        var modelVersion = NullIfBlank(report.ModelVersion)
+            ?? ReadString(outputs, summary, "modelVersion")
+            ?? report.AlgorithmVersion;
+        var threshold = report.Threshold ?? ReadDouble(outputs, summary, "threshold") ?? 0.5;
+        var trainingSetVersion = NullIfBlank(report.TrainingSetVersion)
+            ?? ReadString(outputs, summary, "trainingSetVersion")
+            ?? ReadString(outputs, summary, "datasetVersion");
+        var sampleId = NullIfBlank(report.SampleId)
+            ?? ReadString(outputs, summary, "sampleId")
+            ?? NullIfBlank(report.SamplePath);
+        var sampleSource = NullIfBlank(report.SampleSource)
+            ?? ReadString(outputs, summary, "sampleSource")
+            ?? "workflow";
+
+        var inHardConfidenceZone = confidence >= report.HardSampleConfidenceMin && confidence <= report.HardSampleConfidenceMax;
+        var hardSample = report.HardSample
+            ?? (TryReadBool(outputs, summary, "hardSample", out var hsVal) ? hsVal : (inHardConfidenceZone || (found && !confirmed)));
+        var reviewRequired = report.ReviewRequired
+            ?? (TryReadBool(outputs, summary, "reviewRequired", out var rrVal) ? rrVal : (hardSample || (found && !confirmed)));
+        var maskRef = NullIfBlank(report.MaskRef)
+            ?? ReadString(outputs, summary, "maskRef")
+            ?? NullIfBlank(report.DefectImageRef)
+            ?? (outputs.ContainsKey("mask") ? "mask-inline" : null);
+        var bboxArray = new[]
+        {
+            Math.Round(boundingBox.X, 2),
+            Math.Round(boundingBox.Y, 2),
+            Math.Round(boundingBox.Width, 2),
+            Math.Round(boundingBox.Height, 2)
+        };
+        var evidence = new Dictionary<string, object?>
+        {
+            ["bbox"] = bboxArray,
+            ["mask"] = maskRef
+        };
+        var resultVerdict = passed ? "OK" : "NG";
+
         // 节点已给出的同名端口保留；否则写入统一值。
         SetIfAbsent(outputs, "found", VisionValue.Boolean(found));
         SetIfAbsent(outputs, "confirmed", VisionValue.Boolean(confirmed));
@@ -367,6 +458,15 @@ internal static class DefectContract
         summary["algorithmBackend"] = report.AlgorithmBackend;
         summary["algorithmVersion"] = report.AlgorithmVersion;
         summary["thresholdVersion"] = thresholdVersion;
+        summary["modelVersion"] = modelVersion;
+        summary["threshold"] = Math.Round(threshold, 6);
+        if (trainingSetVersion is not null) summary["trainingSetVersion"] = trainingSetVersion;
+        if (sampleId is not null) summary["sampleId"] = sampleId;
+        summary["sampleSource"] = sampleSource;
+        summary["reviewRequired"] = reviewRequired;
+        summary["hardSample"] = hardSample;
+        summary["evidence"] = evidence;
+        summary["result"] = resultVerdict;
         summary["unit"] = unit;
         summary["measurementUnit"] = measurementUnit;
         summary["scale"] = scale;
@@ -382,7 +482,9 @@ internal static class DefectContract
         if (recall is { } recOut) summary["recall"] = recOut;
 
         var diagnosticsJson = BuildDiagnosticsJson(
-            report, thresholdVersion, found, confirmed, passed, defectCount, candidateCount, confirmedCount,
+            report, thresholdVersion, modelVersion, threshold, trainingSetVersion, sampleId, sampleSource,
+            reviewRequired, hardSample, evidence, resultVerdict,
+            found, confirmed, passed, defectCount, candidateCount, confirmedCount,
             defectType, defectLevel, confidence, totalArea, maxArea, maxLength, maxWidth,
             centroid, boundingBox, severity, quality, unit, measurementUnit, scale,
             coordinateFrame, gradedCandidates, gradeCounts,
@@ -417,7 +519,17 @@ internal static class DefectContract
                 && JsonNode.Parse(unifiedJson) is JsonObject unified)
             {
                 foreach (var pair in unified)
-                    existing[pair.Key] = pair.Value?.DeepClone();
+                {
+                    if (existing[pair.Key] is JsonObject existingObj && pair.Value is JsonObject unifiedObj)
+                    {
+                        foreach (var nested in unifiedObj)
+                            existingObj[nested.Key] ??= nested.Value?.DeepClone();
+                    }
+                    else
+                    {
+                        existing[pair.Key] = pair.Value?.DeepClone();
+                    }
+                }
                 return existing.ToJsonString();
             }
         }
@@ -431,6 +543,15 @@ internal static class DefectContract
     private static string BuildDiagnosticsJson(
         DefectContractReport report,
         string thresholdVersion,
+        string modelVersion,
+        double threshold,
+        string? trainingSetVersion,
+        string? sampleId,
+        string sampleSource,
+        bool reviewRequired,
+        bool hardSample,
+        Dictionary<string, object?> evidence,
+        string resultVerdict,
         bool found, bool confirmed, bool passed, long defectCount, long candidateCount, long confirmedCount,
         string defectType, string defectLevel, double confidence,
         double totalArea, double maxArea, double maxLength, double maxWidth,
@@ -451,6 +572,15 @@ internal static class DefectContract
             ["algorithmBackend"] = report.AlgorithmBackend,
             ["algorithmVersion"] = report.AlgorithmVersion,
             ["thresholdVersion"] = thresholdVersion,
+            ["modelVersion"] = modelVersion,
+            ["threshold"] = Math.Round(threshold, 6),
+            ["trainingSetVersion"] = trainingSetVersion,
+            ["sampleId"] = sampleId,
+            ["sampleSource"] = sampleSource,
+            ["reviewRequired"] = reviewRequired,
+            ["hardSample"] = hardSample,
+            ["evidence"] = evidence,
+            ["result"] = resultVerdict,
             ["found"] = found,
             ["confirmed"] = confirmed,
             ["passed"] = passed,

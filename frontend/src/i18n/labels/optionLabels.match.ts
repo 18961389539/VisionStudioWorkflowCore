@@ -101,6 +101,11 @@ export const optionLabelsMatch: Record<string, Record<string, Record<string, str
       'centroid': '自动目标重心',
       'manual': '手动图像坐标',
     },
+    'sortBy': {
+      'calibratedScore': '校准评分',
+      'score': '原始评分',
+      'position': '行列位置优先',
+    },
   },
   'match.template': {
     'autoTuneProfile': {

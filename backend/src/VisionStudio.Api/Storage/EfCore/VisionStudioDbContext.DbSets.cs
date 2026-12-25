@@ -79,4 +79,5 @@ public partial class VisionStudioDbContext
     public DbSet<OcrTemplateVersionEntity> OcrTemplateVersions => Set<OcrTemplateVersionEntity>();
     public DbSet<OnnxModelVersionEntity> OnnxModelVersions => Set<OnnxModelVersionEntity>();
     public DbSet<OnnxShadowComparisonEntity> OnnxShadowComparisons => Set<OnnxShadowComparisonEntity>();
+    public DbSet<DefectModelComparisonReportEntity> DefectModelComparisonReports => Set<DefectModelComparisonReportEntity>();
 }

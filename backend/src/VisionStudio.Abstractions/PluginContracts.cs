@@ -3,7 +3,7 @@ namespace VisionStudio.Abstractions;
 /// <summary>Stable SDK constants consumed by package manifests and host compatibility checks.</summary>
 public static class VisionPluginSdk
 {
-    public const int ApiVersion = 2;
+    public const int ApiVersion = VisionStudioVersionInfo.PluginSdkApiVersion;
     public const int PackageManifestSchemaVersion = 2;
     public const string PackageManifestFileName = "plugin.json";
 }

@@ -266,6 +266,130 @@ public sealed class OcrEnhancementTests : IDisposable
         Assert.True(okResult.Outputs["constraintPassed"].Require<bool>("constraintPassed"));
         Assert.Equal(0, okResult.Outputs["missingCount"].Require<long>("missingCount"));
         Assert.Equal(0, okResult.Outputs["uncertainCount"].Require<long>("uncertainCount"));
+        Assert.True(okResult.Outputs["patternMatched"].Require<bool>("patternMatched"));
+        Assert.True(okResult.Outputs["expectedLengthMatched"].Require<bool>("expectedLengthMatched"));
+
+        var resultDoc = JsonDocument.Parse(okResult.Outputs["result"].Require<string>("result")).RootElement;
+        Assert.Equal("AB12", resultDoc.GetProperty("text").GetString());
+        Assert.True(resultDoc.GetProperty("patternMatched").GetBoolean());
+        Assert.True(resultDoc.GetProperty("expectedLengthMatched").GetBoolean());
+        Assert.Equal("tpl-v2.1", resultDoc.GetProperty("templateVersion").GetString());
+        var charResults = resultDoc.GetProperty("characterResults");
+        Assert.Equal(4, charResults.GetArrayLength());
+        Assert.Equal("A", charResults[0].GetProperty("char").GetString());
+        Assert.Equal(4, charResults[0].GetProperty("box").GetArrayLength());
+        Assert.False(charResults[0].GetProperty("reviewRequired").GetBoolean());
+    }
+
+    [Fact]
+    public void Preprocess_RotationAutoAndFixed_StraightensSkewedText()
+    {
+        using var gray = new Mat(120, 260, MatType.CV_8UC1, Scalar.All(255));
+        Cv2.PutText(gray, "ABCD1234", new Point(30, 65), HersheyFonts.HersheySimplex, 1.0, Scalar.All(0), 2);
+        using var skewed = new Mat();
+        // Rotate 15 degrees counter-clockwise to simulate skewed part
+        using var rotMat = Cv2.GetRotationMatrix2D(new Point2f(130, 60), 15.0, 1.0);
+        Cv2.WarpAffine(gray, skewed, rotMat, gray.Size(), InterpolationFlags.Cubic, BorderTypes.Constant, Scalar.All(255));
+
+        using var autoDeskewed = OcrNode.Preprocess(
+            skewed, 1.0, "none", 2.5, "none", false,
+            "auto", 0, "none", 0, 0, 20, 80, 0, 360, false, 2);
+        using var fixedRotated = OcrNode.Preprocess(
+            skewed, 1.0, "none", 2.5, "none", false,
+            "fixed", -15.0, "none", 0, 0, 20, 80, 0, 360, false, 2);
+
+        Assert.False(autoDeskewed.Empty());
+        Assert.False(fixedRotated.Empty());
+        // After deskewing, the bounding height of foreground pixels should be tighter than the 15-deg skewed text
+        using var skewedBin = new Mat();
+        using var deskewedBin = new Mat();
+        Cv2.Threshold(skewed, skewedBin, 128, 255, ThresholdTypes.BinaryInv);
+        Cv2.Threshold(autoDeskewed, deskewedBin, 128, 255, ThresholdTypes.BinaryInv);
+        var skewedRect = Cv2.BoundingRect(skewedBin);
+        var deskewedRect = Cv2.BoundingRect(deskewedBin);
+        Assert.True(deskewedRect.Height < skewedRect.Height,
+            $"Expected auto-deskew to reduce vertical bounding height; skewed={skewedRect.Height}, deskewed={deskewedRect.Height}");
+    }
+
+    [Fact]
+    public void Preprocess_ArcPolarUnwarp_ProducesHorizontalTextStrip()
+    {
+        using var gray = new Mat(200, 200, MatType.CV_8UC1, Scalar.All(255));
+        // Draw concentric dark arc strokes between radius 50 and 70 around (100,100)
+        Cv2.Ellipse(gray, new Point(100, 100), new Size(60, 60), 0, 20, 160, Scalar.All(0), 6);
+
+        using var unwrapped = OcrNode.Preprocess(
+            gray, 1.0, "none", 2.5, "none", false,
+            "none", 0, "polar", 100, 100, 40, 80, 0, 180, false, 2);
+
+        Assert.False(unwrapped.Empty());
+        Assert.True(unwrapped.Width > unwrapped.Height,
+            $"Expected polar unwrap to produce a wider-than-tall horizontal strip; size={unwrapped.Width}x{unwrapped.Height}");
+        Cv2.MinMaxLoc(unwrapped, out double minVal, out double _);
+        Assert.True(minVal < 64, $"Expected dark arc stroke preserved in unwrapped strip; minVal={minVal}");
+    }
+
+    [Fact]
+    public void Preprocess_SeparateTouchingChars_SplitsHorizontalBridge()
+    {
+        using var gray = new Mat(50, 100, MatType.CV_8UC1, Scalar.All(255));
+        // Two 12x24 blocks bridged by a 1px horizontal dark line
+        Cv2.Rectangle(gray, new Rect(15, 12, 12, 24), Scalar.All(0), -1);
+        Cv2.Rectangle(gray, new Rect(33, 12, 12, 24), Scalar.All(0), -1);
+        Cv2.Line(gray, new Point(26, 24), new Point(34, 24), Scalar.All(0), 1);
+
+        using var separated = OcrNode.Preprocess(
+            gray, 1.0, "none", 2.5, "otsu", false,
+            "none", 0, "none", 0, 0, 20, 80, 0, 360, true, 3);
+
+        using var inv = new Mat();
+        using var labels = new Mat();
+        Cv2.BitwiseNot(separated, inv);
+        var components = Cv2.ConnectedComponents(inv, labels);
+        // Background + 2 separated characters = 3 components
+        Assert.True(components >= 3, $"Expected touching bridge to split into >= 3 components (bg + 2 chars); got {components}");
+    }
+
+    [Fact]
+    public void AnalyzeChars_DetectsTouchingDefectiveSpacingAndLengthMismatch()
+    {
+        // Touching char (width 26 vs median 12), defective char (height 8 vs median 20), and wide spacing gap
+        var chars = new OcrTextParsing.OcrChar[]
+        {
+            new("A", 10, 20, 12, 20, 0.95),
+            new("B", 24, 20, 26, 20, 0.92), // touching (width >= 1.65 * 12)
+            new("C", 75, 20, 12, 20, 0.94), // spacing anomaly (step=44 vs median ~14)
+            new("1", 90, 20, 12, 8,  0.90), // defective (height 8 < 0.55 * 20)
+            new("2", 104, 20, 12, 20, 0.93),
+        };
+
+        var report = OcrTextParsing.AnalyzeChars(chars, "ABC12", new OcrTextParsing.OcrValidationOptions(
+            ExpectedLength: 4,
+            MaxSpacingDeviationPx: 8.0));
+
+        Assert.False(report.ExpectedLengthMatched);
+        Assert.False(report.ConstraintPassed);
+        Assert.Contains(report.ConstraintViolations, v => v.StartsWith("length-mismatch:expected=4,actual=5", StringComparison.Ordinal));
+        Assert.Contains("touching-character", report.Chars[1].UncertainReasons);
+        Assert.Contains("spacing-anomaly", report.Chars[2].UncertainReasons);
+        Assert.Contains("defective-character", report.Chars[3].UncertainReasons);
+        Assert.True(report.MaxSpacingDeviationPx > 8.0);
+    }
+
+    [Fact]
+    public void ComputeAccuracyStats_ReportsCharacterAndStringAccuracySeparately()
+    {
+        var stats = OcrTextParsing.ComputeAccuracyStats([
+            ("AB1234", "AB1234"), // exact match (6/6 chars)
+            ("CD5678", "CD5679"), // 1 char error (5/6 chars, 0 string match)
+        ]);
+
+        Assert.Equal(2, stats.TotalStrings);
+        Assert.Equal(1, stats.ExactMatchedStrings);
+        Assert.Equal(0.5, stats.StringAccuracy);
+        Assert.Equal(12, stats.TotalCharacters);
+        Assert.Equal(1, stats.EditDistance);
+        Assert.Equal(Math.Round(11.0 / 12.0, 4), stats.CharacterAccuracy);
     }
 
     private static NodeDefinition MakeNode(object parameters)

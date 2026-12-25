@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { STORAGE_KEYS, readStoredJson, removeStored, writeStoredJson } from '../services/storage';
+import { apiFetch, apiJson } from '../services/apiClient';
+import { debugResultLock } from '../services/endpoints';
 import type { Edge, Node } from '@xyflow/react';
 import { Button, Segmented, Select, Tag } from 'antd';
 import type { NodeCatalogItem, RunResult } from '../domain/types';
@@ -10,6 +12,7 @@ import PropertyPanel from './PropertyPanel';
 import { useI18n } from '../i18n/provider';
 
 type Props = {
+  workflowId?: string;
   nodes: Node[];
   edges: Edge[];
   selectedId: string;
@@ -26,7 +29,7 @@ type Props = {
 
 const quickParameterTypes = new Set(['number', 'boolean', 'string', 'enum', 'select']);
 
-export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLabels, catalog = [], result, stale, running, onClose,
+export default function WorkflowImagePreview({ workflowId = 'default', nodes, edges, selectedId, nodeLabels, catalog = [], result, stale, running, onClose,
   onParameterChange = () => {}, onParameterPatch, onOpenConfiguration = () => {} }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
@@ -39,14 +42,37 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
         : undefined,
       undefined
     ));
-  useEffect(() => {
-    if (lockedResult) writeStoredJson(STORAGE_KEYS.debugLockedResult, lockedResult);
-    else removeStored(STORAGE_KEYS.debugLockedResult);
-  }, [lockedResult]);
   const activeResult = lockedResult?.result ?? result;
   // 删除固定的节点后立即跟随当前选择，避免固定入口指向不存在的节点。
   const pinned = Boolean(pinnedId && nodes.some((node) => node.id === pinnedId));
   const targetId = (pinned ? pinnedId : selectedId) ?? '';
+
+  useEffect(() => {
+    if (lockedResult) return;
+    let cancelled = false;
+    void apiJson<{ runId?: string; resultSnapshot?: RunResult }>(debugResultLock.byWorkflow(workflowId))
+      .then((remote) => {
+        if (!cancelled && remote?.runId && remote?.resultSnapshot) {
+          setLockedResult({ runId: remote.runId, result: remote.resultSnapshot });
+        }
+      })
+      .catch(() => undefined);
+    return () => { cancelled = true; };
+  }, [workflowId, lockedResult]);
+
+  useEffect(() => {
+    if (lockedResult) {
+      writeStoredJson(STORAGE_KEYS.debugLockedResult, lockedResult);
+      void apiJson(debugResultLock.byWorkflow(workflowId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ runId: lockedResult.runId, nodeId: targetId || null, resultSnapshot: lockedResult.result })
+      }).catch(() => undefined);
+    } else {
+      removeStored(STORAGE_KEYS.debugLockedResult);
+      void apiFetch(debugResultLock.byWorkflow(workflowId), { method: 'DELETE' }).catch(() => undefined);
+    }
+  }, [lockedResult, workflowId, targetId]);
   const targetNode = nodes.find((node) => node.id === targetId);
   const targetType = String(targetNode?.data.typeKey ?? '');
   const targetCatalog = moduleCatalogFromNode(targetNode) ?? catalog.find((item) => item.type === targetType);

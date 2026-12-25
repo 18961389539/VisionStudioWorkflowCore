@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Alert, Button, Card, Col, Descriptions, Input, Modal, Row, Space, Table, Tabs, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
+import { license, systemInfo } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type ComponentItem = {
@@ -79,7 +80,9 @@ type LicenseAuditEntry = {
 
 export default function CommercialDeliveryPanel() {
   const { lang } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const text = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
 
   const [components, setComponents] = useState<SystemComponentsManifest | null>(null);
   const [fingerprint, setFingerprint] = useState<DeviceFingerprint | null>(null);
@@ -97,11 +100,11 @@ export default function CommercialDeliveryPanel() {
     setLoading(true);
     try {
       const [comp, fp, status, rev, audit] = await Promise.all([
-        apiJson<SystemComponentsManifest>('/api/system/components'),
-        apiJson<DeviceFingerprint>('/api/license/fingerprint'),
-        apiJson<LicenseStatus>('/api/license/status'),
-        apiJson<RevokedEntry[]>('/api/license/revocations').catch(() => []),
-        apiJson<LicenseAuditEntry[]>('/api/license/audit?limit=100').catch(() => [])
+        apiJson<SystemComponentsManifest>(systemInfo.components),
+        apiJson<DeviceFingerprint>(license.fingerprint),
+        apiJson<LicenseStatus>(license.status),
+        apiJson<RevokedEntry[]>(license.revocations).catch(() => []),
+        apiJson<LicenseAuditEntry[]>(license.audit(100)).catch(() => [])
       ]);
       setComponents(comp);
       setFingerprint(fp);
@@ -113,7 +116,7 @@ export default function CommercialDeliveryPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [text]);
 
   useEffect(() => {
     void refresh();
@@ -122,7 +125,7 @@ export default function CommercialDeliveryPanel() {
   const handleImportLicense = async () => {
     try {
       const payload = JSON.parse(licenseJson);
-      await apiJson<LicenseStatus>('/api/license/import', {
+      await apiJson<LicenseStatus>(license.import, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -139,7 +142,7 @@ export default function CommercialDeliveryPanel() {
   const handleImportCrl = async () => {
     try {
       const payload = JSON.parse(crlJson);
-      await apiJson('/api/license/revocations', {
+      await apiJson(license.revocations, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload)
@@ -155,7 +158,7 @@ export default function CommercialDeliveryPanel() {
 
   const handleVerifyNow = async () => {
     try {
-      await apiJson<LicenseStatus>('/api/license/verify', { method: 'POST' });
+      await apiJson<LicenseStatus>(license.verify, { method: 'POST' });
       message.success(text('授权校验已执行并记录审计', 'License verified and audited'));
       await refresh();
     } catch (err) {

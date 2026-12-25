@@ -98,10 +98,10 @@ export default function OperatorAlarmQueue({ onAcknowledge, onUndoAcknowledge, b
 
   const hasPending = visible.length > 0 || Boolean(error);
   return <>
-    {hasPending && <section className="operator-alarm-queue" aria-label={copy.queueTitle}>
+    {hasPending && <section className="operator-alarm-queue" data-testid="operator-alarm-queue" aria-label={copy.queueTitle}>
       <h3>{copy.queueTitle}</h3>
-      {error && <Alert type="warning" showIcon title={copy.queueUnverified} description={error}
-        action={<Button size="small" loading={refreshing} onClick={refresh}>{copy.retryRead}</Button>} />}
+      {error && <Alert data-testid="operator-alarm-queue-error" type="warning" showIcon title={copy.queueUnverified} description={error}
+        action={<Button data-testid="operator-alarm-queue-retry-btn" size="small" loading={refreshing} onClick={refresh}>{copy.retryRead}</Button>} />}
       {visible.length > 0 && <>
         <ul>
           {shown.map((alarm) => {
@@ -118,7 +118,7 @@ export default function OperatorAlarmQueue({ onAcknowledge, onUndoAcknowledge, b
                   <div>{copy.guidanceRole}{guidance.role}</div>
                 </div>
               </div>
-              <Button aria-label={copy.ackAria(alarm.message)} title={copy.ackHint}
+              <Button data-testid={`operator-alarm-ack-${alarm.id}`} aria-label={copy.ackAria(alarm.message)} title={copy.ackHint}
                 disabled={Boolean(error) || refreshing}
                 loading={busy.has('ack:' + alarm.id)} onClick={() => acknowledge(alarm)}>{copy.ack}</Button>
             </li>;

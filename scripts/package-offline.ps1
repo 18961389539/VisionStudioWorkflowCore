@@ -28,10 +28,12 @@ if (-not $OutputDir) { $OutputDir = Join-Path $root 'artifacts/offline-packages'
 $fullOutRoot = [System.IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Force -Path $fullOutRoot | Out-Null
 
-# Read canonical version from VisionStudio.Api.csproj
-[xml]$apiProj = Get-Content (Join-Path $root 'backend/src/VisionStudio.Api/VisionStudio.Api.csproj') -Raw
-$version = [string]$apiProj.Project.PropertyGroup.Version | ForEach-Object { $_.Trim() }
-if (-not $version) { $version = '0.63.0' }
+# Read canonical version from root version.json
+$versionJsonPath = Join-Path $root 'version.json'
+if (-not (Test-Path -LiteralPath $versionJsonPath)) { throw "Missing root version.json at '$versionJsonPath'." }
+$version = [string](Get-Content -LiteralPath $versionJsonPath -Raw | ConvertFrom-Json).version
+if ([string]::IsNullOrWhiteSpace($version)) { throw "Missing 'version' in '$versionJsonPath'." }
+$version = $version.Trim()
 
 $bundleName = "VisionStudio-$version-$Runtime-offline"
 $bundleDir = Join-Path $fullOutRoot $bundleName

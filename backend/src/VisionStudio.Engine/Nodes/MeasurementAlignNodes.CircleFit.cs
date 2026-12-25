@@ -23,7 +23,19 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         if (context is null) throw new ArgumentNullException(nameof(context));
 
         var points = context.Require<IReadOnlyList<VisionPoint2D>>("points");
-        BestFitMath.ValidatePoints(points, Type, "points");
+        var meta = UnifiedGeometryFitHelper.ResolveMetadata(context, node, "points", node.GetInt("minInlierCount", 3));
+        var outlierMethod = (node.GetString("outlierMethod", "none") ?? "none").Trim().ToLowerInvariant();
+        if (outlierMethod is not ("none" or "ransac" or "huber" or "tukey"))
+            throw new InvalidOperationException("measure.fitCircleFixedRadius outlierMethod must be none, ransac, huber or tukey.");
+        if (points.Count < 3)
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "circle", $"fixedRadius-{outlierMethod}", points.Count, "insufficient-points", false, "none", meta));
+        for (var i = 0; i < points.Count; i++)
+        {
+            if (!double.IsFinite(points[i].X) || !double.IsFinite(points[i].Y))
+                return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                    "circle", $"fixedRadius-{outlierMethod}", points.Count, "non-finite-points", true, "non-finite-coordinates", meta));
+        }
 
         var radius = node.GetDouble("radius", 50);
         if (!double.IsFinite(radius) || radius is <= 0 or > 10_000_000)
@@ -61,9 +73,6 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
         if (!double.IsFinite(minAllowedRadialError) || minAllowedRadialError is < 0 or > 1_000_000)
             throw new InvalidOperationException("measure.fitCircleFixedRadius minAllowedRadialError must be within 0..1000000 (0 disables/uses maxAllowedRadialError).");
 
-        var outlierMethod = (node.GetString("outlierMethod", "none") ?? "none").Trim().ToLowerInvariant();
-        if (outlierMethod is not ("none" or "ransac"))
-            throw new InvalidOperationException("measure.fitCircleFixedRadius outlierMethod must be none or ransac.");
         var ransacThresholdPx = node.GetDouble("ransacThresholdPx", 1.0);
         if (outlierMethod == "ransac" && (!double.IsFinite(ransacThresholdPx) || ransacThresholdPx is <= 0 or > 1_000_000))
             throw new InvalidOperationException("measure.fitCircleFixedRadius ransacThresholdPx must be finite within (0, 1000000].");
@@ -417,6 +426,38 @@ public sealed class FixedRadiusCircleFitNode : IVisionNodeExecutor
             ["elapsedMs"] = timer.Elapsed.TotalMilliseconds,
             ["algorithmBackend"] = "managed", ["diagnostics"] = diagnostics
         };
+        var unified = new UnifiedGeometryFitResult(
+            GeometryType: "circle",
+            Found: found,
+            Center: new UnifiedGeometryPoint(circle.X, circle.Y),
+            Radius: circle.Radius,
+            SemiMajor: null,
+            SemiMinor: null,
+            Angle: null,
+            Length: null,
+            StartPoint: null,
+            EndPoint: null,
+            Residual: result.RmsError,
+            MaxResidual: result.MaxError,
+            InlierRatio: inlierRatio,
+            OutlierRatio: points.Count > 0 ? (double)result.OutlierCount / points.Count : 0d,
+            Confidence: Math.Clamp(1d / (1d + result.RmsError), 0, 1),
+            Uncertainty: new UnifiedGeometryUncertainty(result.CenterStdDevX, result.CenterStdDevY, Radius: result.RadiusUncertainty),
+            PointCount: points.Count,
+            InlierCount: result.InlierCount,
+            OutlierCount: result.OutlierCount,
+            MinValidPoints: meta.MinValidPoints,
+            MaxResidualLimit: meta.MaxResidualLimit > 0 ? meta.MaxResidualLimit : maxRms,
+            FitMethod: $"fixedRadius-{outlierMethod}",
+            IsDegenerate: false,
+            DegenerateReason: "none",
+            FailureReason: found ? "none" : reason,
+            CoordinateSystem: meta.CoordinateSystem,
+            CalibrationVersion: meta.CalibrationVersion,
+            PointSource: meta.PointSource,
+            RoiCropped: meta.RoiCropped);
+        UnifiedGeometryFitHelper.ApplyToOutputsAndSummary(outputs, summary, unified);
+
         var overlays = new List<VisionOverlay>
         {
             new("fixed-radius-circle", VisionOverlayType.Circle,

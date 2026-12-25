@@ -289,6 +289,59 @@ public sealed class DefectUnifiedContractTests
     }
 
     [Fact]
+    public void PostProcess_PopulatesTraceabilityHardSampleAndEvidenceFields()
+    {
+        var detections = new List<VisionDetection>
+        {
+            new(0, 120, 80, 50, 20, 1000, 140, 0.9, new VisionCircle(145, 90, 25),
+                new VisionRectangle2D(120, 80, 50, 20), Confidence: 0.62, ClassId: 1)
+        };
+        var outputs = new Dictionary<string, VisionValue>
+        {
+            ["found"] = VisionValue.Boolean(true),
+            ["passed"] = VisionValue.Boolean(false),
+            ["defectType"] = VisionValue.String("scratch"),
+            ["detections"] = VisionValue.Detections(detections),
+            ["count"] = VisionValue.Integer(1)
+        };
+        var summary = new Dictionary<string, object?>
+        {
+            ["modelVersion"] = "scratch-v12",
+            ["threshold"] = 0.78d,
+            ["thresholdVersion"] = "tv-12",
+            ["trainingSetVersion"] = "train-v5",
+            ["sampleId"] = "img-001",
+            ["sampleSource"] = "production",
+            ["maskRef"] = "mask-001"
+        };
+        var catalog = BuiltInNodeCatalog.Require("defect.scratch");
+        var node = new NodeDefinition("n8", "defect.scratch", null, null, null);
+
+        var result = DefectContract.PostProcess(node, catalog, new NodeExecutorResult(outputs, summary), 1);
+
+        Assert.Equal("NG", result.Summary["result"]?.ToString());
+        Assert.Equal("scratch-v12", result.Summary["modelVersion"]?.ToString());
+        Assert.Equal(0.78d, Convert.ToDouble(result.Summary["threshold"]), 6);
+        Assert.Equal("tv-12", result.Summary["thresholdVersion"]?.ToString());
+        Assert.Equal("train-v5", result.Summary["trainingSetVersion"]?.ToString());
+        Assert.Equal("img-001", result.Summary["sampleId"]?.ToString());
+        Assert.Equal("production", result.Summary["sampleSource"]?.ToString());
+        Assert.True(Assert.IsType<bool>(result.Summary["hardSample"]));
+        Assert.True(Assert.IsType<bool>(result.Summary["reviewRequired"]));
+
+        var diagnostics = JsonDocument.Parse(result.Outputs["diagnosticsJson"].Require<string>("diagnosticsJson")).RootElement;
+        Assert.Equal("NG", diagnostics.GetProperty("result").GetString());
+        Assert.Equal("scratch-v12", diagnostics.GetProperty("modelVersion").GetString());
+        Assert.Equal("mask-001", diagnostics.GetProperty("evidence").GetProperty("mask").GetString());
+        var bbox = diagnostics.GetProperty("evidence").GetProperty("bbox");
+        Assert.Equal(4, bbox.GetArrayLength());
+        Assert.Equal(120d, bbox[0].GetDouble(), 2);
+        Assert.Equal(80d, bbox[1].GetDouble(), 2);
+        Assert.Equal(50d, bbox[2].GetDouble(), 2);
+        Assert.Equal(20d, bbox[3].GetDouble(), 2);
+    }
+
+    [Fact]
     public void PostProcess_MergesNodeNativeDiagnostics()
     {
         var outputs = new Dictionary<string, VisionValue>

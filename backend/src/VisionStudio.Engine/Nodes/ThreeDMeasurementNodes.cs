@@ -33,6 +33,13 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
         var referenceFormat = node.GetString("referenceFormat", "auto").Trim();
 
         var unit = node.GetString("unit", "mm").Trim();
+        var cameraFrame = node.GetString("cameraFrame", "Camera").Trim();
+        var workpieceFrame = node.GetString("workpieceFrame", "Workpiece").Trim();
+        var robotFrame = node.GetString("robotFrame", "RobotBase").Trim();
+        var calibrationId = node.GetString("calibrationId", "").Trim();
+        var calibrationVersion = node.GetString("calibrationVersion", "").Trim();
+        var cadVersion = node.GetString("cadVersion", "").Trim();
+
         var tolerance = node.GetDouble("tolerance", 0.5);
         var enableRegistration = node.GetBool("enableRegistration", true);
         var registrationMode = node.GetString("registrationMode", "ransacPlusIcp").Trim();
@@ -43,8 +50,13 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
         var minRegQualityScore = Math.Clamp(node.GetDouble("minRegistrationQualityScore", 0.5), 0.0, 1.0);
         var occlusionRadius = Math.Max(1e-6, node.GetDouble("occlusionRadius", 2.0));
         var minDensityRatio = Math.Clamp(node.GetDouble("minDensityRatio", 0.5), 0.0, 1.0);
+        var maxMissingPointRatio = Math.Clamp(node.GetDouble("maxMissingPointRatio", 1.0), 0.0, 1.0);
+        var maxOutlierRatio = Math.Clamp(node.GetDouble("maxOutlierRatio", 1.0), 0.0, 1.0);
         var maxHeatmapPoints = Math.Clamp(node.GetInt("maxHeatmapPoints", 2000), 10, 50000);
         var colorScale = node.GetString("colorScale", "coolwarm").Trim();
+        var heightMapMode = node.GetString("heightMapMode", "cadNormalDeviation").Trim();
+        var heightMapGridResolution = Math.Max(0, node.GetDouble("heightMapGridResolution", 0.0));
+        var heightMapVoidFill = node.GetString("heightMapVoidFill", "none").Trim();
         var randomSeed = node.GetInt("randomSeed", 42);
 
         var sensorNoiseSigma = Math.Max(0, node.GetDouble("sensorNoiseSigma", 0.02));
@@ -54,7 +66,7 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
         var coverageFactor = Math.Max(1.0, node.GetDouble("coverageFactor", 2.0));
 
         if (context.TryGetValue("calibrationJson", out var calVal) && calVal.Value is string calJson && !string.IsNullOrWhiteSpace(calJson))
-            TryExtractCalibrationRms(calJson, ref calTransRms, ref calRotRmsDeg);
+            TryExtractCalibrationMetadata(calJson, ref calTransRms, ref calRotRmsDeg, ref calibrationId, ref calibrationVersion);
 
         var backend = AlgorithmPackageRegistry.Default.RequireBackend<IThreeDAlgorithmBackend>(AlgorithmPackageIds.ThreeD);
         var res = backend.ComparePointCloud3D(new PointCloudCompare3DRequest(
@@ -80,7 +92,18 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
             CalibrationTranslationRms: calTransRms,
             CalibrationRotationRmsDeg: calRotRmsDeg,
             LeverArm: leverArm,
-            CoverageFactor: coverageFactor), cancellationToken);
+            CoverageFactor: coverageFactor,
+            CameraFrame: cameraFrame,
+            WorkpieceFrame: workpieceFrame,
+            RobotFrame: robotFrame,
+            CalibrationId: string.IsNullOrWhiteSpace(calibrationId) ? null : calibrationId,
+            CalibrationVersion: string.IsNullOrWhiteSpace(calibrationVersion) ? null : calibrationVersion,
+            CadVersion: string.IsNullOrWhiteSpace(cadVersion) ? null : cadVersion,
+            MaxMissingPointRatio: maxMissingPointRatio,
+            MaxOutlierRatio: maxOutlierRatio,
+            HeightMapMode: heightMapMode,
+            HeightMapGridResolution: heightMapGridResolution,
+            HeightMapVoidFill: heightMapVoidFill), cancellationToken);
 
         var outputs = new Dictionary<string, VisionValue>
         {
@@ -94,25 +117,48 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
             ["inlierRatio"] = VisionValue.Double(res.RegistrationInlierRatio),
             ["sampleCount"] = VisionValue.Integer(res.SourcePointCount),
             ["inlierCount"] = VisionValue.Integer(res.RegistrationInlierCount),
-            ["outlierCount"] = VisionValue.Integer(res.Found ? res.OutOfToleranceCount : Math.Max(0, res.SourcePointCount - res.RegistrationInlierCount)),
+            ["outlierCount"] = VisionValue.Integer(res.OutlierCount),
+            ["outlierRatio"] = VisionValue.Double(res.OutlierRatio),
+            ["missingPointRatio"] = VisionValue.Double(res.MissingPointRatio),
+            ["validPointRatio"] = VisionValue.Double(res.ValidPointRatio),
+            ["invalidPointCount"] = VisionValue.Integer(res.InvalidPointCount),
+            ["pointCloudQualityScore"] = VisionValue.Double(res.PointCloudQualityScore),
             ["reasonCode"] = VisionValue.String(res.ReasonCode),
             ["algorithmBackend"] = VisionValue.String("managed"),
             ["registrationQualityScore"] = VisionValue.Double(res.RegistrationQualityScore),
             ["registrationRmse"] = VisionValue.Double(res.RegistrationRmse),
+            ["registrationMeanError"] = VisionValue.Double(res.RegistrationMeanError),
+            ["registrationMaxError"] = VisionValue.Double(res.RegistrationMaxError),
             ["registrationInlierRatio"] = VisionValue.Double(res.RegistrationInlierRatio),
             ["registrationConverged"] = VisionValue.Boolean(res.RegistrationConverged),
             ["registrationTransformJson"] = VisionValue.String(JsonSerializer.Serialize(res.RegistrationTransform4x4)),
             ["maxDeviation"] = VisionValue.Double(res.MaxDeviation),
+            ["maxPositiveDeviation"] = VisionValue.Double(res.MaxPositiveDeviation),
+            ["maxNegativeDeviation"] = VisionValue.Double(res.MaxNegativeDeviation),
             ["meanDeviation"] = VisionValue.Double(res.MeanDeviation),
             ["meanAbsDeviation"] = VisionValue.Double(res.MeanAbsDeviation),
+            ["rmsDeviation"] = VisionValue.Double(res.RmsDeviation),
             ["stdDeviation"] = VisionValue.Double(res.StdDeviation),
+            ["medianAbsDeviation"] = VisionValue.Double(res.MedianAbsDeviation),
+            ["p95AbsDeviation"] = VisionValue.Double(res.P95AbsDeviation),
+            ["withinToleranceCount"] = VisionValue.Integer(res.WithinToleranceCount),
+            ["outOfToleranceCount"] = VisionValue.Integer(res.OutOfToleranceCount),
             ["passRate"] = VisionValue.Double(res.PassRate),
             ["densityReportJson"] = VisionValue.String(res.DensityReportJson),
             ["occlusionRegionsJson"] = VisionValue.String(res.OcclusionRegionsJson),
             ["anomalyRegionsJson"] = VisionValue.String(res.AnomalyRegionsJson),
             ["heatmapJson"] = VisionValue.String(res.HeatmapJson),
+            ["heightMapJson"] = VisionValue.String(res.HeightMapJson),
+            ["coordinateSystemJson"] = VisionValue.String(res.CoordinateSystemJson),
             ["uncertaintyReportJson"] = VisionValue.String(res.UncertaintyReportJson)
         };
+
+        if (!string.IsNullOrWhiteSpace(res.CalibrationId))
+            outputs["calibrationId"] = VisionValue.String(res.CalibrationId);
+        if (!string.IsNullOrWhiteSpace(res.CalibrationVersion))
+            outputs["calibrationVersion"] = VisionValue.String(res.CalibrationVersion);
+        if (!string.IsNullOrWhiteSpace(res.CadVersion))
+            outputs["cadVersion"] = VisionValue.String(res.CadVersion);
 
         if (res.Found)
         {
@@ -137,13 +183,41 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
             res.Reason,
             res.SourcePointCount,
             res.ReferencePointCount,
+            res.InvalidPointCount,
+            unit,
+            calibration = new
+            {
+                res.CalibrationId,
+                res.CalibrationVersion
+            },
+            cad = new
+            {
+                res.CadVersion
+            },
+            coordinateSystem = new
+            {
+                cameraFrame,
+                workpieceFrame,
+                robotFrame,
+                unit
+            },
             registration = new
             {
                 res.RegistrationConverged,
                 res.RegistrationIterations,
                 res.RegistrationRmse,
+                res.RegistrationMeanError,
+                res.RegistrationMaxError,
                 res.RegistrationInlierRatio,
                 res.RegistrationQualityScore
+            },
+            pointCloudQuality = new
+            {
+                res.PointCloudQualityScore,
+                res.ValidPointRatio,
+                res.MissingPointRatio,
+                res.OutlierRatio,
+                res.OutlierCount
             },
             density = new
             {
@@ -156,11 +230,24 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
             deviation = new
             {
                 res.MaxDeviation,
+                res.MaxPositiveDeviation,
+                res.MaxNegativeDeviation,
                 res.MeanDeviation,
                 res.MeanAbsDeviation,
+                res.RmsDeviation,
                 res.StdDeviation,
+                res.MedianAbsDeviation,
+                res.P95AbsDeviation,
+                res.WithinToleranceCount,
+                res.OutOfToleranceCount,
                 res.PassRate,
                 res.AnomalyRegionCount
+            },
+            heightMap = new
+            {
+                mode = heightMapMode,
+                gridResolution = heightMapGridResolution,
+                voidFill = heightMapVoidFill
             },
             uncertainty = new
             {
@@ -175,12 +262,21 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
         {
             ["found"] = res.Found,
             ["passed"] = res.Passed,
+            ["unit"] = unit,
             ["failureCategory"] = res.FailureCategory,
             ["reasonCode"] = res.ReasonCode,
             ["reason"] = res.Reason,
+            ["calibrationId"] = res.CalibrationId,
+            ["calibrationVersion"] = res.CalibrationVersion,
+            ["cadVersion"] = res.CadVersion,
+            ["pointCloudQualityScore"] = res.PointCloudQualityScore,
+            ["missingPointRatio"] = res.MissingPointRatio,
+            ["outlierRatio"] = res.OutlierRatio,
             ["maxDeviation"] = res.MaxDeviation,
             ["meanDeviation"] = res.MeanDeviation,
+            ["rmsDeviation"] = res.RmsDeviation,
             ["stdDeviation"] = res.StdDeviation,
+            ["p95AbsDeviation"] = res.P95AbsDeviation,
             ["registrationQualityScore"] = res.RegistrationQualityScore,
             ["registrationRmse"] = res.RegistrationRmse,
             ["registrationInlierRatio"] = res.RegistrationInlierRatio,
@@ -193,7 +289,12 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary));
     }
 
-    private static void TryExtractCalibrationRms(string json, ref double transRms, ref double rotRmsDeg)
+    private static void TryExtractCalibrationMetadata(
+        string json,
+        ref double transRms,
+        ref double rotRmsDeg,
+        ref string calibrationId,
+        ref string calibrationVersion)
     {
         try
         {
@@ -204,6 +305,20 @@ public sealed class PointCloudCompare3DNode : IVisionNodeExecutor
                 transRms = Math.Max(0, trVal);
             if (root.TryGetProperty("rotationRmsDeg", out var rr) && rr.TryGetDouble(out var rrVal) && double.IsFinite(rrVal))
                 rotRmsDeg = Math.Max(0, rrVal);
+            if (string.IsNullOrWhiteSpace(calibrationId))
+            {
+                if (root.TryGetProperty("calibrationId", out var cid) && cid.ValueKind == JsonValueKind.String)
+                    calibrationId = cid.GetString()?.Trim() ?? "";
+                else if (root.TryGetProperty("handEye3DAssetId", out var hid) && hid.ValueKind == JsonValueKind.String)
+                    calibrationId = hid.GetString()?.Trim() ?? "";
+            }
+            if (string.IsNullOrWhiteSpace(calibrationVersion))
+            {
+                if (root.TryGetProperty("calibrationVersion", out var cv))
+                    calibrationVersion = cv.ValueKind == JsonValueKind.String ? (cv.GetString()?.Trim() ?? "") : cv.ToString();
+                else if (root.TryGetProperty("handEye3DAssetVersion", out var hv))
+                    calibrationVersion = hv.ValueKind == JsonValueKind.String ? (hv.GetString()?.Trim() ?? "") : hv.ToString();
+            }
         }
         catch (JsonException)
         {

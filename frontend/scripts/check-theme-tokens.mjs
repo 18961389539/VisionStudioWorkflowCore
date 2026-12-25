@@ -36,6 +36,7 @@ function parseTokens(selector) {
 
 const dark = parseTokens(':root');
 const light = parseTokens("[data-vs-theme='light']");
+const highContrast = parseTokens("[data-vs-theme='high-contrast']");
 
 function channels(hex) {
   const value = hex.replace('#', '');
@@ -78,7 +79,7 @@ const UI_TOKENS = [
   '--vs-canvas-group-orange', '--vs-canvas-group-pink'
 ];
 
-const themes = [['dark', dark], ['light', light]];
+const themes = [['dark', dark], ['light', light], ['high-contrast', highContrast]];
 const failures = [];
 const hints = [];
 
@@ -101,11 +102,13 @@ for (const [theme, tokens] of themes) {
 
 for (const name of [...TEXT_TOKENS, ...UI_TOKENS, '--vs-text-on-color', '--vs-bg-app', '--vs-bg-center', '--vs-bg-card']) {
   if (!light.has(name)) failures.push(`light theme is missing ${name} (would silently fall back to the dark value)`);
+  if (!highContrast.has(name)) failures.push(`high-contrast theme is missing ${name} (would silently fall back to the dark value)`);
 }
 
 const rootBody = blockBody(':root');
 const lightBody = blockBody("[data-vs-theme='light']");
-const withoutTokens = css.replace(rootBody, '').replace(lightBody, '');
+const highContrastBody = blockBody("[data-vs-theme='high-contrast']");
+const withoutTokens = css.replace(rootBody, '').replace(lightBody, '').replace(highContrastBody, '');
 const hardcoded = [...withoutTokens.matchAll(/#[0-9a-fA-F]{3,8}\b|rgba?\(/g)].map((match) => match[0]);
 if (hardcoded.length > 0) {
   failures.push(`hardcoded colors outside theme tokens in styles.css: ${[...new Set(hardcoded)].join(', ')}`);

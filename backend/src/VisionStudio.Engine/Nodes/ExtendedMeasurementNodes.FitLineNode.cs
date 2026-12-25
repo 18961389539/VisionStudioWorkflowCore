@@ -95,22 +95,31 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             && name.Equals($"point{slot}", StringComparison.OrdinalIgnoreCase));
         if (hasPointList && hasIndividualPoints)
             throw new InvalidOperationException("measure.fitLine accepts either the points PointList or point1..point12 inputs, not both.");
+        var defaultPointSource = hasPointList ? "points" : "point1..12";
+        var meta = UnifiedGeometryFitHelper.ResolveMetadata(context, node, defaultPointSource, minInlierCount);
+        var effectiveMinValidPoints = meta.MinValidPoints > 0 ? meta.MinValidPoints : minInlierCount;
+        var effectiveMaxResidualLimit = meta.MaxResidualLimit > 0 ? meta.MaxResidualLimit : maxRms;
+        var effectiveMaxOutlierRatio = meta.MaxOutlierRatio > 0 ? meta.MaxOutlierRatio : maxOutlierRatio;
+
         (int SourceIndex, VisionPoint2D Point)[] pointEntries;
         if (hasPointList)
         {
             var list = pointListValue.Require<IReadOnlyList<VisionPoint2D>>("points");
-            if (list.Count < 2) throw new InvalidOperationException("measure.fitLine points input requires at least 2 points.");
             var entries = new List<(int SourceIndex, VisionPoint2D Point)>(list.Count);
             for (var i = 0; i < list.Count; i++)
             {
                 if ((i & 255) == 0) cancellationToken.ThrowIfCancellationRequested();
                 if (!double.IsFinite(list[i].X) || !double.IsFinite(list[i].Y))
-                    throw new InvalidOperationException("Fit points must have finite coordinates.");
+                    return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                        "line", fitMethod, list.Count, "non-finite-points", true, "non-finite-coordinates", meta));
                 entries.Add((i + 1, list[i]));
             }
             pointEntries = entries.ToArray();
         }
-        else pointEntries = MultiPointFit.ReadEntries(context, cancellationToken);
+        else pointEntries = MultiPointFit.ReadEntries(context, cancellationToken, minimumCount: 0);
+        if (pointEntries.Length < 2)
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "line", fitMethod, pointEntries.Length, "insufficient-points", false, "none", meta));
         var points = pointEntries.Select(entry => entry.Point).ToArray();
         var nearCoincidentStats = AnalyzeNearCoincident(points, nearCoincidentTolerance, cancellationToken);
         var nearCoincidentPairs = nearCoincidentStats.PairCount;
@@ -161,7 +170,8 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             fitWeights = inputWeights;
         }
         if (fitPoints.Length < 2)
-            throw new InvalidOperationException("measure.fitLine has fewer than two distinct points after deduplication.");
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "line", fitMethod, points.Length, "coincident-points", true, "fewer-than-two-distinct-points", meta));
 
         // 阈值解析：新参数 seedInlierThreshold 优先；旧参数 seedInlierThresholdPx 继续兼容；
         // 都未设置时从点坐标噪声自动估计（单位无关），完全共线时回退旧的 2 默认值。
@@ -249,18 +259,27 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
         }
         else
         {
-            fitResult = LineFittingMethods.Fit(fitPoints, new LineFittingMethods.Options(
-                fitMethod, seedThreshold, fitWeights, maxIterations, ransacConfidence, randomSeed), cancellationToken);
+            if (!LineFittingMethods.TryFit(fitPoints, new LineFittingMethods.Options(
+                fitMethod, seedThreshold, fitWeights, maxIterations, ransacConfidence, randomSeed),
+                out var triedResult, out var lineFailureReason, out var lineDegenerate, cancellationToken))
+            {
+                return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                    "line", fitMethod, points.Length, lineFailureReason, lineDegenerate,
+                    lineDegenerate ? lineFailureReason : "none", meta));
+            }
+            fitResult = triedResult!;
         }
         var line = fitResult.Line;
-        if (!double.IsFinite(fitResult.RmsError) || !double.IsFinite(fitResult.MaxError)) throw new InvalidOperationException("measure.fitLine produced non-finite residuals.");
+        if (!double.IsFinite(fitResult.RmsError) || !double.IsFinite(fitResult.MaxError))
+            return ValueTask.FromResult(UnifiedGeometryFitHelper.BuildFailureResult(
+                "line", fitMethod, points.Length, "non-finite-result", true, "non-finite-residuals", meta));
         var allPointRms = MultiPointFit.AllPointRms(fitPoints, line, cancellationToken);
 
         var outliers = fitPoints.Length - fitResult.InlierCount;
         var inlierRatio = fitPoints.Length == 0 ? 0 : (double)fitResult.InlierCount / fitPoints.Length;
         var outlierRatio = fitPoints.Length == 0 ? 0 : (double)outliers / fitPoints.Length;
-        var (found, reason, gatesEnabled) = MultiPointFit.EvaluateGates(fitResult.RmsError, fitResult.InlierCount, fitPoints.Length, maxRms, minInlierCount, minInlierRatio);
-        var geometryGatesEnabled = minSpan > 0 || maxError > 0 || maxOutlierRatio > 0 || minDirectionConfidence > 0 || maxConditionNumber > 0
+        var (found, reason, gatesEnabled) = MultiPointFit.EvaluateGates(fitResult.RmsError, fitResult.InlierCount, fitPoints.Length, effectiveMaxResidualLimit, effectiveMinValidPoints, minInlierRatio);
+        var geometryGatesEnabled = minSpan > 0 || maxError > 0 || effectiveMaxOutlierRatio > 0 || minDirectionConfidence > 0 || maxConditionNumber > 0
             || expectedAngleDeg.HasValue && angleToleranceDeg > 0;
         if (found && multiLineSelection is { ExpectedAngleMatched: false })
         {
@@ -269,7 +288,7 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
         else if (found)
         {
             if (maxError > 0 && fitResult.MaxError > maxError + 1e-12) { found = false; reason = "max-error-exceeded"; }
-            else if (maxOutlierRatio > 0 && outlierRatio > maxOutlierRatio + 1e-12) { found = false; reason = "outlier-ratio-exceeded"; }
+            else if (effectiveMaxOutlierRatio > 0 && outlierRatio > effectiveMaxOutlierRatio + 1e-12) { found = false; reason = "outlier-ratio-exceeded"; }
             else if (minSpan > 0 && fitResult.SupportSpan < minSpan - 1e-9) { found = false; reason = "span-insufficient"; }
             else if (maxConditionNumber > 0 && fitResult.ConditionNumber > maxConditionNumber) { found = false; reason = "condition-number-exceeded"; }
             else if (minDirectionConfidence > 0 && fitResult.Confidence < minDirectionConfidence - 1e-12) { found = false; reason = "direction-confidence-insufficient"; }
@@ -469,7 +488,7 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             }
         }
 
-        return ValueTask.FromResult(new NodeExecutorResult(new Dictionary<string, VisionValue>
+        var outputs = new Dictionary<string, VisionValue>
         {
             ["line"] = VisionValue.Line(line), ["length"] = VisionValue.Double(line.Length), ["angle"] = VisionValue.Double(line.AngleDeg),
             ["angleMod180"] = VisionValue.Double(angleMod180), ["directionSign"] = VisionValue.Integer(directionSign), ["polarityKnown"] = VisionValue.Boolean(true),
@@ -539,7 +558,8 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             ["residualNoiseSigma"] = VisionValue.Double(morphology.NoiseSigma),
             ["residualAnalysisJson"] = VisionValue.String(morphology.Json),
             ["evaluationState"] = VisionValue.String(evaluationState), ["diagnostics"] = VisionValue.String(diag)
-        }, new Dictionary<string, object?>
+        };
+        var summary = new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
         {
             ["pointCount"] = points.Length, ["length"] = line.Length, ["angleDeg"] = line.AngleDeg,
             ["angleMod180"] = Math.Round(angleMod180, 6), ["directionSign"] = directionSign,
@@ -574,7 +594,45 @@ public sealed partial class FitLineNode : IVisionNodeExecutor
             ["residualPatternConfidence"] = morphology.Confidence, ["residualBimodality"] = morphology.Bimodality,
             ["residualCurvatureR2"] = morphology.CurvatureR2,
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState, ["diagnostics"] = diag
-        }, overlays));
+        };
+
+        var unified = new UnifiedGeometryFitResult(
+            GeometryType: "line",
+            Found: found,
+            Center: new UnifiedGeometryPoint(0.5 * (line.Start.X + line.End.X), 0.5 * (line.Start.Y + line.End.Y)),
+            Radius: null,
+            SemiMajor: null,
+            SemiMinor: null,
+            Angle: line.AngleDeg,
+            Length: line.Length,
+            StartPoint: new UnifiedGeometryPoint(line.Start.X, line.Start.Y),
+            EndPoint: new UnifiedGeometryPoint(line.End.X, line.End.Y),
+            Residual: fitResult.RmsError,
+            MaxResidual: fitResult.MaxError,
+            InlierRatio: inlierRatio,
+            OutlierRatio: outlierRatio,
+            Confidence: fitResult.Confidence,
+            Uncertainty: new UnifiedGeometryUncertainty(
+                fitResult.PositionStdDev,
+                fitResult.PositionStdDev,
+                Angle: fitResult.AngleStdDevDeg,
+                Offset: fitResult.LineOffsetStdDev),
+            PointCount: points.Length,
+            InlierCount: fitResult.InlierCount,
+            OutlierCount: outliers,
+            MinValidPoints: effectiveMinValidPoints,
+            MaxResidualLimit: effectiveMaxResidualLimit,
+            FitMethod: fitResult.Method,
+            IsDegenerate: false,
+            DegenerateReason: "none",
+            FailureReason: found ? "none" : reason,
+            CoordinateSystem: meta.CoordinateSystem,
+            CalibrationVersion: meta.CalibrationVersion,
+            PointSource: meta.PointSource,
+            RoiCropped: meta.RoiCropped);
+        UnifiedGeometryFitHelper.ApplyToOutputsAndSummary(outputs, summary, unified);
+
+        return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
     }
 
     /// <summary>

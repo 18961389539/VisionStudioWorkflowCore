@@ -38,6 +38,9 @@ internal sealed class DefectThresholdAuditConfiguration : IEntityTypeConfigurati
         b.Property(x => x.AfterJson).HasColumnName("after_json");
         b.Property(x => x.Actor).HasColumnName("actor");
         b.Property(x => x.Timestamp).HasColumnName("timestamp");
+        b.Property(x => x.ApprovalId).HasColumnName("approval_id");
+        b.Property(x => x.ApprovedBy).HasColumnName("approved_by");
+        b.Property(x => x.ApprovalReason).HasColumnName("approval_reason");
 
         b.HasOne<DefectThresholdVersionEntity>()
             .WithMany()
@@ -64,11 +67,19 @@ internal sealed class DefectReviewItemConfiguration : IEntityTypeConfiguration<D
         b.Property(x => x.Confidence).HasColumnName("confidence");
         b.Property(x => x.PredictedLabel).HasColumnName("predicted_label");
         b.Property(x => x.ReviewStatus).HasColumnName("review_status").HasDefaultValue("Pending");
+        b.Property(x => x.ReviewResult).HasColumnName("review_result");
         b.Property(x => x.Reviewer).HasColumnName("reviewer");
         b.Property(x => x.ReviewedAt).HasColumnName("reviewed_at");
         b.Property(x => x.FedBackToDataset).HasColumnName("fed_back_to_dataset").HasConversion<int>().HasDefaultValue(false);
         b.Property(x => x.Note).HasColumnName("note");
         b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.SampleSource).HasColumnName("sample_source");
+        b.Property(x => x.ModelVersion).HasColumnName("model_version");
+        b.Property(x => x.ThresholdVersion).HasColumnName("threshold_version");
+        b.Property(x => x.TrainingSetVersion).HasColumnName("training_set_version");
+        b.Property(x => x.DefectType).HasColumnName("defect_type");
+        b.Property(x => x.HardSample).HasColumnName("hard_sample").HasConversion<int>().HasDefaultValue(false);
+        b.Property(x => x.EvidenceJson).HasColumnName("evidence_json");
 
         b.HasIndex(x => new { x.ReviewStatus, x.CreatedAt }).HasDatabaseName("ix_defect_review_items_status").IsDescending(false, true);
         b.HasIndex(x => x.DatasetName).HasDatabaseName("ix_defect_review_items_dataset");
@@ -116,6 +127,9 @@ internal sealed class OnnxModelVersionConfiguration : IEntityTypeConfiguration<O
         b.Property(x => x.Author).HasColumnName("author");
         b.Property(x => x.Note).HasColumnName("note");
         b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.TrainingSetVersion).HasColumnName("training_set_version");
+        b.Property(x => x.SampleSource).HasColumnName("sample_source");
+        b.Property(x => x.PromotionStatus).HasColumnName("promotion_status").HasDefaultValue("Candidate");
 
         b.HasIndex(x => new { x.PackageId, x.CreatedAt }).HasDatabaseName("ix_onnx_model_versions_package").IsDescending(false, true);
         b.HasIndex(x => new { x.ModelName, x.IsActive }).HasDatabaseName("ix_onnx_model_versions_active");
@@ -143,5 +157,37 @@ internal sealed class OnnxShadowComparisonConfiguration : IEntityTypeConfigurati
 
         b.HasIndex(x => new { x.PrimaryModelId, x.CreatedAt }).HasDatabaseName("ix_onnx_shadow_comparisons_primary").IsDescending(false, true);
         b.HasIndex(x => new { x.Agreed, x.CreatedAt }).HasDatabaseName("ix_onnx_shadow_comparisons_agreed").IsDescending(false, true);
+    }
+}
+
+internal sealed class DefectModelComparisonReportConfiguration : IEntityTypeConfiguration<DefectModelComparisonReportEntity>
+{
+    public void Configure(EntityTypeBuilder<DefectModelComparisonReportEntity> b)
+    {
+        b.ToTable("defect_model_comparison_reports");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Id).HasColumnName("id");
+        b.Property(x => x.ModelName).HasColumnName("model_name");
+        b.Property(x => x.BaselineModelId).HasColumnName("baseline_model_id");
+        b.Property(x => x.BaselineVersion).HasColumnName("baseline_version");
+        b.Property(x => x.CandidateModelId).HasColumnName("candidate_model_id");
+        b.Property(x => x.CandidateVersion).HasColumnName("candidate_version");
+        b.Property(x => x.BaselineFalsePositiveRate).HasColumnName("baseline_fpr");
+        b.Property(x => x.CandidateFalsePositiveRate).HasColumnName("candidate_fpr");
+        b.Property(x => x.BaselineFalseNegativeRate).HasColumnName("baseline_fnr");
+        b.Property(x => x.CandidateFalseNegativeRate).HasColumnName("candidate_fnr");
+        b.Property(x => x.BaselineAccuracy).HasColumnName("baseline_accuracy");
+        b.Property(x => x.CandidateAccuracy).HasColumnName("candidate_accuracy");
+        b.Property(x => x.BaselineLatencyMs).HasColumnName("baseline_latency_ms");
+        b.Property(x => x.CandidateLatencyMs).HasColumnName("candidate_latency_ms");
+        b.Property(x => x.PsiDrift).HasColumnName("psi_drift");
+        b.Property(x => x.Passed).HasColumnName("passed").HasConversion<int>();
+        b.Property(x => x.Summary).HasColumnName("summary");
+        b.Property(x => x.ReportJson).HasColumnName("report_json");
+        b.Property(x => x.GeneratedBy).HasColumnName("generated_by");
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+
+        b.HasIndex(x => new { x.CandidateModelId, x.CreatedAt }).HasDatabaseName("ix_defect_model_comparison_candidate").IsDescending(false, true);
+        b.HasIndex(x => new { x.ModelName, x.CreatedAt }).HasDatabaseName("ix_defect_model_comparison_model").IsDescending(false, true);
     }
 }

@@ -81,9 +81,14 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
         var weightSource = node.GetString("weightSource", "").Trim();
         var showOverlays = node.GetBool("showPointOverlays", true);
 
+        var meta = UnifiedGeometryFitHelper.ResolveMetadata(context, node, "contours", minInlierCount);
+        var effectiveMaxRms = maxRms > 0 ? maxRms : meta.MaxResidualLimit;
+        var effectiveMinValidPoints = meta.MinValidPoints > 0 ? meta.MinValidPoints : minInlierCount;
+        var effectiveMaxOutlierRatio = meta.MaxOutlierRatio;
+
         var weights = string.IsNullOrEmpty(weightSource) ? null : ReadWeights(contour, weightSource);
         var options = new EllipseFitOptions(fitMethod, loss, iterations, ransacIterations, outlierThreshold,
-            minInlierCount, minInlierRatio, nearCircleMinorRatio, minPointSpan, weights);
+            effectiveMinValidPoints, minInlierRatio, nearCircleMinorRatio, minPointSpan, weights);
         var fit = EllipseFitAlgorithms.Fit(contour.Points, options, cancellationToken);
         var geometry = fit.Geometry ?? new EllipseGeometry(0, 0, 0, 0, 0);
         var width = geometry.SemiMajor * 2;
@@ -101,7 +106,12 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
         var angleConvention = "image-y-down; angleDeg measured from +X toward +Y (clockwise on screen) along the major axis, normalized to [0,180)";
         var angleDirection = "cw-positive-on-screen";
         var minorMajorRatio = width > 1e-12 ? height / width : 0d;
-        var rmsPassed = maxRms <= 0 || rmsError <= maxRms;
+        var rmsPassed = effectiveMaxRms <= 0 || rmsError <= effectiveMaxRms;
+        var totalPts = contour.Points.Count;
+        var inlierRatioVal = fit.Fitted && totalPts > 0 ? (double)fit.InlierMask.Count(x => x) / totalPts : 0d;
+        var outlierRatioVal = totalPts > 0 ? 1d - inlierRatioVal : 0d;
+        var outlierRatioPassed = effectiveMaxOutlierRatio <= 0 || outlierRatioVal <= effectiveMaxOutlierRatio + 1e-12;
+        var minValidPassed = effectiveMinValidPoints <= 0 || !fit.Fitted || fit.InlierMask.Count(x => x) >= effectiveMinValidPoints;
         var radialPassed = maxRadial <= 0 || maxRadialError <= maxRadial;
         var coveragePassed = minCoverage <= 0 || arc.CoverageDeg + 1e-9 >= minCoverage;
         var gapPassed = maxGap <= 0 || arc.MaxAngularGapDeg <= maxGap + 1e-9;
@@ -127,14 +137,16 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             : estimatedTiltDeg < 55 ? "moderate" : "strong";
         var perspectiveDistortionSuspected = fit.Fitted && !fit.IsNearCircle && estimatedTiltDeg >= 15;
         var tiltAnglePassed = maxEstimatedTiltDeg <= 0 || !fit.Fitted || estimatedTiltDeg <= maxEstimatedTiltDeg + 1e-9;
-        var gatesEnabled = maxRms > 0 || maxRadial > 0 || minCoverage > 0 || maxGap > 0 || minMajorAxis > 0 ||
+        var gatesEnabled = effectiveMaxRms > 0 || maxRadial > 0 || minCoverage > 0 || maxGap > 0 || minMajorAxis > 0 ||
                            minMinorAxis > 0 || minAxisRatio > 0 || maxAxisRatio > 0 ||
-                           degenerateExceeded || maxEstimatedTiltDeg > 0;
+                           degenerateExceeded || maxEstimatedTiltDeg > 0 || effectiveMaxOutlierRatio > 0 || meta.MinValidPoints > 0;
         var gateFound = rmsPassed && radialPassed && coveragePassed && gapPassed && majorPassed && minorPassed &&
-                        axisRatioPassed && !degenerateExceeded && tiltAnglePassed;
+                        axisRatioPassed && !degenerateExceeded && tiltAnglePassed && outlierRatioPassed && minValidPassed;
         var found = fit.Fitted && gateFound;
         var reason = !fit.Fitted ? fit.Reason
             : degenerateExceeded ? "degenerate-ellipse"
+            : !minValidPassed ? "insufficient-inliers"
+            : !outlierRatioPassed ? "outlier-ratio-exceeded"
             : !rmsPassed ? "rms-exceeded"
             : !radialPassed ? "radial-error-exceeded"
             : !coveragePassed ? "insufficient-coverage"
@@ -343,6 +355,45 @@ public sealed class FitEllipseNode : IVisionNodeExecutor
             ["found"] = found, ["reason"] = reason, ["evaluationState"] = evaluationState,
             ["pointCount"] = contour.Points.Count, ["diagnostics"] = diag
         };
+        var unified = new UnifiedGeometryFitResult(
+            GeometryType: "ellipse",
+            Found: found,
+            Center: fit.Fitted ? new UnifiedGeometryPoint(geometry.CenterX, geometry.CenterY) : null,
+            Radius: null,
+            SemiMajor: fit.Fitted ? geometry.SemiMajor : null,
+            SemiMinor: fit.Fitted ? geometry.SemiMinor : null,
+            Angle: fit.Fitted ? angle : null,
+            Length: null,
+            StartPoint: null,
+            EndPoint: null,
+            Residual: rmsError,
+            MaxResidual: maxRadialError,
+            InlierRatio: inlierRatioVal,
+            OutlierRatio: outlierRatioVal,
+            Confidence: fit.Fitted ? uncertainty.Confidence : 0d,
+            Uncertainty: fit.Fitted
+                ? new UnifiedGeometryUncertainty(
+                    uncertainty.CenterStdDevX,
+                    uncertainty.CenterStdDevY,
+                    SemiMajor: uncertainty.MajorAxisStdDev * 0.5,
+                    SemiMinor: uncertainty.MinorAxisStdDev * 0.5,
+                    Angle: uncertainty.AngleStdDev)
+                : null,
+            PointCount: totalPts,
+            InlierCount: inlierIndices.Length,
+            OutlierCount: outlierIndices.Length,
+            MinValidPoints: effectiveMinValidPoints,
+            MaxResidualLimit: effectiveMaxRms,
+            FitMethod: fit.MethodUsed,
+            IsDegenerate: isDegenerate,
+            DegenerateReason: degenerateReason,
+            FailureReason: found ? "none" : reason,
+            CoordinateSystem: meta.CoordinateSystem,
+            CalibrationVersion: meta.CalibrationVersion,
+            PointSource: meta.PointSource,
+            RoiCropped: meta.RoiCropped);
+        UnifiedGeometryFitHelper.ApplyToOutputsAndSummary(outputs, summary, unified);
+
         return ValueTask.FromResult(new NodeExecutorResult(outputs, summary, overlays));
     }
 

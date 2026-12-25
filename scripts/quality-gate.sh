@@ -154,6 +154,7 @@ if [[ "$RUN_BACKEND" -eq 1 ]]; then
   rm -rf "$BACKEND_COVERAGE"
   mkdir -p "$BACKEND_COVERAGE"
 
+  node "$ROOT/scripts/sync-version.mjs" --check
   python3 "$ROOT/scripts/static-audit.py"
   python3 "$ROOT/scripts/sync-route-inventory.py" --check
   python3 "$ROOT/scripts/sync-node-metadata.py" --check
@@ -179,6 +180,7 @@ if [[ "$RUN_BACKEND" -eq 1 ]]; then
     cd "$ROOT/backend"
     dotnet restore VisionStudio.slnx
     dotnet run --project src/VisionStudio.CatalogExporter/VisionStudio.CatalogExporter.csproj --no-restore -- --check "$ROOT/frontend/src/generated/catalog.generated.json"
+    dotnet run --project src/VisionStudio.RouteExporter/VisionStudio.RouteExporter.csproj --no-restore -- --check "$ROOT"
     # TRX（2026-12-18）：跨平台结果差异报告（scripts/compare-test-results.py）按用例对账
     # Windows 与 Linux 的测试结果。不指定 LogFileName，每个测试程序集自动生成唯一文件名，
     # 落在 backend-coverage 目录里随 artifacts/test-results 上传；check-coverage 只认

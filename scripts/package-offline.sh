@@ -30,8 +30,11 @@ while [[ $# -gt 0 ]]; do
 done
 
 mkdir -p "$OUTPUT_DIR"
-VERSION="$(sed -n 's/.*<Version>\(.*\)<\/Version>.*/\1/p' "$ROOT/backend/src/VisionStudio.Api/VisionStudio.Api.csproj" | head -n 1 | tr -d '[:space:]')"
-VERSION="${VERSION:-0.63.0}"
+VERSION="$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"].strip())' "$ROOT/version.json" 2>/dev/null || node -e 'console.log(JSON.parse(require("fs").readFileSync(process.argv[1],"utf8")).version.trim())' "$ROOT/version.json")"
+if [[ -z "$VERSION" ]]; then
+  echo "Failed to read version from $ROOT/version.json" >&2
+  exit 1
+fi
 BUNDLE_NAME="VisionStudio-${VERSION}-${RUNTIME}-offline"
 BUNDLE_DIR="$OUTPUT_DIR/$BUNDLE_NAME"
 rm -rf "$BUNDLE_DIR"

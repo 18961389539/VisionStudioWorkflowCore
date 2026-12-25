@@ -94,6 +94,23 @@ class AuditContext:
             files = matches
         return "\n".join(p.read_text(encoding="utf-8") for p in files)
 
+    def api_endpoint_files(self) -> list[pathlib.Path]:
+        """收集传统 Endpoints/*.cs 与重构后的 Modules/**/*Endpoints.cs。"""
+        api_root = self.root / "backend/src/VisionStudio.Api"
+        files: list[pathlib.Path] = []
+        seen: set[pathlib.Path] = set()
+        for p in sorted((api_root / "Endpoints").glob("*.cs")):
+            if p not in seen:
+                seen.add(p)
+                files.append(p)
+        modules_root = api_root / "Modules"
+        if modules_root.is_dir():
+            for p in sorted(modules_root.rglob("*Endpoints.cs")):
+                if p not in seen and not any(part in ("bin", "obj") for part in p.parts):
+                    seen.add(p)
+                    files.append(p)
+        return files
+
     def doc_present(self, rel: str) -> bool:
         if (self.root / rel).is_file():
             return True

@@ -11,10 +11,13 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     host_bootstrap = ctx.read_safe("backend/src/VisionStudio.Api/Hosting/BootstrapHostedServices.cs")
     api_source_files = list((ctx.root / "backend/src/VisionStudio.Api").rglob("*.cs"))
     api_sources = "\n".join(p.read_text(encoding="utf-8") for p in api_source_files)
-    endpoint_sources = "\n".join(
-        p.read_text(encoding="utf-8")
-        for p in (ctx.root / "backend/src/VisionStudio.Api/Endpoints").glob("*.cs")
-    )
+    endpoint_files = ctx.api_endpoint_files()
+    endpoint_sources = "\n".join(p.read_text(encoding="utf-8") for p in endpoint_files)
+    for p in endpoint_files:
+        if "Modules" in p.parts and p.name.endswith("Endpoints.cs"):
+            ep_text = p.read_text(encoding="utf-8")
+            if "IVisionStudioDbFactory" in ep_text or "using Microsoft.EntityFrameworkCore" in ep_text:
+                ctx.fail(f"Module endpoint must not access DB directly: {p.relative_to(ctx.root)}")
 
     api_csproj = ctx.read_safe("backend/src/VisionStudio.Api/VisionStudio.Api.csproj")
     packages_props = ctx.read_safe("backend/Directory.Packages.props")
@@ -22,19 +25,22 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
         ctx.fail("OpenAPI package missing from API csproj")
     if "Microsoft.Data.Sqlite" not in api_csproj:
         ctx.fail("Microsoft.Data.Sqlite missing from API csproj")
-    if "Microsoft.Data.Sqlite" not in packages_props or "10.0.12" not in packages_props:
-        ctx.fail("Microsoft.Data.Sqlite 10.0.12 missing from Directory.Packages.props")
+    if not re.search(r'Include="Microsoft\.Data\.Sqlite"\s+Version="10\.0\.\d+"', packages_props):
+        ctx.fail("Microsoft.Data.Sqlite 10.0.x missing from Directory.Packages.props")
     if "services.AddOpenApi(" not in host_registration or "app.MapOpenApi()" not in program:
         ctx.fail("OpenAPI service/endpoint not wired")
     if "AddSchemaTransformer<JsonElementSchemaTransformer>" not in host_registration:
         ctx.fail("JsonElement OpenAPI schema transformer not registered")
     if "AddDocumentTransformer<StructSchemaRequiredDocumentTransformer>" not in host_registration:
         ctx.fail("Struct schema required document transformer not registered")
-    if "V0.63" not in endpoint_sources:
-        ctx.fail("API health version not V0.63")
+    root_version = json.loads(ctx.read_safe("version.json"))["version"]
+    ver_parts = root_version.split("-")[0].split(".")
+    major_minor_tag = f"v{ver_parts[0]}.{ver_parts[1]}"
+    if "FormatMajorMinorTag(StorageBackupService.VisionStudioVersion())" not in endpoint_sources:
+        ctx.fail("API health mvp version does not derive from StorageBackupService.VisionStudioVersion()")
     api_smoke = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/ApiSmokeTests.cs")
-    if "v0.63" not in api_smoke.lower():
-        ctx.fail("API smoke test does not assert V0.63 health surface")
+    if major_minor_tag not in api_smoke.lower():
+        ctx.fail(f"API smoke test does not assert {major_minor_tag} health surface")
     if "RuntimeOnlyPolicy.IsMutationAllowed" not in api_sources:
         ctx.fail("Runtime-only explicit mutation allowlist is missing")
 
@@ -86,8 +92,8 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     ctx.ok("V0.22 Abstractions-only plugin boundary + factory/lifetime/concurrency semantics present")
 
     contract = json.loads(ctx.read_safe("contracts/api-required-endpoints.json"))
-    if contract.get("version") != "v0.63":
-        ctx.fail(f"API contract version is not v0.63: {contract.get('version')}")
+    if contract.get("version") != major_minor_tag:
+        ctx.fail(f"API contract version is not {major_minor_tag}: {contract.get('version')}")
     endpoint_sources_normalized = re.sub(r"\{([A-Za-z0-9_]+):[A-Za-z0-9_]+\}", r"{\1}", endpoint_sources)
     seen_contract = set()
     for item in contract.get("required", []):
@@ -103,21 +109,22 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     ctx.ok(f"API contract endpoints: {len(seen_contract)}")
 
     grouped_routes: list[tuple[str, str]] = []
-    for p in (ctx.root / "backend/src/VisionStudio.Api/Endpoints").glob("*.cs"):
+    for p in endpoint_files:
         source = p.read_text(encoding="utf-8")
-        groups = re.findall(r'\.MapGroup\("([^"]+)"\)', source)
-        prefix = groups[0] if groups else ""
-        for method, path in re.findall(r'\.Map(Get|Post|Put|Delete|Patch)\("([^"]+)"', source):
-            full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
-            grouped_routes.append((method.lower(), full_path))
+        for chunk in re.split(r'(?=\bpublic\s+static\s+(?:IEndpointRouteBuilder|void)\s+Map)', source):
+            group_prefixes = dict(re.findall(r'var\s+([A-Za-z_][A-Za-z0-9_]*)\s*=\s*[^;\n]*?\.MapGroup\("([^"]+)"\)', chunk))
+            for receiver, method, path in re.findall(r'([A-Za-z_][A-Za-z0-9_]*)\.Map(Get|Post|Put|Delete|Patch)\("([^"]*)"', chunk):
+                prefix = group_prefixes.get(receiver, "")
+                full_path = f"{prefix.rstrip('/')}/{path.lstrip('/')}" if prefix else path
+                grouped_routes.append((method.lower(), full_path))
     if len(grouped_routes) != len(set(grouped_routes)):
         duplicates = sorted({x for x in grouped_routes if grouped_routes.count(x) > 1})
         ctx.fail(f"Duplicate endpoint mappings: {duplicates}")
     actual_routes = set(grouped_routes)
 
     inventory = json.loads(ctx.read_safe("contracts/api-route-inventory.json"))
-    if inventory.get("version") != "v0.63":
-        ctx.fail(f"API route inventory version is not v0.63: {inventory.get('version')}")
+    if inventory.get("version") != major_minor_tag:
+        ctx.fail(f"API route inventory version is not {major_minor_tag}: {inventory.get('version')}")
     expected_routes = {
         (item.get("method", "").lower(), item.get("path", ""))
         for item in inventory.get("routes", [])
@@ -130,8 +137,11 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
             parts.append("missing=" + ", ".join(f"{m.upper()} {p}" for m, p in missing))
         if added:
             parts.append("added=" + ", ".join(f"{m.upper()} {p}" for m, p in added))
-        ctx.fail(f"Full route inventory drift detected: {'; '.join(parts)}")
-    required_meta_keys = ("authPolicy", "runtimeOnlyAllowed", "idempotent", "offlineAllowed")
+        ctx.fail(
+            f"Full route inventory drift detected: {'; '.join(parts)}. "
+            "Run: dotnet run --project backend/src/VisionStudio.RouteExporter/VisionStudio.RouteExporter.csproj -- --write"
+        )
+    required_meta_keys = ("module", "authPolicy", "runtimeOnlyAllowed", "idempotent", "offlineAllowed", "requiresAudit", "requiresApproval")
     missing_meta = [
         f"{item.get('method', '').upper()} {item.get('path', '')}"
         for item in inventory.get("routes", [])
@@ -176,7 +186,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     security_store = ctx.read_safe("backend/src/VisionStudio.Api/Security/SecurityStore.cs")
     auth_handler = ctx.read_safe("backend/src/VisionStudio.Api/Security/VisionStudioAuthenticationHandler.cs")
     audit_source = ctx.read_safe("backend/src/VisionStudio.Api/Security/Audit.cs")
-    security_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/SecurityEndpoints.cs")
+    security_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Security/SecurityEndpoints.cs")
     security_capabilities = ctx.read_safe("backend/src/VisionStudio.Api/Security/SecurityCapabilities.cs")
     ctx.read_safe("frontend/src/services/security.tsx")
     for token in ["SetFallbackPolicy", "AddAuthentication", "AddRateLimiter", "RateLimitPartition.GetFixedWindowLimiter"]:
@@ -312,8 +322,16 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
 
     trace_store_dependency = ctx.read_family("backend/src/VisionStudio.Api/Trace/Trace*.cs")
     dependency_source = ctx.read_family("backend/src/VisionStudio.Api/RuntimeDependencies*.cs")
-    job_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/JobEndpoints.cs")
-    trace_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/TraceEndpoints.cs")
+    job_endpoints = (
+        ctx.read_safe("backend/src/VisionStudio.Api/Modules/Production/ProductionEndpoints.cs")
+        + "\n"
+        + ctx.read_safe("backend/src/VisionStudio.Api/Modules/Production/ProductionApplicationService.cs")
+    )
+    trace_endpoints = (
+        ctx.read_safe("backend/src/VisionStudio.Api/Modules/Traceability/TraceabilityEndpoints.cs")
+        + "\n"
+        + ctx.read_safe("backend/src/VisionStudio.Api/Modules/Storage/StorageEndpoints.cs")
+    )
     production_source = ctx.read_family("backend/src/VisionStudio.Api/Production/ProductionRuntime*.cs")
     job_store_source = ctx.read_safe("backend/src/VisionStudio.Api/Operations/JobStore.cs")
     for token in ["RuntimeDependencyManifest", "EngineRuntimeDependency", "PluginRuntimeDependency", "CameraRuntimeDependency", "DeviceRuntimeDependency", "RobotRuntimeDependency", "CalibrationRuntimeDependency", "ManifestHash", "CaptureAsync", "ValidateAsync", "ValidateOrThrowAsync"]:
@@ -343,9 +361,8 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     if "AddSingleton<RuntimeDependencyManifestService>()" not in host_registration:
         ctx.fail("RuntimeDependencyManifestService is not registered")
     for rel in [
-        "backend/src/VisionStudio.Api/Endpoints/CameraEndpoints.cs",
-        "backend/src/VisionStudio.Api/Endpoints/DeviceEndpoints.cs",
-        "backend/src/VisionStudio.Api/Endpoints/RobotEndpoints.cs",
+        "backend/src/VisionStudio.Api/Modules/Camera/CameraApplicationService.cs",
+        "backend/src/VisionStudio.Api/Modules/Device/DeviceApplicationService.cs",
     ]:
         if "EnsureDependencyMutationAllowed" not in ctx.read_safe(rel):
             ctx.fail(f"Production dependency mutation guard missing from {rel}")
@@ -379,7 +396,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     for token in ["ForbiddenDirective", "ForbiddenApiWalker", "MaxCachedScripts"]:
         if token not in script_runner:
             ctx.fail(f"C# script sandbox guard missing: {token}")
-    script_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/ScriptEndpoints.cs")
+    script_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Modules/Workflow/WorkflowEndpoints.cs")
     if script_endpoints.count("RequireEngineer") < 3:
         ctx.fail("Script editor endpoints must remain engineer-only")
     ctx.ok("Node maturity gate enforced on publish + recorded in audit (rollback exempt)")

@@ -67,10 +67,24 @@ public static class SubpixelEdgeRefinement
         public const string NoEdgeFound = "no_edge_found";
         public const string LowContrast = "low_contrast";
         public const string OverexposedGlare = "overexposed_glare";
+        public const string UnderexposedDark = "underexposed_dark";
+        public const string ExposureAnomaly = "exposure_anomaly";
         public const string BlurExcessive = "blur_excessive";
         public const string InsufficientValidCalipers = "insufficient_valid_calipers";
         public const string FitOutlierExceeded = "fit_outlier_exceeded";
     }
+
+    public sealed record LocalExposureResult(
+        bool HasOverexposure,
+        bool HasUnderexposure,
+        bool HasExposureAnomaly,
+        bool SevereExposureAnomaly,
+        double OverexposedRatio,
+        double UnderexposedRatio,
+        double DynamicRange,
+        double MeanIntensity,
+        bool[] AnomalyMask,
+        string AnomalyReason);
 
     public sealed record GlareAnalysisResult(
         double[] SuppressedProfile,
@@ -190,6 +204,102 @@ public static class SubpixelEdgeRefinement
             if (glareMask[i]) return true;
         }
         return false;
+    }
+
+    /// <summary>
+    /// Detects local exposure anomalies on a 1D profile: overexposure saturation,
+    /// underexposure dark clipping, and collapsed local dynamic range.
+    /// </summary>
+    public static LocalExposureResult AnalyzeLocalExposure(
+        double[] profile,
+        double overexposureThreshold = 252.0,
+        double underexposureThreshold = 3.0,
+        double minDynamicRange = 12.0)
+    {
+        ArgumentNullException.ThrowIfNull(profile);
+        var n = profile.Length;
+        var mask = new bool[n];
+        if (n == 0)
+            return new LocalExposureResult(false, false, false, false, 0, 0, 0, 0, mask, "empty-profile");
+
+        var finiteCount = 0;
+        var overCount = 0;
+        var underCount = 0;
+        var sum = 0d;
+        var min = double.PositiveInfinity;
+        var max = double.NegativeInfinity;
+
+        for (var i = 0; i < n; i++)
+        {
+            var v = profile[i];
+            if (!double.IsFinite(v)) continue;
+            finiteCount++;
+            sum += v;
+            if (v < min) min = v;
+            if (v > max) max = v;
+            if (v >= overexposureThreshold)
+            {
+                overCount++;
+                mask[i] = true;
+            }
+            else if (v <= underexposureThreshold)
+            {
+                underCount++;
+                mask[i] = true;
+            }
+        }
+
+        if (finiteCount == 0)
+            return new LocalExposureResult(false, false, false, false, 0, 0, 0, 0, mask, "no-finite-samples");
+
+        var overRatio = overCount / (double)finiteCount;
+        var underRatio = underCount / (double)finiteCount;
+        var dynamicRange = Math.Max(0, max - min);
+        var mean = sum / finiteCount;
+        var hasOver = overCount > 0;
+        var hasUnder = underCount > 0;
+        var collapsedRange = finiteCount >= 4 && dynamicRange < minDynamicRange;
+        var hasAnomaly = hasOver || hasUnder || collapsedRange;
+        var severe = overRatio >= 0.25 || underRatio >= 0.25 || (finiteCount >= 4 && dynamicRange < minDynamicRange * 0.5);
+
+        var reason = (hasOver, hasUnder, collapsedRange) switch
+        {
+            (true, true, _) => "over-and-underexposed",
+            (true, false, _) => "overexposed-glare",
+            (false, true, _) => "underexposed-dark",
+            (false, false, true) => "collapsed-dynamic-range",
+            _ => "ok"
+        };
+
+        return new LocalExposureResult(
+            hasOver, hasUnder, hasAnomaly, severe,
+            overRatio, underRatio, dynamicRange, mean, mask, reason);
+    }
+
+    public static bool IsEdgeExposureContaminated(LocalExposureResult? exposure, double positionIndex, int radius = 3)
+        => exposure is not null && IsEdgeGlareContaminated(exposure.AnomalyMask, positionIndex, radius);
+
+    public static int SelectCandidateIndex(
+        IReadOnlyList<RankedEdgeCandidate> rankedCandidates,
+        double selectedPositionPx,
+        double tolerancePx = 1e-3)
+    {
+        if (rankedCandidates.Count == 0 || !double.IsFinite(selectedPositionPx))
+            return 0;
+        var bestRank = 0;
+        var bestDist = double.PositiveInfinity;
+        for (var i = 0; i < rankedCandidates.Count; i++)
+        {
+            var dist = Math.Abs(rankedCandidates[i].Position - selectedPositionPx);
+            if (dist <= tolerancePx)
+                return rankedCandidates[i].Rank > 0 ? rankedCandidates[i].Rank : i + 1;
+            if (dist < bestDist)
+            {
+                bestDist = dist;
+                bestRank = rankedCandidates[i].Rank > 0 ? rankedCandidates[i].Rank : i + 1;
+            }
+        }
+        return bestRank;
     }
 
     /// <summary>Automatically determines dominant edge polarity (rising vs falling) from a 1D profile.</summary>
@@ -335,7 +445,8 @@ public static class SubpixelEdgeRefinement
         GlareAnalysisResult? glare = null,
         string direction = "strongest",
         double? centerPosition = null,
-        double? expectedPosition = null)
+        double? expectedPosition = null,
+        LocalExposureResult? exposure = null)
     {
         if (candidates.Count == 0) return [];
         spacing = double.IsFinite(spacing) && spacing > 0 ? spacing : 1.0;
@@ -348,7 +459,7 @@ public static class SubpixelEdgeRefinement
         foreach (var c in candidates)
         {
             var posPx = c.PositionIndex * spacing;
-            var assess = AssessEdge(profile, c.PositionIndex, Math.Abs(c.Amplitude), spacing, glare: glare);
+            var assess = AssessEdge(profile, c.PositionIndex, Math.Abs(c.Amplitude), spacing, glare: glare, exposure: exposure);
             var normAmp = Math.Clamp(Math.Abs(c.Amplitude) / maxAmp, 0, 1);
             var posScore = mode switch
             {
@@ -361,6 +472,7 @@ public static class SubpixelEdgeRefinement
             };
             var composite = 0.55 * assess.QualityScore + 0.30 * normAmp + 0.15 * posScore;
             if (assess.GlareContaminated) composite *= 0.4;
+            else if (IsEdgeExposureContaminated(exposure, c.PositionIndex)) composite *= 0.5;
             var pol = c.Amplitude >= 0 ? "rising" : "falling";
             scored.Add(new RankedEdgeCandidate(
                 0, posPx, c.PositionIndex, c.Amplitude, pol,
@@ -390,7 +502,8 @@ public static class SubpixelEdgeRefinement
         double minContrast = 8.0,
         double maxBlurSigma = 6.0,
         double minQualityForPass = 0.45,
-        double minConfidenceForPass = 0.50)
+        double minConfidenceForPass = 0.50,
+        LocalExposureResult? exposure = null)
     {
         spacing = double.IsFinite(spacing) && spacing > 0 ? spacing : 1.0;
         var gradients = new List<double>();
@@ -424,13 +537,15 @@ public static class SubpixelEdgeRefinement
             : Math.Clamp(1.0 - (blur.BlurSigma - 2.0) / Math.Max(1.0, maxBlurSigma * 1.2), 0.15, 1.0);
 
         var glareContaminated = glare is not null && (glare.SevereGlare || IsEdgeGlareContaminated(glare.GlareMask, positionIndex));
+        var exposureContaminated = exposure is not null && (exposure.SevereExposureAnomaly || IsEdgeExposureContaminated(exposure, positionIndex));
         var glareFactor = glareContaminated ? 0.30 : (glare?.HasGlare == true ? 0.80 : 1.0);
+        var exposureFactor = !glareContaminated && exposureContaminated ? 0.40 : (!glareContaminated && exposure?.HasExposureAnomaly == true ? 0.85 : 1.0);
 
         var residualFactor = (double.IsFinite(fitError) && fitError >= 0)
             ? Math.Clamp(1.0 - fitError / Math.Max(absStrength, 1.0), 0.25, 1.0)
             : 1.0;
 
-        var qualityScore = Math.Clamp(baseQuality * blurFactor * glareFactor * residualFactor, 0, 1);
+        var qualityScore = Math.Clamp(baseQuality * blurFactor * glareFactor * exposureFactor * residualFactor, 0, 1);
 
         var contrastAdequacy = Math.Clamp(Math.Max(absStrength, blur.EffectiveContrast) / Math.Max(minContrast * 1.5, 1.0), 0.15, 1.0);
         var ambiguityFactor = 1.0;
@@ -449,6 +564,7 @@ public static class SubpixelEdgeRefinement
         var blurScale = Math.Max(1.0, blur.BlurSigma / 1.5);
         var uncertainty = Math.Clamp((noise / Math.Max(absStrength, 1e-6)) * spacing * blurScale, 0.01, 5.0);
         if (glareContaminated) uncertainty = Math.Clamp(uncertainty * 2.5, 0.05, 5.0);
+        else if (exposureContaminated) uncertainty = Math.Clamp(uncertainty * 2.0, 0.04, 5.0);
         if (double.IsFinite(fitError) && fitError > 0)
             uncertainty = Math.Clamp(Math.Sqrt(uncertainty * uncertainty + Math.Pow(fitError / Math.Max(absStrength, 1.0) * spacing, 2)), 0.01, 5.0);
 
@@ -459,6 +575,21 @@ public static class SubpixelEdgeRefinement
             failureCategory = EdgeFailureCategories.OverexposedGlare;
             failureReason = "overexposed-glare";
             confidence = Math.Min(confidence, 0.35);
+        }
+        else if (exposureContaminated)
+        {
+            if (exposure!.HasUnderexposure && !exposure.HasOverexposure)
+            {
+                failureCategory = EdgeFailureCategories.UnderexposedDark;
+                failureReason = "underexposed-dark";
+                confidence = Math.Min(confidence, 0.35);
+            }
+            else
+            {
+                failureCategory = EdgeFailureCategories.ExposureAnomaly;
+                failureReason = exposure.AnomalyReason;
+                confidence = Math.Min(confidence, 0.40);
+            }
         }
         else if (blur.BlurExcessive)
         {

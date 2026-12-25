@@ -379,6 +379,117 @@ public sealed class ThreeDMeasurementTests
         Assert.NotEmpty(poor.Recommendations);
     }
 
+    [Fact]
+    public async Task PointCloudCompare3DNode_EmitsProvenanceFramesQualityAndHeightMap()
+    {
+        var cloud = new PointCloud3D(
+            Enumerable.Range(0, 64)
+                .Select(i => new Vec3d((i % 8) * 2.0, (i / 8) * 2.0, 0.05 * ((i % 3) - 1)))
+                .ToArray());
+
+        var csvWithNan = ToCsv(cloud) + "NaN,1.0,2.0\nInfinity,0.0,0.0\n";
+        var calJson = JsonSerializer.Serialize(new
+        {
+            translationRms = 0.02,
+            rotationRmsDeg = 0.03,
+            handEye3DAssetId = "he3d-cell-a",
+            handEye3DAssetVersion = 7
+        });
+
+        var node = new PointCloudCompare3DNode();
+        var res = await node.ExecuteAsync(
+            new NodeExecutionContext(
+                new Dictionary<string, VisionValue>
+                {
+                    ["pointCloudData"] = VisionValue.String(csvWithNan),
+                    ["referenceData"] = VisionValue.String(ToCsv(cloud)),
+                    ["calibrationJson"] = VisionValue.String(calJson)
+                }),
+            MakeNode("cmp-provenance", new
+            {
+                unit = "mm",
+                cameraFrame = "Cam3D_Top",
+                workpieceFrame = "Part_Datum_A",
+                robotFrame = "UR10_Base",
+                cadVersion = "CAD-REV-2026.12",
+                registrationMode = "none",
+                tolerance = 0.5,
+                heightMapMode = "planeFitRelative",
+                heightMapGridResolution = 2.0,
+                heightMapVoidFill = "idw"
+            }),
+            CancellationToken.None);
+
+        Assert.True(res.Outputs["found"].Require<bool>("found"));
+        Assert.True(res.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("mm", res.Outputs["unit"].Require<string>("unit"));
+        Assert.Equal("he3d-cell-a", res.Outputs["calibrationId"].Require<string>("calibrationId"));
+        Assert.Equal("7", res.Outputs["calibrationVersion"].Require<string>("calibrationVersion"));
+        Assert.Equal("CAD-REV-2026.12", res.Outputs["cadVersion"].Require<string>("cadVersion"));
+        Assert.Equal(2, res.Outputs["invalidPointCount"].Require<long>("invalidPointCount"));
+        Assert.True(res.Outputs["validPointRatio"].Require<double>("validPointRatio") < 1.0);
+        Assert.True(res.Outputs["missingPointRatio"].Require<double>("missingPointRatio") > 0.0);
+        Assert.True(res.Outputs["pointCloudQualityScore"].Require<double>("pointCloudQualityScore") > 0.5);
+        Assert.True(res.Outputs.ContainsKey("registrationMeanError"));
+        Assert.True(res.Outputs.ContainsKey("registrationMaxError"));
+        Assert.True(res.Outputs.ContainsKey("rmsDeviation"));
+        Assert.True(res.Outputs.ContainsKey("p95AbsDeviation"));
+        Assert.True(res.Outputs.ContainsKey("withinToleranceCount"));
+
+        var coordJson = res.Outputs["coordinateSystemJson"].Require<string>("coordinateSystemJson");
+        Assert.Contains("Cam3D_Top", coordJson);
+        Assert.Contains("Part_Datum_A", coordJson);
+        Assert.Contains("UR10_Base", coordJson);
+
+        var hmJson = res.Outputs["heightMapJson"].Require<string>("heightMapJson");
+        Assert.Contains("planeFitRelative", hmJson);
+        Assert.Contains("idw", hmJson);
+    }
+
+    [Fact]
+    public async Task PointCloudCompare3DNode_RejectsInvalidUnitAndHighOutlierRatio()
+    {
+        var node = new PointCloudCompare3DNode();
+        var badUnitRes = await node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>
+            {
+                ["pointCloudData"] = VisionValue.String("x,y,z\n0,0,0\n1,0,0\n0,1,0\n"),
+                ["referenceData"] = VisionValue.String("x,y,z\n0,0,0\n1,0,0\n0,1,0\n")
+            }),
+            MakeNode("cmp-bad-unit", new { unit = "furlong" }),
+            CancellationToken.None);
+
+        Assert.False(badUnitRes.Outputs["found"].Require<bool>("found"));
+        Assert.Equal("invalid_input", badUnitRes.Outputs["failureCategory"].Require<string>("failureCategory"));
+        Assert.Equal("invalid_unit_or_frame", badUnitRes.Outputs["reasonCode"].Require<string>("reasonCode"));
+
+        var pts = Enumerable.Range(0, 30)
+            .Select(i => new Vec3d((i % 6) * 1.0, (i / 6) * 1.0, 0.0))
+            .ToList();
+        pts.Add(new Vec3d(100.0, 100.0, 100.0));
+        var outlierCloud = new PointCloud3D(pts);
+
+        var outlierRes = await node.ExecuteAsync(
+            new NodeExecutionContext(new Dictionary<string, VisionValue>
+            {
+                ["pointCloudData"] = VisionValue.String(ToCsv(outlierCloud)),
+                ["referenceData"] = VisionValue.String(ToCsv(outlierCloud))
+            }),
+            MakeNode("cmp-outlier", new
+            {
+                registrationMode = "none",
+                tolerance = 5.0,
+                maxOutlierRatio = 0.01
+            }),
+            CancellationToken.None);
+
+        Assert.True(outlierRes.Outputs["found"].Require<bool>("found"));
+        Assert.False(outlierRes.Outputs["passed"].Require<bool>("passed"));
+        Assert.Equal("pointcloud_quality_failed", outlierRes.Outputs["failureCategory"].Require<string>("failureCategory"));
+        Assert.Equal("high_outlier_ratio", outlierRes.Outputs["reasonCode"].Require<string>("reasonCode"));
+        Assert.True(outlierRes.Outputs["outlierCount"].Require<long>("outlierCount") >= 1);
+    }
+
     private static NodeDefinition MakeNode(string id, object parameters)
     {
         var json = JsonSerializer.Serialize(parameters);

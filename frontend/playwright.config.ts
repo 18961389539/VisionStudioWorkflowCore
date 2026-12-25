@@ -1,6 +1,9 @@
-import { defineConfig, devices } from '@playwright/test';
+import fs from 'node:fs';
+import { chromium, defineConfig, devices } from '@playwright/test';
 
 const testProductionBundle = process.env.VISIONSTUDIO_TEST_PRODUCTION_BUNDLE === '1';
+const hasBundledChromium = fs.existsSync(chromium.executablePath());
+const browserChannel = process.env.PLAYWRIGHT_CHANNEL ?? (hasBundledChromium ? 'chromium' : 'msedge');
 
 /**
  * 端到端测试：补 jsdom 覆盖不到的层次——真实布局引擎、Canvas、React Flow 的
@@ -33,7 +36,7 @@ export default defineConfig({
       name: 'chromium',
       // channel:'chromium' 使用完整 Chromium 构建而非 headless shell——
       // 本机缓存里 chromium-1248 已就绪，免去额外下载。
-      use: { ...devices['Desktop Chrome'], channel: 'chromium' }
+      use: { ...devices['Desktop Chrome'], channel: browserChannel }
     }
   ],
   webServer: {

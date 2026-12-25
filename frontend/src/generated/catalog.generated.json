@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "3057c039bad19f774629d132d233b95da6e8dca9eb9c86c84943cf1cef1367f9",
+  "hash": "4c07a714c47f4781da64ab4ebe402dc1587bc6e06e3949e1712d855be0dc7fbb",
   "items": [
     {
       "type": "image.acquire",
@@ -1853,6 +1853,21 @@
         },
         {
           "name": "sampleResidualsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationQualityReportJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationQualityScore",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "calibrationQualityGrade",
           "dataType": "String",
           "required": true
         },
@@ -4674,8 +4689,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -11601,8 +11616,8 @@
         ],
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -19710,6 +19725,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -19752,6 +19779,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -20479,6 +20515,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -20521,6 +20569,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -21043,6 +21100,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -21085,6 +21154,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -21743,6 +21821,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -21785,6 +21875,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -22445,6 +22544,72 @@
           "advanced": true
         },
         {
+          "name": "autoCollectHardSamples",
+          "label": "Auto-Collect Hard Samples",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Hard Samples",
+          "description": "Automatically collects samples whose confidence falls in the gray zone [hardSampleConfidenceMin, hardSampleConfidenceMax] or that are flagged for review.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "hardSampleConfidenceMin",
+          "label": "Hard Sample Confidence Min",
+          "type": "number",
+          "defaultValue": 0.35,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Hard Samples",
+          "description": "Lower confidence bound (inclusive) for automatic hard-sample collection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "hardSampleConfidenceMax",
+          "label": "Hard Sample Confidence Max",
+          "type": "number",
+          "defaultValue": 0.75,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Hard Samples",
+          "description": "Upper confidence bound (inclusive) for automatic hard-sample collection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "flagForReview",
+          "label": "Flag For Review",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Hard Samples",
+          "description": "Forces exported samples to be flagged for human review.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "hardSampleKind",
+          "label": "Hard Sample Kind",
+          "type": "select",
+          "defaultValue": "uncertain",
+          "options": [
+            {
+              "label": "Uncertain",
+              "value": "uncertain"
+            },
+            {
+              "label": "Defect",
+              "value": "defect"
+            }
+          ],
+          "group": "Hard Samples",
+          "description": "Sample kind assigned to automatically collected hard samples.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "minDefectArea",
           "label": "Min Defect Area (0=off)",
           "type": "number",
@@ -22579,6 +22744,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -22621,6 +22798,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -22678,11 +22864,12 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "defect.dataset",
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
+        "parameterMigration": "defect.dataset.v1-to-v2",
         "platformVariance": {
           "hasVariance": true,
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
@@ -23335,6 +23522,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -23377,6 +23576,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -24062,6 +24270,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -24104,6 +24324,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -25178,6 +25407,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -25220,6 +25461,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -25921,6 +26171,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -25963,6 +26225,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -26840,6 +27111,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -26882,6 +27165,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -27340,6 +27632,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -27382,6 +27686,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -27448,8 +27761,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -28330,6 +28643,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -28372,6 +28697,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -29242,6 +29576,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -29272,6 +29618,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -29338,8 +29693,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -29740,6 +30095,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -29782,6 +30149,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -30247,6 +30623,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -30289,6 +30677,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -30355,8 +30752,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -30744,6 +31141,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -30786,6 +31195,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -32151,6 +32569,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -32193,6 +32623,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -32671,6 +33110,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -32985,6 +33459,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -33027,6 +33513,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -33493,6 +33988,18 @@
           "advanced": true
         },
         {
+          "name": "moderateLevelThreshold",
+          "label": "Moderate Level Threshold",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000000,
+          "step": 1,
+          "group": "Grading",
+          "description": "Severity/area gate at which a defect is graded moderate. 0 keeps the node-native grading.",
+          "advanced": true
+        },
+        {
           "name": "majorLevelThreshold",
           "label": "Major Level Threshold",
           "type": "number",
@@ -33535,6 +34042,15 @@
           "defaultValue": "1",
           "group": "Advanced",
           "description": "Version label recorded in diagnosticsJson for backend traceability.",
+          "advanced": true
+        },
+        {
+          "name": "thresholdVersion",
+          "label": "Threshold Version",
+          "type": "text",
+          "defaultValue": "1",
+          "group": "Advanced",
+          "description": "Threshold configuration version associated with detection results and diagnosticsJson.",
           "advanced": true
         },
         {
@@ -33601,8 +34117,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -38469,8 +38985,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -38505,6 +39021,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -38603,6 +39124,171 @@
           "name": "searchLine",
           "dataType": "Line2D",
           "required": true
+        },
+        {
+          "name": "rankedCandidatesJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "glareSaturatedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "underexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "overexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "localDynamicRange",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "value",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "diagnostics",
@@ -46465,6 +47151,78 @@
           "step": 0.01,
           "group": "Output",
           "description": "Emit accepted=false when the winning probability is below this threshold. Requires softmax probabilities; 0 disables the gate."
+        },
+        {
+          "name": "inputLayout",
+          "label": "Input Tensor Layout",
+          "type": "select",
+          "defaultValue": "nchw",
+          "options": [
+            {
+              "label": "NCHW [1,3,H,W]",
+              "value": "nchw"
+            },
+            {
+              "label": "NHWC [1,H,W,3]",
+              "value": "nhwc"
+            }
+          ],
+          "group": "Preprocessing",
+          "description": "Memory layout fed to the ONNX input tensor.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "activation",
+          "label": "Output Activation",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Sigmoid",
+              "value": "sigmoid"
+            },
+            {
+              "label": "Softmax",
+              "value": "softmax"
+            }
+          ],
+          "group": "Decoding",
+          "description": "Optional post-network activation applied to raw classification scores.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "executionProvider",
+          "label": "Execution Provider",
+          "type": "select",
+          "defaultValue": "cpu",
+          "options": [
+            {
+              "label": "CPU",
+              "value": "cpu"
+            },
+            {
+              "label": "Automatic (CUDA, then DirectML, then CPU)",
+              "value": "auto"
+            },
+            {
+              "label": "CUDA",
+              "value": "cuda"
+            },
+            {
+              "label": "DirectML",
+              "value": "dml"
+            }
+          ],
+          "group": "Execution",
+          "description": "ONNX Runtime execution provider requested for the classification session.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
         }
       ],
       "description": "ONNX image classification (algorithmBackend=onnx). Wire: image + model → topK/label/confidence/accepted. Key params: layout scores (optional softmax) or yolo26 (already softmaxed); input size; swapRB (often true for YOLO); multi-view crops with explicit probability/logit aggregation and disagreement gating. Label count must match classes or be empty; static model metadata is checked before the first frame. No training/eval. Failures: layout mismatch, invalid topK, bad model path.",
@@ -46521,16 +47279,12 @@
       ],
       "contract": {
         "nodeType": "inference.classification",
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
-        "algorithmBackend": "onnxruntime",
-        "platformVariance": {
-          "hasVariance": true,
-          "summary": "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
-          "maxToleranceDelta": 0.001
-        }
+        "algorithmBackend": "onnx",
+        "parameterMigration": "inference.classification.v1-to-v2"
       }
     },
     {
@@ -48078,6 +48832,74 @@
           "group": "Model",
           "description": "Optional comma-separated labels in model class order; leave empty to emit class_N labels.",
           "advanced": true
+        },
+        {
+          "name": "inputLayout",
+          "label": "Input Tensor Layout",
+          "type": "select",
+          "defaultValue": "nchw",
+          "options": [
+            {
+              "label": "NCHW [1,3,H,W]",
+              "value": "nchw"
+            },
+            {
+              "label": "NHWC [1,H,W,3]",
+              "value": "nhwc"
+            }
+          ],
+          "group": "Preprocessing",
+          "description": "Memory layout fed to the ONNX input tensor.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "activation",
+          "label": "Output Activation",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Sigmoid",
+              "value": "sigmoid"
+            }
+          ],
+          "group": "Decoding",
+          "description": "Optional activation applied to raw OBB confidence scores.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "executionProvider",
+          "label": "Execution Provider",
+          "type": "select",
+          "defaultValue": "cpu",
+          "options": [
+            {
+              "label": "CPU",
+              "value": "cpu"
+            },
+            {
+              "label": "Automatic (CUDA, then DirectML, then CPU)",
+              "value": "auto"
+            },
+            {
+              "label": "CUDA",
+              "value": "cuda"
+            },
+            {
+              "label": "DirectML",
+              "value": "dml"
+            }
+          ],
+          "group": "Execution",
+          "description": "ONNX Runtime execution provider requested for the OBB session.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
         }
       ],
       "description": "Run YOLOv8/YOLO26 oriented object detection. Supports raw OBB heads and YOLO26 end-to-end xywhr rows; angles are finite radians normalized to [-pi,pi) about the +x image axis. Raw candidates receive class-aware rotated IoU NMS, while automatic mode skips suppression for end-to-end output. Returns DetectionList with an oriented Rectangle2D, polygon/angle JSON, and a labeled overlay image. Letterbox scale/padding metadata is emitted; stretch resizing is rejected when unequal axis scaling would distort rotated boxes. count is the emitted length; truncated=true means maxCount stopped NMS while more survivors were still available.",
@@ -48131,16 +48953,12 @@
       ],
       "contract": {
         "nodeType": "inference.obb",
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
-        "algorithmBackend": "onnxruntime",
-        "platformVariance": {
-          "hasVariance": true,
-          "summary": "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
-          "maxToleranceDelta": 0.001
-        }
+        "algorithmBackend": "onnx",
+        "parameterMigration": "inference.obb.v1-to-v2"
       },
       "maturityMetadata": {
         "recommendedScope": "合成 ONNX 已串联验证旋转角度回映射和分类去重。真实训练模型包的兼容性和精度仍待验证。"
@@ -49619,8 +50437,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -54884,6 +55702,106 @@
           "advanced": true
         },
         {
+          "name": "expectedCount",
+          "label": "Expected Match Count (-1=off)",
+          "type": "number",
+          "defaultValue": -1,
+          "min": -1,
+          "max": 1000,
+          "step": 1,
+          "group": "Multi-target",
+          "description": "Expected number of matched targets; -1 disables count-change alerting.",
+          "advanced": true,
+          "integer": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "minConfidence",
+          "label": "Min Confidence",
+          "type": "number",
+          "defaultValue": 0.05,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Matching",
+          "description": "Minimum calibrated confidence required for accepted matches.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "rejectFalseMatches",
+          "label": "Reject False Matches",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Matching",
+          "description": "Rejects candidates that fail edge-coverage, gradient-consistency, or background-competition quality gates.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "minValidEdgeRatio",
+          "label": "Min Valid Edge Ratio",
+          "type": "number",
+          "defaultValue": 0.2,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Matching",
+          "description": "Minimum ratio of valid matched model edge points required when rejectFalseMatches is enabled.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "minGradientConsistency",
+          "label": "Min Gradient Consistency",
+          "type": "number",
+          "defaultValue": 0.3,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Matching",
+          "description": "Minimum gradient-direction consistency required when rejectFalseMatches is enabled.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "maxBackgroundCompetition",
+          "label": "Max Background Competition",
+          "type": "number",
+          "defaultValue": 0.85,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Matching",
+          "description": "Maximum allowed background edge competition ratio before rejecting a false match.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "sortBy",
+          "label": "Sort Matches By",
+          "type": "select",
+          "defaultValue": "calibratedScore",
+          "options": [
+            {
+              "label": "Calibrated Score",
+              "value": "calibratedScore"
+            },
+            {
+              "label": "Raw Score",
+              "value": "score"
+            },
+            {
+              "label": "Row-First Position",
+              "value": "position"
+            }
+          ],
+          "group": "Multi-target",
+          "description": "Ordering applied to multi-target match results.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "trainingMode",
           "label": "trainingMode",
           "type": "boolean",
@@ -55183,12 +56101,12 @@
       ],
       "contract": {
         "nodeType": "match.shape",
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "inputPortVersion": 2,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "hybrid",
-        "parameterMigration": "match.shape.v2-to-v3",
+        "parameterMigration": "match.shape.v3-to-v4",
         "parameterDefaultChanges": [
           {
             "parameter": "modelMode",
@@ -55220,7 +56138,7 @@
         ],
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
+          "summary": "Hybrid node combines JLVision/OpenCV or managed paths across Windows and Linux.",
           "maxToleranceDelta": 0.05
         }
       },
@@ -57049,8 +57967,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -57333,6 +58251,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -57655,6 +58608,930 @@
           "hasVariance": true,
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
+        }
+      }
+    },
+    {
+      "type": "measure.pointCloudCompare3D",
+      "displayName": "3D Point Cloud & CAD Compare",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "pointCloudData",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "referenceData",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationJson",
+          "dataType": "String",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "registrationQualityScore",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "registrationRmse",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "registrationMeanError",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "registrationMaxError",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "registrationInlierRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "registrationConverged",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "registrationTransformJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "pointCloudQualityScore",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "missingPointRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "validPointRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "invalidPointCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "outlierRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "outlierCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "maxDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxPositiveDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxNegativeDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "meanDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "meanAbsDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "rmsDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "stdDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "medianAbsDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "p95AbsDeviation",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "withinToleranceCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "outOfToleranceCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "passRate",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "densityReportJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "occlusionRegionsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "anomalyRegionsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "heatmapJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "heightMapJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coordinateSystemJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "uncertaintyReportJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "cadVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "value",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "nominal",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "tolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "deviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "repeatability",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "sampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "inlierCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "pointCloudData",
+          "label": "Point Cloud Data",
+          "type": "textarea",
+          "defaultValue": "",
+          "group": "Input",
+          "description": "Measured 3D point cloud content or file path (PLY, STL, OBJ, CSV, or JSON). Connected pointCloudData takes precedence.",
+          "overriddenByPorts": [
+            "pointCloudData"
+          ]
+        },
+        {
+          "name": "pointCloudFormat",
+          "label": "Point Cloud Format",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto-detect",
+              "value": "auto"
+            },
+            {
+              "label": "PLY",
+              "value": "ply"
+            },
+            {
+              "label": "STL",
+              "value": "stl"
+            },
+            {
+              "label": "OBJ",
+              "value": "obj"
+            },
+            {
+              "label": "CSV",
+              "value": "csv"
+            },
+            {
+              "label": "JSON",
+              "value": "json"
+            }
+          ],
+          "group": "Input",
+          "description": "Format of the measured point cloud input."
+        },
+        {
+          "name": "referenceData",
+          "label": "Reference CAD / Cloud",
+          "type": "textarea",
+          "defaultValue": "",
+          "group": "Input",
+          "description": "Reference CAD mesh (STL/OBJ/PLY) or reference point cloud (PLY/CSV/JSON) content or file path. Connected referenceData takes precedence.",
+          "overriddenByPorts": [
+            "referenceData"
+          ]
+        },
+        {
+          "name": "referenceFormat",
+          "label": "Reference Format",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto-detect",
+              "value": "auto"
+            },
+            {
+              "label": "STL",
+              "value": "stl"
+            },
+            {
+              "label": "OBJ",
+              "value": "obj"
+            },
+            {
+              "label": "PLY",
+              "value": "ply"
+            },
+            {
+              "label": "CSV",
+              "value": "csv"
+            },
+            {
+              "label": "JSON",
+              "value": "json"
+            }
+          ],
+          "group": "Input",
+          "description": "Format of the reference CAD mesh or point cloud."
+        },
+        {
+          "name": "enableRegistration",
+          "label": "Enable Registration",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Registration",
+          "description": "Align the measured point cloud to the reference before deviation analysis."
+        },
+        {
+          "name": "registrationMode",
+          "label": "Registration Mode",
+          "type": "select",
+          "defaultValue": "ransacPlusIcp",
+          "options": [
+            {
+              "label": "RANSAC Coarse + ICP Fine",
+              "value": "ransacPlusIcp"
+            },
+            {
+              "label": "ICP Fine Only",
+              "value": "icpOnly"
+            },
+            {
+              "label": "None (identity)",
+              "value": "none"
+            }
+          ],
+          "group": "Registration",
+          "description": "Registration pipeline used to align the measured point cloud to the reference."
+        },
+        {
+          "name": "voxelSize",
+          "label": "Voxel Downsample Size (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.1,
+          "group": "Registration",
+          "description": "Optional voxel grid size for coarse/fine registration downsampling; 0 disables downsampling."
+        },
+        {
+          "name": "icpMaxIterations",
+          "label": "ICP Max Iterations",
+          "type": "number",
+          "defaultValue": 40,
+          "min": 1,
+          "max": 500,
+          "step": 1,
+          "group": "Registration",
+          "description": "Maximum number of ICP refinement iterations.",
+          "integer": true
+        },
+        {
+          "name": "inlierThreshold",
+          "label": "Inlier Distance Threshold",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 1E-06,
+          "max": 10000,
+          "step": 0.05,
+          "group": "Registration",
+          "description": "Maximum point-to-reference distance counted as a registration inlier.",
+          "advanced": true
+        },
+        {
+          "name": "minInlierRatio",
+          "label": "Min Inlier Ratio",
+          "type": "number",
+          "defaultValue": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Registration",
+          "description": "Minimum required registration inlier ratio (0..1); below this fails with registration_failed.",
+          "advanced": true
+        },
+        {
+          "name": "minRegistrationQualityScore",
+          "label": "Min Registration Quality Score",
+          "type": "number",
+          "defaultValue": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Registration",
+          "description": "Minimum required composite registration quality score (0..1); below this fails with registration_failed.",
+          "advanced": true
+        },
+        {
+          "name": "tolerance",
+          "label": "Surface Deviation Tolerance",
+          "type": "number",
+          "defaultValue": 0.5,
+          "min": 0,
+          "max": 10000,
+          "step": 0.01,
+          "group": "Deviation",
+          "description": "Maximum allowed absolute signed surface deviation in the target unit.",
+          "advanced": true
+        },
+        {
+          "name": "unit",
+          "label": "Unit",
+          "type": "select",
+          "defaultValue": "mm",
+          "options": [
+            {
+              "label": "Millimeters (mm)",
+              "value": "mm"
+            },
+            {
+              "label": "Micrometers (um)",
+              "value": "um"
+            },
+            {
+              "label": "Centimeters (cm)",
+              "value": "cm"
+            },
+            {
+              "label": "Meters (m)",
+              "value": "m"
+            },
+            {
+              "label": "Inches (inch)",
+              "value": "inch"
+            }
+          ],
+          "group": "Deviation",
+          "description": "Physical length unit for deviations and uncertainties.",
+          "advanced": true
+        },
+        {
+          "name": "cameraFrame",
+          "label": "Camera Frame",
+          "type": "text",
+          "defaultValue": "Camera",
+          "group": "CoordinateSystem",
+          "description": "Camera coordinate frame name for 3D point cloud acquisition.",
+          "advanced": true
+        },
+        {
+          "name": "workpieceFrame",
+          "label": "Workpiece Frame",
+          "type": "text",
+          "defaultValue": "Workpiece",
+          "group": "CoordinateSystem",
+          "description": "Workpiece/CAD reference coordinate frame name.",
+          "advanced": true
+        },
+        {
+          "name": "robotFrame",
+          "label": "Robot Frame",
+          "type": "text",
+          "defaultValue": "RobotBase",
+          "group": "CoordinateSystem",
+          "description": "Robot base/tool coordinate frame name for hand-eye provenance.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationId",
+          "label": "Calibration ID",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Provenance",
+          "description": "Optional hand-eye/extrinsic calibration ID (auto-extracted from calibrationJson if blank).",
+          "advanced": true
+        },
+        {
+          "name": "calibrationVersion",
+          "label": "Calibration Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Provenance",
+          "description": "Optional calibration version/asset version (auto-extracted from calibrationJson if blank).",
+          "advanced": true
+        },
+        {
+          "name": "cadVersion",
+          "label": "CAD Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Provenance",
+          "description": "Version or revision tag of the reference CAD model/point cloud.",
+          "advanced": true
+        },
+        {
+          "name": "occlusionRadius",
+          "label": "Occlusion Search Radius",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1E-06,
+          "max": 10000,
+          "step": 0.1,
+          "group": "Quality",
+          "description": "Radius around reference points without measured neighbors flagged as occluded/missing regions.",
+          "advanced": true
+        },
+        {
+          "name": "minDensityRatio",
+          "label": "Min Density Coverage Ratio",
+          "type": "number",
+          "defaultValue": 0.5,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Minimum required surface coverage ratio (1 - occlusionCoverageRatio).",
+          "advanced": true
+        },
+        {
+          "name": "maxMissingPointRatio",
+          "label": "Max Missing Point Ratio",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Maximum allowed missing/invalid point ratio (0..1); 1.0 disables the gate.",
+          "advanced": true
+        },
+        {
+          "name": "maxOutlierRatio",
+          "label": "Max Outlier Ratio",
+          "type": "number",
+          "defaultValue": 1,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Quality",
+          "description": "Maximum allowed statistical outlier point ratio (0..1); 1.0 disables the gate.",
+          "advanced": true
+        },
+        {
+          "name": "maxHeatmapPoints",
+          "label": "Max Heatmap Points",
+          "type": "number",
+          "defaultValue": 2000,
+          "min": 10,
+          "max": 50000,
+          "step": 100,
+          "group": "Visualization",
+          "description": "Maximum number of vertices emitted in heatmapJson for 3D visualization.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "colorScale",
+          "label": "Heatmap Color Scale",
+          "type": "select",
+          "defaultValue": "coolwarm",
+          "options": [
+            {
+              "label": "Coolwarm (Blue-White-Red)",
+              "value": "coolwarm"
+            },
+            {
+              "label": "Jet",
+              "value": "jet"
+            }
+          ],
+          "group": "Visualization",
+          "description": "Color palette used to encode signed deviations in heatmapJson.",
+          "advanced": true
+        },
+        {
+          "name": "heightMapMode",
+          "label": "Height Map Generation Mode",
+          "type": "select",
+          "defaultValue": "cadNormalDeviation",
+          "options": [
+            {
+              "label": "CAD Normal Deviation",
+              "value": "cadNormalDeviation"
+            },
+            {
+              "label": "Orthographic Z Projection",
+              "value": "orthographicZ"
+            },
+            {
+              "label": "Plane-Fit Relative Height",
+              "value": "planeFitRelative"
+            }
+          ],
+          "group": "Visualization",
+          "description": "Method used to project 3D points/deviations onto the 2D heightMapJson grid.",
+          "advanced": true
+        },
+        {
+          "name": "heightMapGridResolution",
+          "label": "Height Map Grid Resolution (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.1,
+          "group": "Visualization",
+          "description": "Grid cell size in the target length unit for heightMapJson; 0 auto-scales.",
+          "advanced": true
+        },
+        {
+          "name": "heightMapVoidFill",
+          "label": "Height Map Void Fill",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None (keep nulls)",
+              "value": "none"
+            },
+            {
+              "label": "Nearest Neighbor",
+              "value": "nearest"
+            },
+            {
+              "label": "Inverse Distance Weighting (IDW)",
+              "value": "idw"
+            }
+          ],
+          "group": "Visualization",
+          "description": "Void-filling strategy for empty cells in the generated 2D height map.",
+          "advanced": true
+        },
+        {
+          "name": "randomSeed",
+          "label": "Random Seed",
+          "type": "number",
+          "defaultValue": 42,
+          "min": 0,
+          "max": 1000000,
+          "step": 1,
+          "group": "Advanced",
+          "description": "Deterministic seed for RANSAC and mesh surface sampling.",
+          "advanced": true,
+          "integer": true
+        },
+        {
+          "name": "sensorNoiseSigma",
+          "label": "Sensor Noise Sigma",
+          "type": "number",
+          "defaultValue": 0.02,
+          "min": 0,
+          "max": 1000,
+          "step": 0.005,
+          "group": "Uncertainty",
+          "description": "1-sigma sensor point noise in the target unit.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationTranslationRms",
+          "label": "Calibration Translation RMS",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.01,
+          "group": "Uncertainty",
+          "description": "Hand-eye / extrinsic translation RMS contribution (overridden by connected calibrationJson).",
+          "advanced": true
+        },
+        {
+          "name": "calibrationRotationRmsDeg",
+          "label": "Calibration Rotation RMS (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 180,
+          "step": 0.01,
+          "unit": "deg",
+          "group": "Uncertainty",
+          "description": "Hand-eye / extrinsic rotation RMS in degrees (overridden by connected calibrationJson).",
+          "advanced": true
+        },
+        {
+          "name": "leverArm",
+          "label": "Sensor Lever Arm",
+          "type": "number",
+          "defaultValue": 100,
+          "min": 0,
+          "max": 100000,
+          "step": 1,
+          "group": "Uncertainty",
+          "description": "Effective lever arm length converting calibration rotation RMS to positional uncertainty.",
+          "advanced": true
+        },
+        {
+          "name": "coverageFactor",
+          "label": "Coverage Factor (k)",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 1,
+          "max": 5,
+          "step": 0.1,
+          "group": "Uncertainty",
+          "description": "GUM expansion factor k (default 2.0 for ~95% confidence).",
+          "advanced": true
+        }
+      ],
+      "description": "Pure-managed 3D point cloud & CAD surface comparison. Parses PLY/STL/OBJ/CSV/JSON, runs RANSAC coarse + ICP fine registration with quality scoring, checks local point density and occlusion regions, computes signed point-to-mesh/cloud deviations with anomaly clustering and a 3D heatmap payload, and propagates 3D measurement uncertainty. Explicitly distinguishes failureCategory='pointcloud_missing' from 'registration_failed'.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "measure.pointCloudCompare3D",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       }
     },
@@ -58009,6 +59886,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -58626,6 +60538,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -58966,6 +60913,11 @@
           "name": "roi",
           "dataType": "Roi",
           "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
+          "required": false
         }
       ],
       "outputs": [
@@ -59160,6 +61112,106 @@
           "required": false
         },
         {
+          "name": "widthUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "glareSaturatedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "underexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "overexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "localDynamicRange",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "passed",
           "dataType": "Boolean",
           "required": true
@@ -59313,6 +61365,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -59742,6 +61829,26 @@
           "integer": true
         },
         {
+          "name": "suppressGlare",
+          "label": "Suppress Glare",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Suppresses localized specular glare spikes in each station profile before edge-pair detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "blurCompensation",
+          "label": "Blur Compensation",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Applies subpixel blur compensation to reduce width bias on defocused edges.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "ambiguityMargin",
           "label": "Ambiguity Width Margin (0=off)",
           "type": "number",
@@ -59832,11 +61939,12 @@
       ],
       "contract": {
         "nodeType": "measure.caliperArray",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "inputPortVersion": 1,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
+        "parameterMigration": "measure.caliperArray.v2-to-v3",
         "unitChanges": [
           {
             "target": "edgeThreshold / thresholdUnit",
@@ -59880,6 +61988,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -60050,6 +62163,106 @@
           "required": false
         },
         {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyStations",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "radiusUncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "diameter",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "roundness",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "passed",
           "dataType": "Boolean",
           "required": true
@@ -60203,6 +62416,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -60582,6 +62830,26 @@
           "advanced": true
         },
         {
+          "name": "suppressGlare",
+          "label": "Suppress Glare",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Suppresses localized specular glare spikes in each radial profile before edge detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "blurCompensation",
+          "label": "Blur Compensation",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Applies subpixel blur compensation to reduce radius bias on defocused edges.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "roi",
           "label": "ROI",
           "type": "roi",
@@ -60669,12 +62937,12 @@
       ],
       "contract": {
         "nodeType": "measure.caliperCircle",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "inputPortVersion": 2,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
-        "parameterMigration": "measure.caliperCircle.v1-to-v2",
+        "parameterMigration": "measure.caliperCircle.v2-to-v3",
         "parameterDefaultChanges": [
           {
             "parameter": "samplingMode",
@@ -60732,6 +63000,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -60805,6 +63078,11 @@
           "name": "candidateCount",
           "dataType": "Integer",
           "required": true
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
         },
         {
           "name": "ambiguous",
@@ -60884,6 +63162,96 @@
         {
           "name": "sourceBitDepth",
           "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "rankedCandidatesJson",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "glareSaturatedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "underexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "overexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "localDynamicRange",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
           "required": false
         },
         {
@@ -61040,6 +63408,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -61338,6 +63741,26 @@
           "integer": true
         },
         {
+          "name": "suppressGlare",
+          "label": "Suppress Glare",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Suppresses localized specular glare spikes in the 1D grayscale profile before edge detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "blurCompensation",
+          "label": "Blur Compensation",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Applies subpixel blur compensation to reduce bias on defocused edges.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "roi",
           "label": "ROI",
           "type": "roi",
@@ -61422,12 +63845,12 @@
       ],
       "contract": {
         "nodeType": "measure.caliper",
-        "schemaVersion": 3,
+        "schemaVersion": 4,
         "inputPortVersion": 1,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
-        "parameterMigration": "measure.caliper.v2-to-v3",
+        "parameterMigration": "measure.caliper.v3-to-v4",
         "parameterDefaultChanges": [
           {
             "parameter": "refine",
@@ -61531,6 +63954,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -61683,6 +64111,91 @@
         {
           "name": "caliperDiagnosticsTruncated",
           "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "edgeQuality",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyStations",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "candidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
           "required": false
         },
         {
@@ -61839,6 +64352,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -62121,6 +64669,26 @@
           "advanced": true
         },
         {
+          "name": "suppressGlare",
+          "label": "Suppress Glare",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Suppresses localized specular glare spikes in each 1D grayscale profile before edge detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "blurCompensation",
+          "label": "Blur Compensation",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Applies subpixel blur compensation to reduce bias on defocused edges.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "roi",
           "label": "ROI",
           "type": "roi",
@@ -62205,12 +64773,12 @@
       ],
       "contract": {
         "nodeType": "measure.caliperLine",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "inputPortVersion": 1,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
-        "parameterMigration": "measure.caliperLine.v1-to-v2",
+        "parameterMigration": "measure.caliperLine.v2-to-v3",
         "parameterDefaultChanges": [
           {
             "parameter": "maxFitOutliers",
@@ -62254,6 +64822,11 @@
         {
           "name": "roi",
           "dataType": "Roi",
+          "required": false
+        },
+        {
+          "name": "calibration",
+          "dataType": "Transform2D",
           "required": false
         }
       ],
@@ -62327,6 +64900,21 @@
           "name": "selectedPairIndex",
           "dataType": "Integer",
           "required": true
+        },
+        {
+          "name": "candidateCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "selectedCandidate",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "widthPx",
+          "dataType": "Double",
+          "required": false
         },
         {
           "name": "firstAmplitude",
@@ -62504,6 +65092,91 @@
           "required": false
         },
         {
+          "name": "detectedPolarity",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "polarityConfidence",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "glareDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "glareSaturatedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyDetected",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "underexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "overexposedRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "localDynamicRange",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "exposureAnomalyReason",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "isCalibrated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibrationSource",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scaleToUnit",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "blurCompensated",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "blurSigma",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityPassed",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "failureCategory",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "passed",
           "dataType": "Boolean",
           "required": true
@@ -62657,6 +65330,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -62974,6 +65682,26 @@
           "advanced": true
         },
         {
+          "name": "suppressGlare",
+          "label": "Suppress Glare",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Suppresses localized specular glare spikes in the 1D grayscale profile before edge-pair detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "blurCompensation",
+          "label": "Blur Compensation",
+          "type": "boolean",
+          "defaultValue": true,
+          "group": "Sampling",
+          "description": "Applies subpixel blur compensation to reduce width bias on defocused edges.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "roi",
           "label": "ROI",
           "type": "roi",
@@ -63037,11 +65765,12 @@
       ],
       "contract": {
         "nodeType": "measure.caliperWidth",
-        "schemaVersion": 2,
+        "schemaVersion": 3,
         "inputPortVersion": 1,
         "outputPortVersion": 2,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
+        "parameterMigration": "measure.caliperWidth.v2-to-v3",
         "unitChanges": [
           {
             "target": "edgeThreshold / thresholdUnit",
@@ -63691,6 +66420,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -64438,6 +67202,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -65008,6 +67807,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -65598,6 +68432,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -66216,6 +69085,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -66837,6 +69741,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -67379,6 +70318,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -68650,6 +71624,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -69333,6 +72342,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -69720,6 +72764,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -70413,6 +73492,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -71651,6 +74765,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -72781,6 +75930,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -73742,6 +76926,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -73901,6 +77120,14 @@
             {
               "label": "RANSAC fixed-radius consensus",
               "value": "ransac"
+            },
+            {
+              "label": "Huber M-estimator",
+              "value": "huber"
+            },
+            {
+              "label": "Tukey biweight M-estimator",
+              "value": "tukey"
             }
           ],
           "group": "Outliers",
@@ -74226,6 +77453,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -74320,8 +77582,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -74531,6 +77793,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -74625,8 +77922,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -74919,6 +78216,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -75458,6 +78790,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -75723,6 +79090,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -75777,8 +79179,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -76051,6 +79453,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -76431,6 +79868,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -76807,6 +80279,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -77393,6 +80900,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -77905,6 +81447,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -78444,6 +82021,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -79237,6 +82849,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -79741,6 +83388,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -80354,6 +84036,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -80869,6 +84586,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -81545,6 +85297,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -82701,6 +86488,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -82734,8 +86556,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -83569,6 +87391,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -83960,6 +87817,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -84406,6 +88298,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -84856,6 +88783,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -85264,6 +89226,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -85553,6 +89550,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -86098,6 +90130,41 @@
           "required": true
         },
         {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "next",
           "dataType": "Control",
           "required": true
@@ -86632,6 +90699,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         },
         {
           "name": "next",
@@ -87181,6 +91283,36 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -87682,6 +91814,41 @@
           "name": "uncertaintyKind",
           "dataType": "String",
           "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
         }
       ],
       "parameters": [
@@ -87883,6 +92050,557 @@
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "managed"
+      }
+    },
+    {
+      "type": "measure.fitGeometry",
+      "displayName": "Unified Geometry Fit",
+      "category": "Measurement",
+      "inputs": [
+        {
+          "name": "exec",
+          "dataType": "Control",
+          "required": true
+        },
+        {
+          "name": "points",
+          "dataType": "PointList",
+          "required": false
+        },
+        {
+          "name": "contours",
+          "dataType": "Contour",
+          "required": false
+        },
+        {
+          "name": "weights",
+          "dataType": "NumberList",
+          "required": false
+        }
+      ],
+      "outputs": [
+        {
+          "name": "geometryFitJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "geometryType",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "center",
+          "dataType": "Point2D",
+          "required": false
+        },
+        {
+          "name": "line",
+          "dataType": "Line2D",
+          "required": false
+        },
+        {
+          "name": "circle",
+          "dataType": "Circle",
+          "required": false
+        },
+        {
+          "name": "rectangle",
+          "dataType": "Rectangle2D",
+          "required": false
+        },
+        {
+          "name": "radius",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "semiMajor",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "semiMinor",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "angle",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "length",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "residual",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "maxResidual",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "inlierRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "outlierRatio",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "confidence",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "pointCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "inlierCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "outlierCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "isDegenerate",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "degenerateReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "failureReason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "coordinateSystem",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "calibrationVersion",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "pointSource",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "roiCropped",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "found",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "reason",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnostics",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "passed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "value",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "unit",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "nominal",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "tolerance",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "deviation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "uncertainty",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "repeatability",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "sampleCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "algorithmBackend",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "diagnosticsJson",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "qualityGrade",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "reasonCode",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "residualRms",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverageRatio",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "qualityScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationStatus",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "isReliable",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "conditionsMet",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "fitResidual",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "edgeStrength",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "coverage",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "calibrationId",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "uncertaintyKind",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "confidenceIntervalLower",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceIntervalUpper",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "confidenceLevel",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "modelVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "thresholdVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "next",
+          "dataType": "Control",
+          "required": true
+        }
+      ],
+      "parameters": [
+        {
+          "name": "geometryType",
+          "label": "Geometry Type",
+          "type": "select",
+          "defaultValue": "circle",
+          "options": [
+            {
+              "label": "Line",
+              "value": "line"
+            },
+            {
+              "label": "Circle",
+              "value": "circle"
+            },
+            {
+              "label": "Ellipse",
+              "value": "ellipse"
+            }
+          ],
+          "group": "Fit",
+          "description": "Target primitive to fit from input points or contours."
+        },
+        {
+          "name": "fitMethod",
+          "label": "Fit Method",
+          "type": "select",
+          "defaultValue": "auto",
+          "options": [
+            {
+              "label": "Auto",
+              "value": "auto"
+            },
+            {
+              "label": "RANSAC",
+              "value": "ransac"
+            },
+            {
+              "label": "Huber M-estimator",
+              "value": "huber"
+            },
+            {
+              "label": "Tukey M-estimator",
+              "value": "tukey"
+            },
+            {
+              "label": "Taubin",
+              "value": "taubin"
+            },
+            {
+              "label": "Total Least Squares",
+              "value": "tls"
+            }
+          ],
+          "group": "Fit",
+          "description": "Robust or algebraic fitting algorithm."
+        },
+        {
+          "name": "minValidPoints",
+          "label": "Minimum Valid Points (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 100000,
+          "step": 1,
+          "group": "Limits",
+          "description": "Minimum required valid inlier points (0 chooses primitive minimum).",
+          "integer": true
+        },
+        {
+          "name": "maxOutlierRatio",
+          "label": "Max Outlier Ratio (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.05,
+          "group": "Limits",
+          "description": "Maximum allowed outlier ratio before failing the quality gate (0=off)."
+        },
+        {
+          "name": "maxResidualLimit",
+          "label": "Max Residual Limit (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Limits",
+          "description": "Maximum allowed RMS residual before failing the quality gate (0=off)."
+        },
+        {
+          "name": "seedInlierThreshold",
+          "label": "Seed Inlier Threshold (0=auto)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000000,
+          "step": 0.1,
+          "unit": "px",
+          "group": "Outliers",
+          "description": "Initial inlier residual threshold in pixels (0 estimates automatically)."
+        },
+        {
+          "name": "maxIterations",
+          "label": "Max Iterations",
+          "type": "number",
+          "defaultValue": 60,
+          "min": 1,
+          "max": 1000,
+          "step": 1,
+          "group": "Fit",
+          "description": "Maximum IRLS / refinement iterations.",
+          "integer": true
+        },
+        {
+          "name": "ransacIterations",
+          "label": "RANSAC Iterations",
+          "type": "number",
+          "defaultValue": 100,
+          "min": 1,
+          "max": 5000,
+          "step": 10,
+          "group": "Outliers",
+          "description": "Number of RANSAC sampling iterations.",
+          "integer": true
+        },
+        {
+          "name": "degenerateAxisRatio",
+          "label": "Degenerate Axis Ratio (0=off)",
+          "type": "number",
+          "defaultValue": 10000,
+          "min": 0,
+          "max": 10000000,
+          "step": 100,
+          "group": "Limits",
+          "description": "Maximum allowed semi-major to semi-minor axis ratio before flagging ellipse degeneracy (0=off).",
+          "advanced": true
+        },
+        {
+          "name": "coordinateSystem",
+          "label": "Coordinate System",
+          "type": "text",
+          "defaultValue": "image",
+          "group": "Metadata",
+          "description": "Coordinate frame label recorded in unified geometry fit metadata.",
+          "advanced": true
+        },
+        {
+          "name": "calibrationVersion",
+          "label": "Calibration Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Metadata",
+          "description": "Optional calibration version recorded in unified geometry fit metadata.",
+          "advanced": true
+        },
+        {
+          "name": "pointSource",
+          "label": "Point Source",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Metadata",
+          "description": "Optional point-source label overriding the default input port name.",
+          "advanced": true
+        },
+        {
+          "name": "roiCropped",
+          "label": "ROI Cropped",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Metadata",
+          "description": "Marks whether input points were cropped by an upstream ROI.",
+          "advanced": true
+        }
+      ],
+      "description": "Unified geometry fitting node for line, circle and ellipse with deterministic RANSAC/M-estimator outlier rejection, degenerate geometry detection, structured failure reasons, and unified JSON output.",
+      "pluginId": "builtin",
+      "capabilities": {
+        "supportsRoi": false,
+        "emitsOverlay": false,
+        "deterministic": true,
+        "supportsRunNode": true,
+        "supportsParallel": true,
+        "executionMode": "Pipeline",
+        "requiresGpu": false
+      },
+      "actions": [],
+      "declaresActions": true,
+      "declaresFrames": false,
+      "declaresTransformFrames": false,
+      "declaresOutputFrames": false,
+      "declaresRoiImageBindings": false,
+      "contract": {
+        "nodeType": "measure.fitGeometry",
+        "schemaVersion": 1,
+        "inputPortVersion": 1,
+        "outputPortVersion": 1,
+        "minRuntimeVersion": "0.63.0",
+        "algorithmBackend": "opencv",
+        "platformVariance": {
+          "hasVariance": true,
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
+        }
       }
     },
     {
@@ -96257,7 +100975,7 @@
         ],
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
+          "summary": "Hybrid node combines JLVision/OpenCV or managed paths across Windows and Linux.",
           "maxToleranceDelta": 0.05
         }
       },
@@ -101904,8 +106622,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -112192,6 +116910,66 @@
           "required": true
         },
         {
+          "name": "decision",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "requiresManualReview",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "charQualityScore",
+          "dataType": "Double",
+          "required": true
+        },
+        {
+          "name": "uncertainChars",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "uncertainCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "missingCharIndices",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "missingCount",
+          "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "constraintPassed",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "patternMatched",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "expectedLengthMatched",
+          "dataType": "Boolean",
+          "required": true
+        },
+        {
+          "name": "templateVersion",
+          "dataType": "String",
+          "required": false
+        },
+        {
           "name": "count",
           "dataType": "Integer",
           "required": true
@@ -112213,6 +116991,11 @@
         },
         {
           "name": "chars",
+          "dataType": "String",
+          "required": true
+        },
+        {
+          "name": "characterResults",
           "dataType": "String",
           "required": true
         },
@@ -112361,6 +117144,53 @@
           "advanced": true
         },
         {
+          "name": "preprocessPreset",
+          "label": "Preprocess Preset",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Low Contrast (CLAHE)",
+              "value": "lowContrast"
+            },
+            {
+              "label": "Dot Matrix",
+              "value": "dotMatrix"
+            },
+            {
+              "label": "Laser Marked",
+              "value": "laserMarked"
+            }
+          ],
+          "group": "Preprocessing",
+          "description": "Industrial OCR preprocessing preset: CLAHE for low-contrast prints, morphological bridging for dot-matrix characters, glare-resistant black-hat + CLAHE for laser-etched text.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "claheClipLimit",
+          "label": "CLAHE Clip Limit",
+          "type": "number",
+          "defaultValue": 2.5,
+          "min": 0.5,
+          "max": 20,
+          "step": 0.5,
+          "group": "Preprocessing",
+          "description": "Contrast limit for CLAHE local contrast enhancement.",
+          "visibleWhen": {
+            "parameter": "preprocessPreset",
+            "values": [
+              "lowContrast",
+              "laserMarked"
+            ]
+          },
+          "sinceVersion": "v0.63"
+        },
+        {
           "name": "binarize",
           "label": "Binarize",
           "type": "select",
@@ -112393,6 +117223,212 @@
           "advanced": true
         },
         {
+          "name": "rotationMode",
+          "label": "Rotation Deskew Mode",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Auto Deskew",
+              "value": "auto"
+            },
+            {
+              "label": "Fixed Angle",
+              "value": "fixed"
+            }
+          ],
+          "group": "Preprocessing",
+          "description": "Deskew rotated text before OCR: auto estimates skew via foreground orientation, fixed rotates by rotationAngleDeg.",
+          "advanced": true,
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "rotationAngleDeg",
+          "label": "Rotation Angle (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -180,
+          "max": 180,
+          "step": 0.5,
+          "unit": "deg",
+          "group": "Preprocessing",
+          "description": "Counter-clockwise rotation angle in degrees applied when rotationMode is fixed.",
+          "visibleWhen": {
+            "parameter": "rotationMode",
+            "values": [
+              "fixed"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcMode",
+          "label": "Arc / Curved Text Mode",
+          "type": "select",
+          "defaultValue": "none",
+          "options": [
+            {
+              "label": "None",
+              "value": "none"
+            },
+            {
+              "label": "Polar Unwarp",
+              "value": "polar"
+            }
+          ],
+          "group": "Preprocessing",
+          "description": "Unwrap circular/arc text into a horizontal strip via polar remapping before OCR.",
+          "advanced": true,
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcCenterX",
+          "label": "Arc Center X (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -10000,
+          "max": 10000,
+          "step": 1,
+          "unit": "px",
+          "group": "Preprocessing",
+          "description": "Arc center X in ROI/source pixels.",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcCenterY",
+          "label": "Arc Center Y (px)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -10000,
+          "max": 10000,
+          "step": 1,
+          "unit": "px",
+          "group": "Preprocessing",
+          "description": "Arc center Y in ROI/source pixels.",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcInnerRadius",
+          "label": "Arc Inner Radius (px)",
+          "type": "number",
+          "defaultValue": 20,
+          "min": 0,
+          "max": 10000,
+          "step": 1,
+          "unit": "px",
+          "group": "Preprocessing",
+          "description": "Inner radius of the circular text band.",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcOuterRadius",
+          "label": "Arc Outer Radius (px)",
+          "type": "number",
+          "defaultValue": 80,
+          "min": 2,
+          "max": 10000,
+          "step": 1,
+          "unit": "px",
+          "group": "Preprocessing",
+          "description": "Outer radius of the circular text band.",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcStartAngleDeg",
+          "label": "Arc Start Angle (deg)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": -360,
+          "max": 360,
+          "step": 1,
+          "unit": "deg",
+          "group": "Preprocessing",
+          "description": "Start angle in degrees (0 = +X axis, clockwise).",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "arcEndAngleDeg",
+          "label": "Arc End Angle (deg)",
+          "type": "number",
+          "defaultValue": 360,
+          "min": -360,
+          "max": 360,
+          "step": 1,
+          "unit": "deg",
+          "group": "Preprocessing",
+          "description": "End angle in degrees.",
+          "visibleWhen": {
+            "parameter": "arcMode",
+            "values": [
+              "polar"
+            ]
+          },
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "separateTouchingChars",
+          "label": "Separate Touching Chars",
+          "type": "boolean",
+          "defaultValue": false,
+          "group": "Preprocessing",
+          "description": "Apply horizontal morphological separation to split touching characters before OCR.",
+          "advanced": true,
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "touchingKernelSize",
+          "label": "Touching Separation Kernel",
+          "type": "number",
+          "defaultValue": 2,
+          "min": 2,
+          "max": 7,
+          "step": 1,
+          "group": "Preprocessing",
+          "description": "Horizontal kernel width (px) used to break bridges between touching characters.",
+          "visibleWhen": {
+            "parameter": "separateTouchingChars",
+            "values": [
+              "true"
+            ]
+          },
+          "integer": true,
+          "sinceVersion": "v0.64"
+        },
+        {
           "name": "minConfidence",
           "label": "Minimum Word Confidence",
           "type": "number",
@@ -112403,6 +117439,160 @@
           "group": "Output",
           "description": "Words below this confidence are dropped; when > 0, text is rebuilt from the kept words.",
           "advanced": true
+        },
+        {
+          "name": "templateVersion",
+          "label": "Template Version",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional template version identifier associated with this OCR inspection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "expectedText",
+          "label": "Expected Text",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional expected text used to infer expected character count for missing character detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "expectedLength",
+          "label": "Expected Character Count (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 256,
+          "step": 1,
+          "group": "Validation",
+          "description": "Expected character count for missing character detection (0 disables).",
+          "advanced": true,
+          "integer": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "expectedPositions",
+          "label": "Expected Char Positions (JSON)",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional JSON array of {x, y} expected character positions for dx/dy deviation and missing-slot detection.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "allowedCharset",
+          "label": "Strict Allowed Charset",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional post-OCR strict character set constraint.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "regexPattern",
+          "label": "Regex Pattern",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional regular expression that recognized text must match.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "positionalPattern",
+          "label": "Positional Pattern",
+          "type": "text",
+          "defaultValue": "",
+          "group": "Validation",
+          "description": "Optional per-position mask (A/L=letter, 9/D/#=digit, X/*=alnum, ?=any, others=literal).",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "uncertainCharThreshold",
+          "label": "Uncertain Char Threshold",
+          "type": "number",
+          "defaultValue": 0.75,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Validation",
+          "description": "Characters below this confidence are flagged uncertain=true.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "minCharQuality",
+          "label": "Minimum Char Quality (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Validation",
+          "description": "Minimum per-character quality score 0..1 before triggering Review.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "maxPositionDeviationPx",
+          "label": "Max Position Deviation (px, 0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Validation",
+          "description": "Maximum allowed per-character position deviation in pixels (0 disables).",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "maxSpacingDeviationPx",
+          "label": "Max Spacing Deviation (px, 0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1000,
+          "step": 0.5,
+          "unit": "px",
+          "group": "Validation",
+          "description": "Maximum allowed inter-character spacing deviation from median pitch in pixels (0 disables).",
+          "advanced": true,
+          "sinceVersion": "v0.64"
+        },
+        {
+          "name": "reviewConfidenceThreshold",
+          "label": "Review Confidence Threshold (0=off)",
+          "type": "number",
+          "defaultValue": 0.75,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Validation",
+          "description": "Overall confidence below this threshold enters Review.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
+        },
+        {
+          "name": "ngConfidenceThreshold",
+          "label": "NG Confidence Threshold (0=off)",
+          "type": "number",
+          "defaultValue": 0,
+          "min": 0,
+          "max": 1,
+          "step": 0.01,
+          "group": "Validation",
+          "description": "Overall confidence below this threshold enters NG.",
+          "advanced": true,
+          "sinceVersion": "v0.63"
         },
         {
           "name": "roi",
@@ -112432,11 +117622,12 @@
       "declaresRoiImageBindings": false,
       "contract": {
         "nodeType": "recognition.ocr",
-        "schemaVersion": 1,
+        "schemaVersion": 2,
         "inputPortVersion": 1,
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "opencv",
+        "parameterMigration": "recognition.ocr.v1-to-v2",
         "platformVariance": {
           "hasVariance": true,
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
@@ -114786,8 +119977,8 @@
         "algorithmBackend": "opencv",
         "platformVariance": {
           "hasVariance": true,
-          "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
-          "maxToleranceDelta": 0.05
+          "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
+          "maxToleranceDelta": 0.0001
         }
       },
       "maturityMetadata": {
@@ -122169,7 +127360,8 @@
           ],
           "group": "Target",
           "description": "Source attestation for the input pose; must be chosen explicitly because guidanceMode cannot attest itself. A declared source must match guidanceMode (RobotFrame is accepted only for Manual), otherwise no target is produced.",
-          "advanced": true
+          "advanced": true,
+          "required": true
         },
         {
           "name": "offsetUnit",

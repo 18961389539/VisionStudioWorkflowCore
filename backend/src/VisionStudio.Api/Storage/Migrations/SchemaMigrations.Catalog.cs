@@ -134,7 +134,11 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 2026-12-25：算法治理持久化——缺陷阈值版本与审计、误报复核回流、OCR模板版本、ONNX模型版本与影子对比。
         new(55, "Algorithm governance tables for defect thresholds, reviews, OCR templates, ONNX versions and shadow comparisons",
             AlgorithmGovernanceSchemaSql,
-            checksumSeed: "defect_threshold_versions + defect_threshold_audits + defect_review_items + ocr_template_versions + onnx_model_versions + onnx_shadow_comparisons")
+            checksumSeed: "defect_threshold_versions + defect_threshold_audits + defect_review_items + ocr_template_versions + onnx_model_versions + onnx_shadow_comparisons"),
+        new(56, "Defect governance v2 traceability, model comparison reports, approval audits and dataset versioning",
+            DefectGovernanceV2SchemaSql,
+            ApplyDefectGovernanceV2ColumnsAsync,
+            checksumSeed: "defect_model_comparison_reports + defect_governance_v2_columns")
     ];
 
     private sealed class Migration

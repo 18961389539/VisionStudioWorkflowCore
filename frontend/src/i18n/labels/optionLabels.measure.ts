@@ -348,6 +348,38 @@ export const optionLabelsMeasure: Record<string, Record<string, Record<string, s
       "fullCircle": "Full 圆",
     },
   },
+  'measure.pointCloudCompare3D': {
+    'pointCloudFormat': {
+      'auto': '自动检测',
+      'ply': 'PLY 格式',
+      'stl': 'STL 格式',
+      'obj': 'OBJ 格式',
+    },
+    'referenceFormat': {
+      'auto': '自动检测',
+      'stl': 'STL 格式',
+      'obj': 'OBJ 格式',
+      'ply': 'PLY 格式',
+    },
+    'registrationMode': {
+      'ransacPlusIcp': 'RANSAC 粗配准 + ICP 精配准',
+      'icpOnly': '仅 ICP 精配准',
+      'none': '不配准（单位变换）',
+    },
+    'colorScale': {
+      'coolwarm': 'Coolwarm（蓝-白-红）',
+      'jet': 'Jet 彩虹色阶',
+    },
+    'heightMapMode': {
+      'cadNormalDeviation': 'CAD 法向偏差',
+      'orthographicZ': '正交 Z 投影',
+      'planeFitRelative': '平面拟合相对高度',
+    },
+    'heightMapVoidFill': {
+      'none': '不填充（保留空值）',
+      'idw': '反距离加权（IDW）',
+    },
+  },
   "measure.colorDifference": {
     "metric": {
       "CIE76": "选项：CIE76 (Lab Euclidean, legacy)",

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Empty, Segmented, Spin, Tag } from 'antd';
+import { Button, Empty, Segmented, Spin } from 'antd';
+import { DispositionBadge } from '../../components/DispositionBadge';
 import type { VisionOverlay } from '../../domain/types';
 import { traces } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
@@ -80,7 +81,7 @@ export function InspectionImagePanel({
   onToggleFrozen?: (next: boolean) => void;
   liveCycleCount?: number;
 }) {
-  const { lang, dateLocale, localizeStatus } = useI18n();
+  const { lang, dateLocale } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [view, setView] = useState<View>('result');
   const [localFrozen, setLocalFrozen] = useState(false);
@@ -171,10 +172,9 @@ export function InspectionImagePanel({
   const width = activeTrace.previewWidth > 0 ? activeTrace.previewWidth : 1920;
   const height = activeTrace.previewHeight > 0 ? activeTrace.previewHeight : 1080;
   const url = traces.preview(activeTrace.runId);
-  const outcome = localizeStatus(activeTrace.disposition) ?? activeTrace.disposition;
   const matchedSn = cycle && cycle.runId === activeTrace.runId ? cycle.productSn : undefined;
 
-  return <section className="production-card production-image-card" data-image-state={waitingForCycle ? 'pending' : undefined}>
+  return <section className="production-card production-image-card" data-image-state={waitingForCycle ? 'pending' : undefined} data-frozen={isFrozen ? 'true' : undefined}>
     <header className="production-card-head">
       <div>
         <h3>{text('实时图像', 'Live image')}</h3>
@@ -186,11 +186,11 @@ export function InspectionImagePanel({
         </span>
       </div>
       <div className="production-card-head-tools">
-        <Tag color={activeTrace.disposition.toUpperCase() === 'NG' ? 'red'
-          : activeTrace.disposition.toUpperCase() === 'OK' ? 'green' : 'orange'}>{outcome}</Tag>
+        <DispositionBadge disposition={activeTrace.disposition} compact />
         <Button size="small" type={isFrozen ? 'primary' : 'default'}
+          aria-pressed={isFrozen}
           onClick={() => setFrozen(!isFrozen)}>
-          {isFrozen ? text('恢复实时', 'Resume') : text('冻结画面', 'Freeze')}
+          {isFrozen ? text('恢复实时 (F)', 'Resume (F)') : text('冻结画面 (F)', 'Freeze (F)')}
         </Button>
         <Button size="small" aria-label={text('缩小图像', 'Zoom out')} disabled={scale <= 1}
           onClick={() => stepZoom(1 / 1.25)}>−</Button>
@@ -226,10 +226,15 @@ export function InspectionImagePanel({
         <Spin size="small" />
         <span>{text('当前图片加载中…', 'Loading current image…')}</span>
       </div>}
-      {isFrozen && <div className="production-image-frozen-badge">
-        {frozenDelta > 0
-          ? text(`已冻结当前帧 · 后台新增 ${frozenDelta} 件`, `Frame frozen · +${frozenDelta} new`)
-          : text('已冻结当前帧', 'Frame frozen')}
+      {isFrozen && <div className="production-image-frozen-badge" role="status" aria-live="polite">
+        <span>
+          {frozenDelta > 0
+            ? text(`⏸ 画面已冻结 · 后台新增 ${frozenDelta} 件`, `⏸ Frame frozen · +${frozenDelta} new`)
+            : text('⏸ 画面已冻结（不会自动切图）', '⏸ Frame frozen (auto-update paused)')}
+        </span>
+        <Button size="small" type="primary" onClick={() => setFrozen(false)}>
+          {text('恢复实时', 'Resume live')}
+        </Button>
       </div>}
       {!activeTrace.hasPreview
         ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}

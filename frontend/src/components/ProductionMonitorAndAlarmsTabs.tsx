@@ -151,21 +151,22 @@ export function ProductionAlarmsTab({
 
   return (
     <>
-      <Radio.Group aria-label={t('production.alarms.filter')} value={alarmFilter} onChange={(event) => setAlarmFilter(event.target.value)}>
-        <Radio.Button value="all">{t('production.alarms.filterAll')}</Radio.Button>
-        <Radio.Button value="active">{t('production.alarms.filterActive')}</Radio.Button>
-        <Radio.Button value="pending">{t('production.alarms.filterPending')}</Radio.Button>
+      <Radio.Group data-testid="production-alarms-filter" aria-label={t('production.alarms.filter')} value={alarmFilter} onChange={(event) => setAlarmFilter(event.target.value)}>
+        <Radio.Button data-testid="production-alarms-filter-all" value="all"><span data-testid="production-alarms-filter-all-btn">{t('production.alarms.filterAll')}</span></Radio.Button>
+        <Radio.Button data-testid="production-alarms-filter-active" value="active"><span data-testid="production-alarms-filter-active-btn">{t('production.alarms.filterActive')}</span></Radio.Button>
+        <Radio.Button data-testid="production-alarms-filter-pending" value="pending"><span data-testid="production-alarms-filter-pending-btn">{t('production.alarms.filterPending')}</span></Radio.Button>
       </Radio.Group>
       <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 8, fontSize: 12 }}>
         {t('production.alarms.retention')}
       </Typography.Text>
       <Table
+        data-testid="production-alarms-table"
         size="small"
         rowKey="id"
         loading={alarmsLoading && alarms.length === 0}
-        locale={{ emptyText: alarmsError ? t('production.alarms.emptyUnavailable')
+        locale={{ emptyText: <span data-testid="production-alarms-empty">{alarmsError ? t('production.alarms.emptyUnavailable')
           : alarmFilter === 'pending' ? t('production.alarms.emptyPending')
-            : alarmFilter === 'active' ? t('production.alarms.emptyActive') : t('production.alarms.empty') }}
+            : alarmFilter === 'active' ? t('production.alarms.emptyActive') : t('production.alarms.empty')}</span> }}
         pagination={{ current: alarmPage, pageSize: ALARM_PAGE_SIZE, total: alarmTotal, showSizeChanger: false, onChange: setAlarmPage }}
         dataSource={alarms}
         expandable={{
@@ -196,17 +197,17 @@ export function ProductionAlarmsTab({
           { title: t('production.alarms.col.count'), dataIndex: 'occurrenceCount', width: 72, render: (value: AlarmRecord['occurrenceCount']) => value ?? 1 },
           { title: t('production.alarms.col.ack'), width: 190, render: (_: unknown, a: AlarmRecord) => a.acknowledged ? (
             <Space size={4} wrap>
-              <Tag>{t('production.alarms.acked')}</Tag>
+              <Tag data-testid={`production-alarm-acked-${a.id}`}>{t('production.alarms.acked')}</Tag>
               {a.acknowledgedAt && <span className="station-secondary">
                 {alarmCopy.ackedAt(new Date(a.acknowledgedAt).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit' }))}
               </span>}
               {canUndoAck(a) && <Popconfirm title={alarmCopy.undoAckTitle} description={alarmCopy.undoAckBody}
                 okText={alarmCopy.undoAckConfirm} cancelText={t('production.action.cancel')}
                 onConfirm={() => undoAcknowledgeAlarm(a.id)}>
-                <Button size="small" type="link" loading={busy.has(`unack:${a.id}`)}>{alarmCopy.undoAck}</Button>
+                <Button data-testid={`production-alarm-unack-${a.id}`} size="small" type="link" loading={busy.has(`unack:${a.id}`)}>{alarmCopy.undoAck}</Button>
               </Popconfirm>}
             </Space>
-          ) : <Button size="small" title={alarmCopy.ackHint} loading={busy.has(`ack:${a.id}`)}
+          ) : <Button data-testid={`production-alarm-ack-${a.id}`} size="small" title={alarmCopy.ackHint} loading={busy.has(`ack:${a.id}`)}
             onClick={() => acknowledgeAlarm(a.id)}>{t('production.alarms.ack')}</Button> }
         ]}
       />

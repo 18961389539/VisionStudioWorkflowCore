@@ -17,6 +17,11 @@ internal static class NodeBackendResolver
         Summary: "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
         MaxToleranceDelta: 5e-2);
 
+    internal static readonly NodePlatformVarianceDeclaration HybridVariance = new(
+        HasVariance: true,
+        Summary: "Hybrid node combines JLVision/OpenCV or managed paths across Windows and Linux.",
+        MaxToleranceDelta: 5e-2);
+
     internal static readonly NodePlatformVarianceDeclaration OnnxVariance = new(
         HasVariance: true,
         Summary: "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
@@ -72,16 +77,30 @@ internal static class NodeBackendResolver
 
     public static NodePlatformVarianceDeclaration? InferPlatformVariance(NodeCatalogItem item, string backend)
     {
-        if (item.Maturity == NodeMaturity.Experimental && backend is "jlvision" or "opencv" or "hybrid")
-            return JlVisionFallbackVariance;
-
+        var nodeType = item.Type;
         return backend switch
         {
-            "jlvision" => JlVisionFallbackVariance,
+            "opencv" => ResolveOpenCvVariance(nodeType),
+            "jlvision" => ResolveJlVisionVariance(nodeType),
+            "hybrid" => ResolveHybridVariance(nodeType),
+            _ => ResolveDefaultVariance(nodeType, backend)
+        };
+    }
+
+    private static NodePlatformVarianceDeclaration ResolveOpenCvVariance(string? nodeType) =>
+        OpenCvNumericVariance;
+
+    private static NodePlatformVarianceDeclaration ResolveJlVisionVariance(string? nodeType) =>
+        JlVisionFallbackVariance;
+
+    private static NodePlatformVarianceDeclaration ResolveHybridVariance(string? nodeType) =>
+        HybridVariance;
+
+    private static NodePlatformVarianceDeclaration? ResolveDefaultVariance(string? nodeType, string backend) =>
+        backend switch
+        {
             "onnxruntime" => OnnxVariance,
-            "opencv" => OpenCvNumericVariance,
             "sdk" => HardwareSdkVariance,
             _ => null
         };
-    }
 }

@@ -204,6 +204,131 @@
   --vs-shadow-text: rgba(0,0,0,.55);
 }
 
+[data-vs-theme='high-contrast'] {
+  color-scheme: dark;
+
+  --vs-bg-app: #000000;
+  --vs-bg-topbar: #000000;
+  --vs-bg-side: #050505;
+  --vs-bg-bottom: #050505;
+  --vs-bg-center: #000000;
+  --vs-bg-title: #0a0a0a;
+  --vs-bg-viewer-toolbar: #0a0a0a;
+  --vs-bg-card: #080808;
+  --vs-bg-deep: #000000;
+  --vs-bg-image: #000000;
+  --vs-bg-viewer: #000000;
+  --vs-bg-input: #000000;
+  --vs-bg-track: #1a1a1a;
+  --vs-bg-toolbox: #0a0a0a;
+  --vs-bg-toolbox-hover: #1f1f1f;
+  --vs-bg-node: #0a0a0a;
+  --vs-bg-node-title: #141414;
+  --vs-bg-flow-title: #1a1426;
+  --vs-bg-subtle: rgba(255,255,255,.06);
+  --vs-bg-module-card: rgba(0,0,0,.92);
+  --vs-bg-badge: #000000;
+  --vs-bg-loading: rgba(0,0,0,.94);
+  --vs-bg-code: #000000;
+  --vs-bg-stats: #000000;
+  --vs-bg-roi: #260000;
+  --vs-checker: #141414;
+  --vs-row-selected: #003366;
+
+  --vs-text-1: #ffffff;
+  --vs-text-2: #ffffff;
+  --vs-text-3: #f0f4f8;
+  --vs-text-4: #e2e8f0;
+  --vs-text-5: #cbd5e1;
+  --vs-text-6: #cbd5e1;
+  --vs-text-code: #ffffff;
+  --vs-text-danger: #ff7a7a;
+  --vs-text-brand: #66d9ff;
+  --vs-status-success: #5cff9d;
+  --vs-status-paused: #e5b8ff;
+
+  --vs-border-frame: #ffffff;
+  --vs-border-panel: #ffffff;
+  --vs-border-subtle: #b8c4d4;
+  --vs-border-input: #ffffff;
+  --vs-border-dashed: #ffffff;
+  --vs-border-node: #ffffff;
+  --vs-border-node-title: #ffffff;
+  --vs-border-roi: #ff7a7a;
+  --vs-border-toolbar: #ffffff;
+  --vs-border-heat: rgba(255,255,255,.35);
+  --vs-handle-border: #ffffff;
+  --vs-loading-border: #66d9ff;
+  --vs-loading-text: #66d9ff;
+  --vs-warn-bg: #2b2000;
+  --vs-warn-text: #ffd600;
+  --vs-shadow: rgba(0,0,0,.75);
+  --vs-shadow-soft: rgba(0,0,0,.85);
+
+  --vs-accent: #66d9ff;
+  --vs-accent-strong: #99e6ff;
+  --vs-accent-soft: rgba(102,217,255,.24);
+  --vs-success-soft: rgba(0,230,118,.26);
+  --vs-info: #66d9ff;
+  --vs-edge: #99ccff;
+  --vs-warn: #ffd600;
+  --vs-warn-soft: rgba(255,214,0,.18);
+  --vs-warn-soft-strong: rgba(255,214,0,.32);
+  --vs-danger: #ff6b6b;
+  --vs-danger-soft: rgba(255,107,107,.28);
+  --vs-danger-ring: #ff9999;
+  --vs-success: #00e676;
+  --vs-neutral: #cbd5e1;
+  --vs-pending: #99ccff;
+  --vs-skipped: #94a3b8;
+  --vs-module-border: #d4b3ff;
+  --vs-control: #ffd600;
+  --vs-node-ok: #0d6e35;
+  --vs-node-error: #c41e1e;
+  --vs-node-running: #9e6b00;
+  --vs-run-ok: #00e676;
+  --vs-run-error: #ff6b6b;
+  --vs-run-bar: #66d9ff;
+  --vs-selected-outline: #ffd600;
+  --vs-canvas-group-blue: #66d9ff;
+  --vs-canvas-group-teal: #33ffcc;
+  --vs-canvas-group-green: #00e676;
+  --vs-canvas-group-orange: #ffd600;
+  --vs-canvas-group-pink: #ff85c0;
+  --vs-text-on-color: #ffffff;
+  --vs-bg-letterbox: #000000;
+  --vs-shadow-pop: rgba(0,0,0,.75);
+  --vs-shadow-pop-strong: rgba(0,0,0,.85);
+  --vs-shadow-panel: rgba(0,0,0,.85);
+  --vs-shadow-modal: rgba(0,0,0,.92);
+  --vs-shadow-text: rgba(0,0,0,.9);
+}
+
+:root[data-vs-font-scale='large'] { font-size: 18px; --vs-font-scale: 1.15; }
+:root[data-vs-font-scale='xlarge'] { font-size: 20px; --vs-font-scale: 1.3; }
+
+:root[data-vs-touch='true'] .ant-btn,
+:root[data-vs-touch='true'] .ant-select-selector,
+:root[data-vs-touch='true'] .ant-segmented-item {
+  min-height: 44px;
+  min-width: 44px;
+}
+
+:root[data-vs-touch='true'] .ant-btn {
+  padding-inline: 16px;
+  font-weight: 600;
+}
+
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible,
+.ant-btn:focus-visible,
+.ant-select-selector:focus-visible,
+.ant-segmented-item:focus-visible {
+  outline: 3px solid var(--vs-selected-outline);
+  outline-offset: 2px;
+}
+
 * { box-sizing: border-box; }
 html, body, #root { margin: 0; width: 100%; height: 100%; overflow: hidden; }
 body { font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: var(--vs-bg-app); color: var(--vs-text-1); }

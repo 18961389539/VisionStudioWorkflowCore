@@ -119,7 +119,7 @@ public sealed class TemplateAssetStoreTests
                     ["templateAssetVersion"] = JsonSerializer.SerializeToElement(2)
                 })], []);
         await workflows.SaveAsync(workflow.Id, workflow, CancellationToken.None);
-        var reference = Assert.Single(await TemplateAssetEndpoints.FindReferencesAsync("template-one", workflows, CancellationToken.None));
+        var reference = Assert.Single(await VisionStudio.Api.Modules.ModelPackage.ModelPackageApplicationService.FindTemplateAssetReferencesAsync("template-one", workflows, CancellationToken.None));
         Assert.Equal("feature-template", reference.WorkflowId);
         Assert.Equal("feature", reference.NodeId);
     }
