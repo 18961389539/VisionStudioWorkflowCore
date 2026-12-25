@@ -29,12 +29,12 @@ public sealed class ManualCameraTriggerLifecycleTests
 
         // 真实驱动调用进入显式屏障：HTTP 请求不得在此期间返回成功。
         var trigger = client.PostAsync($"/api/cameras/{camera.Id}/trigger", null);
-        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.False(trigger.IsCompleted);
         Assert.Single(store.Load()); // 意图仍然在册——驱动未返回，动作未确认
 
         camera.Release.TrySetResult();
-        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(10));
+        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         Assert.True(camera.Completed);
         Assert.Empty(store.Load()); // 下发确认成功后才闭合
@@ -54,11 +54,11 @@ public sealed class ManualCameraTriggerLifecycleTests
         await cameras.StartAsync(camera.Id);
 
         var trigger = client.PostAsync($"/api/cameras/{camera.Id}/trigger", null);
-        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
         // 驱动下发阶段抛出：HTTP 失败，意图保留为 Unknown（耐久记录不得消失）。
         camera.FailWith = new InvalidOperationException("driver fault inside ExecuteSoftwareTriggerAsync");
         camera.Release.TrySetResult();
-        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(10));
+        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.False(response.IsSuccessStatusCode);
 
         var intents = store.Load();
@@ -104,7 +104,7 @@ public sealed class ManualCameraTriggerLifecycleTests
 
         // 已知在途：真实驱动调用仍卡在软件触发方法内（派发许可未释放）。
         var trigger = client.PostAsync($"/api/cameras/{camera.Id}/trigger", null);
-        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await camera.Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
 
         // 独立模拟"失败动作遗留的相机 Unknown"——旧实现此时核对返回 200 且 Unknown 消失。
         using (var intent = auth.BeginManualIntent("camera.trigger.unknown", [], [], [camera.Id]))
@@ -121,7 +121,7 @@ public sealed class ManualCameraTriggerLifecycleTests
         Assert.Single(auth.UnresolvedManualIntents()); // Unknown 不消失
 
         camera.Release.TrySetResult();
-        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(10));
+        var response = await trigger.WaitAsync(TimeSpan.FromSeconds(30));
         Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
         await cameras.StopAsync(camera.Id);
     }

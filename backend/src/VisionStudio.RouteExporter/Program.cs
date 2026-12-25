@@ -173,8 +173,8 @@ static string NormalizeOpenApi(string rawOpenApi)
 {
     var lf = rawOpenApi.Replace("\r\n", "\n");
     // Strip ephemeral host/port from TestServer or localhost
-    lf = Regex.Replace(lf, @"http://(127\.0\.0\.1|localhost)(:\d+)?/?", "http://127.0.0.1");
-    return lf.EndsWith('\n') ? lf : lf + "\n";
+    lf = Regex.Replace(lf, @"http://(127\.0\.0\.1|localhost)(:\d+)?/?", "http://127.0.0.1/");
+    return lf.TrimEnd('\n');
 }
 
 static string RenderRouteInventoryJson(IReadOnlyList<RouteInventoryEntry> routes)
