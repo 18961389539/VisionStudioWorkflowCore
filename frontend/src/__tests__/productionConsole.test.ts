@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { adaptiveIntervalMs } from '../pages/production/useProductionConsole';
 import type { NodeRunReport } from '../domain/types';
 import {
   buildEquipmentRows,
@@ -208,5 +209,13 @@ describe('productionConsole response validation', () => {
     };
     expect(isRecipeSwitchCheck(check)).toBe(true);
     expect(isRecipeSwitchCheck({ ...check, checks: [{ category: 'Camera' }] })).toBe(false);
+  });
+
+  it('adapts polling interval by production state', () => {
+    expect(adaptiveIntervalMs('Running', 3_000)).toBe(1_500);
+    expect(adaptiveIntervalMs('Starting', 3_000)).toBe(1_500);
+    expect(adaptiveIntervalMs('Stopped', 3_000)).toBe(5_000);
+    expect(adaptiveIntervalMs('Faulted', 3_000)).toBe(5_000);
+    expect(adaptiveIntervalMs(undefined, 3_000)).toBe(3_000);
   });
 });

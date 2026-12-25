@@ -1,4 +1,4 @@
-import { Tag } from 'antd';
+import { Button, Space, Tag } from 'antd';
 import { useI18n } from '../../i18n/provider';
 import {
   countOutcomes,
@@ -16,11 +16,22 @@ const outcomeColor: Record<InspectionOutcome, string> = {
   Unknown: 'default',
 };
 
-export function InspectionResultPanel({ snapshot, cycle }: { snapshot: OperatorConsoleSnapshot; cycle?: OperatorCycleSnapshot | null }) {
+export function InspectionResultPanel({
+  snapshot,
+  cycle,
+  onReviewDecision,
+  reviewBusy,
+}: {
+  snapshot: OperatorConsoleSnapshot;
+  cycle?: OperatorCycleSnapshot | null;
+  onReviewDecision?: (runId: string, disposition: 'OK' | 'NG') => void;
+  reviewBusy?: boolean;
+}) {
   const { lang, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const counts = countOutcomes(snapshot.recentTraces);
   // 统一周期身份优先：当前判定只认 CurrentCycle，避免与图片/测量来自不同周期。
+  const currentRunId = cycle?.runId ?? snapshot.latestTrace?.runId;
   const currentDisposition = cycle?.disposition ?? snapshot.status.lastDisposition ?? snapshot.latestTrace?.disposition;
   const current = outcomeFromDisposition(currentDisposition);
   const outcomeLabel: Record<InspectionOutcome, string> = {
@@ -50,6 +61,17 @@ export function InspectionResultPanel({ snapshot, cycle }: { snapshot: OperatorC
       <span>{text('当前判定', 'Current judgement')}</span>
       <strong data-outcome={current}>{currentText}</strong>
     </div>
+    {current === 'Uncertain' && currentRunId && onReviewDecision && (
+      <div className="production-review-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
+        <span className="production-muted">{text('人工复判', 'Manual review')}</span>
+        <Space size="small">
+          <Button size="small" type="primary" loading={reviewBusy}
+            onClick={() => onReviewDecision(currentRunId, 'OK')}>{text('复判 OK', 'Pass (OK)')}</Button>
+          <Button size="small" danger loading={reviewBusy}
+            onClick={() => onReviewDecision(currentRunId, 'NG')}>{text('复判 NG', 'Fail (NG)')}</Button>
+        </Space>
+      </div>
+    )}
     <div className="production-outcome-grid">
       {tiles.map((tile) => (
         <div key={tile.key} className="production-outcome-tile" data-outcome={tile.key}>

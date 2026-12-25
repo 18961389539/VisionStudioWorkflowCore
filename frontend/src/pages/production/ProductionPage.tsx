@@ -1,6 +1,7 @@
-import { useMemo, useState } from 'react';
-import { Alert, Button, Empty, Modal, Popconfirm, Spin, Table, Tag, message } from 'antd';
+import { useEffect, useMemo, useState } from 'react';
+import { Alert, Button, Empty, Input, Modal, Popconfirm, Segmented, Select, Space, Spin, Table, Tag, message } from 'antd';
 import type { TableColumnsType } from 'antd';
+import { apiFetch, readJsonResponse } from '../../services/apiClient';
 import { alarms as alarmEndpoints, production, traces } from '../../services/endpoints';
 import { useProductionActions } from '../../hooks/useProductionActions';
 import { useI18n } from '../../i18n/provider';
@@ -12,6 +13,8 @@ import {
   overallEquipmentLevel,
   traceForCurrentCycle,
   yieldPercent,
+  type OperatorCycleSnapshot,
+  type OperatorTrace,
   type OperatorTraceSummary,
 } from './productionConsole';
 import { InspectionImagePanel } from './InspectionImagePanel';
@@ -53,13 +56,57 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
-  const { snapshot, error, stale: networkStale, lastUpdatedAt, refresh } = useProductionConsole(stationId);
+  const [activeStationId, setActiveStationId] = useState<string | undefined>(stationId);
+  const [stations, setStations] = useState<Array<{ id: string; name: string }>>([]);
+  const { snapshot, error, stale: networkStale, lastUpdatedAt, paused, setPaused, refresh } = useProductionConsole(activeStationId);
   const { busy, error: actionError, call } = useProductionActions(true, messageApi, refresh);
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
+  const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [frozenFrame, setFrozenFrame] = useState<{ trace: OperatorTrace | null; cycle: OperatorCycleSnapshot | null } | null>(null);
+  const [batchAckBusy, setBatchAckBusy] = useState(false);
+  const [reviewBusy, setReviewBusy] = useState(false);
+  const [historyFilter, setHistoryFilter] = useState<'ALL' | 'OK' | 'NG' | 'REVIEW' | 'ERROR'>('ALL');
+  const [historySearch, setHistorySearch] = useState('');
+  const [replayTrace, setReplayTrace] = useState<OperatorTrace | null>(null);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replayError, setReplayError] = useState<string>();
 
-  const scopedId = stationId && stationId.toLowerCase() !== 'default' ? stationId : undefined;
+  useEffect(() => {
+    setActiveStationId(stationId);
+  }, [stationId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await apiFetch(production.stations, { signal: controller.signal });
+        if (!response.ok) return;
+        const data: unknown = await response.json();
+        const rawList = Array.isArray(data)
+          ? data
+          : (typeof data === 'object' && data !== null && Array.isArray((data as { stations?: unknown }).stations))
+            ? (data as { stations: unknown[] }).stations
+            : [];
+        const parsed = rawList.flatMap((item): Array<{ id: string; name: string }> => {
+          if (typeof item !== 'object' || item === null) return [];
+          const record = item as { id?: unknown; stationId?: unknown; name?: unknown };
+          const id = typeof record.stationId === 'string' ? record.stationId
+            : typeof record.id === 'string' ? record.id : undefined;
+          if (!id) return [];
+          const name = typeof record.name === 'string' && record.name.trim() ? record.name : id;
+          return [{ id, name }];
+        });
+        if (!controller.signal.aborted && parsed.length > 0) setStations(parsed);
+      } catch {
+        // 工位列表不可用时保持当前单工位视图
+      }
+    })();
+    return () => controller.abort();
+  }, []);
+
+  const scopedId = activeStationId && activeStationId.toLowerCase() !== 'default' ? activeStationId : undefined;
   const actionUrls = {
     start: scopedId ? production.runtimeStart(scopedId) : production.start,
     stop: scopedId ? production.runtimeStop(scopedId) : production.stop,
@@ -111,6 +158,58 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       onSuccess: () => { void refresh(); },
     });
   };
+  const batchAcknowledgeAlarms = async (ids: string[]) => {
+    if (ids.length === 0) return;
+    setBatchAckBusy(true);
+    try {
+      const results = await Promise.all(ids.map((id) => apiFetch(alarmEndpoints.ack(id), { method: 'POST' })));
+      const failed = results.filter((res) => !res.ok).length;
+      if (failed > 0) {
+        messageApi.warning(text(`已确认 ${ids.length - failed} 条，${failed} 条失败`,
+          `Acknowledged ${ids.length - failed}, ${failed} failed`));
+      } else {
+        messageApi.success(text(`已批量确认 ${ids.length} 条非严重告警`,
+          `Acknowledged ${ids.length} non-critical alarms`));
+      }
+      void refresh();
+    } catch {
+      messageApi.error(text('批量确认告警失败', 'Failed to acknowledge alarms'));
+    } finally {
+      setBatchAckBusy(false);
+    }
+  };
+  const submitReviewDecision = async (runId: string, disposition: 'OK' | 'NG') => {
+    setReviewBusy(true);
+    try {
+      const response = await apiFetch(traces.disposition(runId), {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ disposition }),
+      });
+      if (!response.ok) throw new Error(text('复判更新失败', 'Review update failed'));
+      messageApi.success(text(`已复判为 ${disposition}`, `Reviewed as ${disposition}`));
+      void refresh();
+    } catch (reason) {
+      messageApi.error(reason instanceof Error ? reason.message : text('复判更新失败', 'Review update failed'));
+    } finally {
+      setReviewBusy(false);
+    }
+  };
+  const openTraceReplay = async (runId: string) => {
+    setReplayLoading(true);
+    setReplayError(undefined);
+    try {
+      const response = await apiFetch(traces.detail(runId));
+      const data = await readJsonResponse<OperatorTrace>(response, {
+        errorLabel: text('运行详情读取失败', 'Failed to read run trace'),
+      });
+      setReplayTrace(data);
+    } catch (reason) {
+      setReplayError(reason instanceof Error ? reason.message : text('运行详情读取失败', 'Failed to read run trace'));
+    } finally {
+      setReplayLoading(false);
+    }
+  };
 
   const historyColumns: TableColumnsType<OperatorTraceSummary> = [
     {
@@ -133,11 +232,15 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       render: (value: number) => `${value.toFixed(1)} ms`,
     },
     {
-      title: text('图像', 'Image'), width: 90,
-      render: (_: unknown, row: OperatorTraceSummary) => <a
-        href={traces.preview(row.runId)} target="_blank" rel="noopener noreferrer">
-        {text('打开', 'Open')}
-      </a>,
+      title: text('回放 / 图像', 'Replay / Image'), width: 140,
+      render: (_: unknown, row: OperatorTraceSummary) => <Space size="small">
+        <Button type="link" size="small" style={{ padding: 0 }} onClick={() => void openTraceReplay(row.runId)}>
+          {text('回放', 'Replay')}
+        </Button>
+        <a href={traces.preview(row.runId)} target="_blank" rel="noopener noreferrer">
+          {text('原图', 'Image')}
+        </a>
+      </Space>,
     },
   ];
 
@@ -155,12 +258,21 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   }
 
   const state = status?.state ?? 'Stopped';
-  const cycle = snapshot.currentCycle ?? null;
-  const cycleTrace = traceForCurrentCycle(snapshot);
+  const liveCycle = snapshot.currentCycle ?? null;
+  const liveCycleTrace = traceForCurrentCycle(snapshot);
+  const cycle = frozenFrame ? frozenFrame.cycle : liveCycle;
+  const cycleTrace = frozenFrame ? frozenFrame.trace : liveCycleTrace;
   const currentDisposition = cycle?.disposition ?? status?.lastDisposition ?? snapshot.latestTrace?.disposition;
   const currentOutcome = outcomeFromDisposition(currentDisposition);
   const yieldValue = status ? yieldPercent(status) : null;
   const isStale = networkStale || isSnapshotStale(snapshot.capturedAt);
+  const currentStationId = status?.stationId ?? activeStationId ?? 'default';
+  const filteredTraces = snapshot.recentTraces.filter((item) => {
+    const disp = item.disposition.trim().toUpperCase();
+    if (historyFilter !== 'ALL' && disp !== historyFilter) return false;
+    if (historySearch.trim() && !item.runId.toLowerCase().includes(historySearch.trim().toLowerCase())) return false;
+    return true;
+  });
 
   return <div className={'production-page' + (kiosk ? ' is-kiosk' : '')} data-stale={isStale ? 'true' : undefined}>
     {contextHolder}
@@ -170,6 +282,18 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         <span>{text('独立生产界面 · 无需进入流程编辑器', 'Standalone production console')}</span>
       </div>
       <div className="production-status-bar">
+        <div className="production-status-item">
+          <span>{text('当前工位', 'Station')}</span>
+          {!kiosk && stations.length > 1
+            ? <Select size="small" value={currentStationId} style={{ minWidth: 120 }}
+              options={stations.map((s) => ({ value: s.id, label: s.name }))}
+              onChange={(next) => {
+                setFrozenFrame(null);
+                setSelectedNodeId(null);
+                setActiveStationId(next);
+              }} />
+            : <strong>{stations.find((s) => s.id === currentStationId)?.name ?? currentStationId}</strong>}
+        </div>
         <div className="production-status-item">
           <span>{text('设备状态', 'Equipment')}</span>
           <strong data-level={equipmentLevel}>
@@ -204,10 +328,16 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         </div>
         <div className="production-status-item">
           <span>{text('最后更新', 'Updated')}</span>
-          <strong>{lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '—'}</strong>
+          <Space size={6}>
+            <strong>{lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '—'}</strong>
+            {!kiosk && <Button size="small" type={paused ? 'primary' : 'text'}
+              onClick={() => setPaused((prev) => !prev)}>
+              {paused ? text('恢复刷新', 'Resume') : text('暂停', 'Pause')}
+            </Button>}
+          </Space>
         </div>
       </div>
-      <div className="production-actions">
+      {!kiosk && <div className="production-actions">
         <Button type="primary" loading={busy.has('start')} disabled={startBlocked || busy.size > 0}
           onClick={startProduction}>{text('启动', 'Start')}</Button>
         <Popconfirm title={text('确认停止生产？', 'Stop production?')}
@@ -226,7 +356,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         <Button onClick={() => setRecipeOpen(true)}>{text('换型', 'Switch recipe')}</Button>
         <Button onClick={() => setHistoryOpen(true)}>{text('历史查询', 'History')}</Button>
         <Button type="text" onClick={() => setGuideOpen(true)}>{text('操作指引', 'Operator guide')}</Button>
-      </div>
+      </div>}
     </header>
 
     {isStale && <Alert type="error" showIcon title={text('数据已过期（网络中断或读取失败）', 'Data is stale (network interrupted or read failed)')}
@@ -245,16 +375,38 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
 
     <main className="production-layout">
       <section className="production-column-main">
-        <InspectionImagePanel trace={cycleTrace} cycle={cycle} />
+        <InspectionImagePanel
+          trace={cycleTrace}
+          cycle={cycle}
+          highlightedNodeId={selectedNodeId}
+          frozen={Boolean(frozenFrame)}
+          onToggleFrozen={(next) => setFrozenFrame(next ? { trace: liveCycleTrace, cycle: liveCycle } : null)}
+        />
         <div className="production-split">
-          <InspectionResultPanel snapshot={snapshot} cycle={cycle} />
-          <MeasurementResultPanel trace={cycleTrace} cycle={cycle} />
+          <InspectionResultPanel
+            snapshot={snapshot}
+            cycle={cycle}
+            onReviewDecision={kiosk ? undefined : (runId, disp) => void submitReviewDecision(runId, disp)}
+            reviewBusy={reviewBusy}
+          />
+          <MeasurementResultPanel
+            trace={cycleTrace}
+            cycle={cycle}
+            selectedNodeId={selectedNodeId}
+            onSelectNode={setSelectedNodeId}
+          />
         </div>
       </section>
       <aside className="production-column-side">
         <ProductionStatisticsPanel snapshot={snapshot} />
         <DeviceStatusPanel snapshot={snapshot} />
-        <AlarmPanel snapshot={snapshot} onAck={acknowledgeAlarm} busyId={busy.values().next().value} />
+        <AlarmPanel
+          snapshot={snapshot}
+          onAck={kiosk ? undefined : acknowledgeAlarm}
+          onBatchAck={kiosk ? undefined : (ids) => void batchAcknowledgeAlarms(ids)}
+          busyId={busy.values().next().value}
+          batchBusy={batchAckBusy}
+        />
       </aside>
     </main>
 
@@ -266,21 +418,51 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         'Production keeps running on the backend; closing or refreshing this page does not stop it.')}</span>
     </footer>
 
-    <Modal open={recipeOpen} onCancel={() => setRecipeOpen(false)} footer={null}
+    <Modal open={recipeOpen} onCancel={() => setRecipeOpen(false)} footer={null} destroyOnHidden
       width="min(860px, calc(100vw - 32px))"
       title={text('换型 · 配方依赖校验', 'Switch recipe · dependency check')}>
       <RecipeSwitchPanel snapshot={snapshot} stationId={scopedId}
         onSwitched={() => { setRecipeOpen(false); void refresh(); }} />
     </Modal>
 
-    <Modal open={historyOpen} onCancel={() => setHistoryOpen(false)} footer={null}
-      width="min(980px, calc(100vw - 32px))"
+    <Modal open={historyOpen} onCancel={() => { setHistoryOpen(false); setReplayTrace(null); setReplayError(undefined); }} footer={null}
+      width="min(1080px, calc(100vw - 32px))"
       title={text('历史查询 · 最近生产记录', 'History · recent production runs')}>
-      {snapshot.recentTraces.length === 0
+      <Space wrap style={{ marginBottom: 12, justifyContent: 'space-between', width: '100%' }}>
+        <Segmented
+          size="small"
+          value={historyFilter}
+          onChange={(value) => setHistoryFilter(value as 'ALL' | 'OK' | 'NG' | 'REVIEW' | 'ERROR')}
+          options={[
+            { label: text('全部', 'All'), value: 'ALL' },
+            { label: 'OK', value: 'OK' },
+            { label: 'NG', value: 'NG' },
+            { label: text('待复检', 'Review'), value: 'REVIEW' },
+            { label: text('异常', 'Error'), value: 'ERROR' },
+          ]}
+        />
+        <Input.Search
+          size="small"
+          allowClear
+          style={{ width: 240 }}
+          placeholder={text('搜索运行 ID', 'Search Run ID')}
+          value={historySearch}
+          onChange={(e) => setHistorySearch(e.target.value)}
+        />
+      </Space>
+      {filteredTraces.length === 0
         ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
-          description={text('当前配方暂无生产记录。', 'No production records for the current recipe.')} />
-        : <Table<OperatorTraceSummary> size="small" rowKey="runId" pagination={{ pageSize: 20 }}
-          columns={historyColumns} dataSource={snapshot.recentTraces} />}
+          description={text('没有符合条件的历史生产记录。', 'No matching production records.')} />
+        : <Table<OperatorTraceSummary> size="small" rowKey="runId" pagination={{ pageSize: 8 }}
+          columns={historyColumns} dataSource={filteredTraces} />}
+      {replayError && <Alert type="error" showIcon style={{ marginTop: 12 }} title={replayError} />}
+      {replayLoading && <div className="production-loading" style={{ minHeight: 120 }}><Spin /></div>}
+      {replayTrace && !replayLoading && (
+        <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
+          <InspectionImagePanel trace={replayTrace} />
+          <MeasurementResultPanel trace={replayTrace} />
+        </div>
+      )}
     </Modal>
 
     <Modal open={guideOpen} onCancel={() => setGuideOpen(false)} footer={null}

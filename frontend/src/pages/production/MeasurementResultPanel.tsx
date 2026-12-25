@@ -1,4 +1,5 @@
-import { Descriptions, Empty, Table, Tag } from 'antd';
+import { useState } from 'react';
+import { Descriptions, Empty, Switch, Table, Tag } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { useI18n } from '../../i18n/provider';
 import { extractMeasurements, type MeasurementRow, type OperatorCycleSnapshot, type OperatorTrace } from './productionConsole';
@@ -103,14 +104,30 @@ function decisionText(grade: string, lang: 'zh' | 'en'): string {
   return lang === 'en' ? entry[1] : entry[0];
 }
 
-export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace | null; cycle?: OperatorCycleSnapshot | null }) {
+export function MeasurementResultPanel({
+  trace,
+  cycle,
+  selectedNodeId,
+  onSelectNode,
+}: {
+  trace?: OperatorTrace | null;
+  cycle?: OperatorCycleSnapshot | null;
+  selectedNodeId?: string | null;
+  onSelectNode?: (nodeId: string | null) => void;
+}) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [showDetails, setShowDetails] = useState(false);
   const pendingForCycle = cycle?.imagePending === true
     || (cycle != null && (!trace || trace.runId !== cycle.runId));
   const rows = pendingForCycle ? [] : extractMeasurements(trace?.nodeReports ?? []);
-  const columns: TableColumnsType<MeasurementRow> = [
-    { title: text('测量项', 'Item'), dataIndex: 'label', ellipsis: true, width: 140 },
+  const isOutOfTolerance = (row: MeasurementRow): boolean => {
+    if (row.passed === false) return true;
+    if (row.passed === true || row.value === null) return false;
+    return (row.lower !== null && row.value < row.lower) || (row.upper !== null && row.value > row.upper);
+  };
+  const coreColumns: TableColumnsType<MeasurementRow> = [
+    { title: text('测量项', 'Item'), dataIndex: 'label', ellipsis: true, width: 140, fixed: 'left' },
     {
       title: text('实测值', 'Measured'), width: 96, align: 'right',
       render: (_: unknown, row: MeasurementRow) => formatNumber(row.value),
@@ -126,11 +143,13 @@ export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace
     {
       title: text('偏差', 'Deviation'), width: 86, align: 'right',
       render: (_: unknown, row: MeasurementRow) => <span
-        style={{ color: row.deviation !== null && Math.abs(row.deviation) > (row.upper !== null && row.lower !== null
-          ? Math.max(Math.abs(row.upper - row.lower) / 2, 1e-6) : Number.POSITIVE_INFINITY) ? 'var(--vs-text-danger)' : undefined }}>
+        style={{ color: isOutOfTolerance(row) ? 'var(--vs-text-danger)' : undefined }}>
         {formatNumber(row.deviation)}
       </span>,
     },
+    { title: text('单位', 'Unit'), dataIndex: 'unit', width: 64 },
+  ];
+  const detailColumns: TableColumnsType<MeasurementRow> = [
     {
       title: text('拟合残差', 'Residual'), width: 94, align: 'right',
       render: (_: unknown, row: MeasurementRow) => formatNumber(row.residualRms),
@@ -145,7 +164,6 @@ export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace
       title: text('覆盖率', 'Coverage'), width: 84, align: 'right',
       render: (_: unknown, row: MeasurementRow) => formatPercent(row.coverageRatio),
     },
-    { title: text('单位', 'Unit'), dataIndex: 'unit', width: 72 },
     {
       title: text('测量质量', 'Quality'), width: 96,
       render: (_: unknown, row: MeasurementRow) => row.qualityGrade
@@ -153,7 +171,15 @@ export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace
         : <span className="production-muted">—</span>,
     },
     {
-      title: text('可信判定', 'Trust decision'), width: 112,
+      title: text('原因代码', 'reasonCode'), width: 132, ellipsis: true,
+      render: (_: unknown, row: MeasurementRow) => row.reasonCode
+        ? <code>{row.reasonCode}</code>
+        : <span className="production-muted">—</span>,
+    },
+  ];
+  const tailColumns: TableColumnsType<MeasurementRow> = [
+    {
+      title: text('可信判定', 'Trust decision'), width: 108, fixed: 'right',
       render: (_: unknown, row: MeasurementRow) => {
         const decision = effectiveDecision(row);
         return decision
@@ -162,24 +188,28 @@ export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace
       },
     },
     {
-      title: text('原因代码', 'reasonCode'), width: 132, ellipsis: true,
-      render: (_: unknown, row: MeasurementRow) => row.reasonCode
-        ? <code>{row.reasonCode}</code>
-        : <span className="production-muted">—</span>,
-    },
-    {
-      title: text('判定', 'Result'), width: 96,
+      title: text('判定', 'Result'), width: 88, fixed: 'right',
       render: (_: unknown, row: MeasurementRow) => {
         const grade = effectiveGrade(row);
         return <Tag color={gradeColors[grade] ?? 'default'}>{decisionText(grade, lang)}</Tag>;
       },
     },
   ];
+  const columns = showDetails
+    ? [...coreColumns, ...detailColumns, ...tailColumns]
+    : [...coreColumns, ...tailColumns];
 
   return <section className="production-card production-measurement-card">
     <header className="production-card-head">
       <h3>{text('测量数据', 'Measurements')}</h3>
-      <span className="production-muted">{rows.length} {text('项', 'items')}</span>
+      <div className="production-card-head-tools">
+        <span className="production-muted">{rows.length} {text('项', 'items')}</span>
+        <label className="production-muted" style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+          <span>{text('详细列', 'Details')}</span>
+          <Switch size="small" checked={showDetails} onChange={setShowDetails}
+            aria-label={text('详细列', 'Details')} />
+        </label>
+      </div>
     </header>
     {rows.length === 0
       ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -187,7 +217,12 @@ export function MeasurementResultPanel({ trace, cycle }: { trace?: OperatorTrace
           ? text('当前周期测量结果加载中…', 'Loading measurements for the current cycle…')
           : text('本次运行没有测量节点输出。', 'No measurement node output in this run.')} />
       : <Table<MeasurementRow> size="small" rowKey={(row) => `${row.nodeId}-${row.nodeType}`}
-        pagination={false} scroll={{ x: 1240, y: 220 }} columns={columns} dataSource={rows}
+        pagination={false} scroll={{ x: showDetails ? 1240 : 'max-content', y: 220 }} columns={columns} dataSource={rows}
+        rowClassName={(row) => (selectedNodeId && row.nodeId === selectedNodeId ? 'production-measurement-row-selected' : '')}
+        onRow={onSelectNode ? (row) => ({
+          onClick: () => onSelectNode(selectedNodeId === row.nodeId ? null : row.nodeId),
+          style: { cursor: 'pointer' },
+        }) : undefined}
         expandable={{
           rowExpandable: () => true,
           expandedRowRender: (row) => <MeasurementDetail row={row} />,
@@ -226,8 +261,8 @@ function MeasurementDetail({ row }: { row: MeasurementRow }) {
     { key: 'fitResidual', label: text('拟合残差', 'Fit residual'), children: formatNumber(row.fitResidual) },
     { key: 'inlierRatio', label: text('有效点比例', 'Inlier ratio'), children: formatPercent(row.inlierRatio) },
     { key: 'edgeStrength', label: text('边缘强度', 'Edge strength'), children: formatNumber(row.edgeStrength) },
-    { key: 'coverage', label: text('几何覆盖率', 'Coverage'), children: formatPercent(row.coverage) },
-    { key: 'calibration', label: text('标定编号', 'Calibration ID'), children: row.calibrationId ?? '—' },
+    { key: 'geometryCoverage', label: text('几何覆盖率', 'Coverage'), children: formatPercent(row.coverage) },
+    { key: 'calibrationId', label: text('标定编号', 'Calibration ID'), children: row.calibrationId ?? '—' },
     { key: 'calibrationVersion', label: text('标定版本', 'Calibration version'), children: row.calibrationVersion ?? '—' },
     { key: 'uncertainty', label: text('不确定度', 'Uncertainty'), children: formatNumber(row.uncertainty) },
     { key: 'uncertaintyKind', label: text('不确定度类型', 'Uncertainty kind'), children: uncertaintyKindText(row.uncertaintyKind, lang) },

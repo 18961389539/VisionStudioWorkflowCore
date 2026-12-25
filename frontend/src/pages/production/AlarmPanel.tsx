@@ -1,4 +1,5 @@
-import { Button, Empty, Tag } from 'antd';
+import { useState } from 'react';
+import { Button, Empty, Modal, Tag } from 'antd';
 import type { AlarmRecord } from '../../domain/types';
 import { alarmGuidance, localizeAlarmGuidance } from '../../domain/alarmGuidance';
 import { useI18n } from '../../i18n/provider';
@@ -50,21 +51,41 @@ function AlarmItem({ alarm, busy, onAck }: {
   </li>;
 }
 
-export function AlarmPanel({ snapshot, onAck, busyId }: {
+export function AlarmPanel({ snapshot, onAck, onBatchAck, busyId, batchBusy }: {
   snapshot: OperatorConsoleSnapshot;
   onAck?: (id: string) => void;
+  onBatchAck?: (ids: string[]) => void;
   busyId?: string;
+  batchBusy?: boolean;
 }) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [allOpen, setAllOpen] = useState(false);
   const alarms = snapshot.activeAlarms.slice(0, 8);
+  const nonCriticalPendingIds = snapshot.activeAlarms
+    .filter((alarm) => !alarm.acknowledged && alarm.severity !== 'Critical')
+    .map((alarm) => alarm.id);
+
   return <section className="production-card production-alarm-card">
     <header className="production-card-head">
       <h3>{text('报警', 'Alarms')}</h3>
-      <span className="production-muted">
-        {text('活动', 'Active')} {snapshot.alarmSummary.activeCount} ·
-        {text('待确认', 'Pending')} {snapshot.alarmSummary.pendingCount}
-      </span>
+      <div className="production-card-head-tools">
+        <span className="production-muted">
+          {text('活动', 'Active')} {snapshot.alarmSummary.activeCount} ·
+          {text('待确认', 'Pending')} {snapshot.alarmSummary.pendingCount}
+        </span>
+        {onBatchAck && nonCriticalPendingIds.length > 0 && (
+          <Button size="small" loading={batchBusy}
+            onClick={() => onBatchAck(nonCriticalPendingIds)}>
+            {text(`批量确认(${nonCriticalPendingIds.length})`, `Ack non-critical (${nonCriticalPendingIds.length})`)}
+          </Button>
+        )}
+        {snapshot.activeAlarms.length > alarms.length && (
+          <Button size="small" type="link" onClick={() => setAllOpen(true)}>
+            {text('查看全部', 'View all')}
+          </Button>
+        )}
+      </div>
     </header>
     {alarms.length === 0
       ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -73,9 +94,17 @@ export function AlarmPanel({ snapshot, onAck, busyId }: {
         {alarms.map((alarm) => <AlarmItem key={alarm.id} alarm={alarm}
           busy={busyId === alarm.id} onAck={onAck} />)}
       </ul>}
-    {snapshot.alarmSummary.activeCount > alarms.length && <div className="production-muted">
-      {text(`仅显示最近 ${alarms.length} 条，共 ${snapshot.alarmSummary.activeCount} 条。`,
-        `Showing latest ${alarms.length} of ${snapshot.alarmSummary.activeCount}.`)}
+    {snapshot.activeAlarms.length > alarms.length && <div className="production-muted" style={{ marginTop: 6 }}>
+      {text(`仅显示最近 ${alarms.length} 条，共 ${snapshot.activeAlarms.length} 条。`,
+        `Showing latest ${alarms.length} of ${snapshot.activeAlarms.length}.`)}
     </div>}
+    <Modal open={allOpen} onCancel={() => setAllOpen(false)} footer={null}
+      width="min(760px, calc(100vw - 32px))"
+      title={text(`全部活动报警（${snapshot.activeAlarms.length}）`, `All active alarms (${snapshot.activeAlarms.length})`)}>
+      <ul className="production-alarm-list" style={{ maxHeight: '65vh' }}>
+        {snapshot.activeAlarms.map((alarm) => <AlarmItem key={alarm.id} alarm={alarm}
+          busy={busyId === alarm.id} onAck={onAck} />)}
+      </ul>
+    </Modal>
   </section>;
 }

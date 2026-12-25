@@ -77,7 +77,11 @@ export function RecipeSwitchPanel({ snapshot, stationId, onSwitched }: {
   const [busy, setBusy] = useState<'check' | 'switch'>();
   const [error, setError] = useState<string>();
 
-  useEffect(() => setSelected(currentJobId), [currentJobId]);
+  useEffect(() => {
+    setSelected(currentJobId);
+    setCheck(undefined);
+    setError(undefined);
+  }, [currentJobId, stationId]);
 
   useEffect(() => {
     const text = (zh: string, en: string) => (lang === 'en' ? en : zh);

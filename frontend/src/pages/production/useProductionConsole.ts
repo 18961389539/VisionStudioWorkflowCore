@@ -2,9 +2,19 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, isTimeoutError, readJsonResponse } from '../../services/apiClient';
 import { production } from '../../services/endpoints';
 import { getInitialLang } from '../../i18n';
-import { isOperatorConsoleSnapshot, type OperatorConsoleSnapshot } from './productionConsole';
+import { isOperatorConsoleSnapshot, type OperatorConsoleSnapshot, type ProductionConsoleState } from './productionConsole';
 
 const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
+
+export function adaptiveIntervalMs(state: ProductionConsoleState | undefined, baseMs = 3_000): number {
+  if (state === 'Running' || state === 'Starting' || state === 'Stopping' || state === 'Recovering') {
+    return Math.min(baseMs, 1_500);
+  }
+  if (state === 'Stopped' || state === 'Faulted') {
+    return Math.max(baseMs, 5_000);
+  }
+  return baseMs;
+}
 
 /**
  * 独立生产运行界面的轮询钩子。
@@ -12,6 +22,7 @@ const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
  * - 只读快照：所有区域共享同一份数据，避免状态、良率、报警来自不同时刻；
  * - 失败不清空上一次快照：车间里“0 产量”比“数据过期”更危险，
  *   页面会明确标注最后更新时间；
+ * - 自适应节流：运行中缩短轮询间隔，停机/故障时放宽间隔，支持手动暂停；
  * - 页面隐藏时停止轮询、恢复可见时立即补读；前端关闭不影响后端生产循环。
  */
 export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
@@ -19,10 +30,12 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
   const [error, setError] = useState<string>();
   const [stale, setStale] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [paused, setPaused] = useState(false);
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date>();
   const [visible, setVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
   const active = useRef(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
+  const effectiveIntervalMs = adaptiveIntervalMs(snapshot?.status.state, intervalMs);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -64,15 +77,17 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
 
   useEffect(() => {
     active.current = true;
-    void read();
-    const timer = visible ? window.setInterval(() => void read(), intervalMs) : undefined;
+    if (!paused && visible) void read();
+    const timer = visible && !paused
+      ? window.setInterval(() => void read(), effectiveIntervalMs)
+      : undefined;
     return () => {
       active.current = false;
       window.clearInterval(timer);
       inFlight.current?.abort();
       inFlight.current = undefined;
     };
-  }, [read, visible, intervalMs]);
+  }, [read, visible, paused, effectiveIntervalMs]);
 
-  return { snapshot, error, stale, refreshing, lastUpdatedAt, refresh: read };
+  return { snapshot, error, stale, refreshing, lastUpdatedAt, paused, setPaused, effectiveIntervalMs, refresh: read };
 }

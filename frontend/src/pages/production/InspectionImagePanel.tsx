@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { Empty, Segmented, Spin, Tag } from 'antd';
+import { useEffect, useRef, useState } from 'react';
+import { Button, Empty, Segmented, Spin, Tag } from 'antd';
 import type { VisionOverlay } from '../../domain/types';
 import { traces } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
@@ -7,13 +7,19 @@ import type { OperatorCycleSnapshot, OperatorTrace } from './productionConsole';
 
 type View = 'original' | 'result' | 'defects';
 
-function OverlayShape({ overlay }: { overlay: VisionOverlay }) {
+function OverlayShape({ overlay, highlighted, dimmed }: {
+  overlay: VisionOverlay;
+  highlighted?: boolean;
+  dimmed?: boolean;
+}) {
   const stroke = overlay.stroke || '#52c41a';
-  const strokeWidth = overlay.strokeWidth || 2;
+  const baseWidth = overlay.strokeWidth || 2;
+  const strokeWidth = highlighted ? Math.max(baseWidth + 2, 4) : baseWidth;
   const common = {
     stroke,
     strokeWidth,
     fill: overlay.fill ?? 'none',
+    opacity: dimmed ? 0.25 : 1,
     vectorEffect: 'non-scaling-stroke' as const,
   };
   switch (overlay.type) {
@@ -58,15 +64,62 @@ function OverlayShape({ overlay }: { overlay: VisionOverlay }) {
   }
 }
 
-export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace | null; cycle?: OperatorCycleSnapshot | null }) {
+export function InspectionImagePanel({
+  trace,
+  cycle,
+  highlightedNodeId,
+  frozen,
+  onToggleFrozen,
+}: {
+  trace?: OperatorTrace | null;
+  cycle?: OperatorCycleSnapshot | null;
+  highlightedNodeId?: string | null;
+  frozen?: boolean;
+  onToggleFrozen?: (next: boolean) => void;
+}) {
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [view, setView] = useState<View>('result');
+  const [localFrozen, setLocalFrozen] = useState(false);
+  const [scale, setScale] = useState(1);
+  const [offset, setOffset] = useState({ x: 0, y: 0 });
+  const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
+  const lastTraceRef = useRef<OperatorTrace | null>(null);
 
-  // 新周期判定已更新但对应图像/追溯尚未就绪：明确显示加载中，绝不显示上一件工件的图。
-  const waitingForCycle = cycle?.imagePending === true
-    || (cycle != null && (!trace || trace.runId !== cycle.runId));
-  if (waitingForCycle) {
+  const isFrozen = frozen ?? localFrozen;
+  const setFrozen = (next: boolean) => {
+    if (onToggleFrozen) onToggleFrozen(next);
+    else setLocalFrozen(next);
+  };
+
+  // 新周期判定已更新但对应图像/追溯尚未就绪：明确显示加载中，绝不把上一件工件误认为当前件。
+  const waitingForCycle = !isFrozen && (cycle?.imagePending === true
+    || (cycle != null && (!trace || trace.runId !== cycle.runId)));
+
+  useEffect(() => {
+    if (!waitingForCycle && trace) {
+      lastTraceRef.current = trace;
+    }
+  }, [waitingForCycle, trace]);
+
+  const activeTrace = waitingForCycle ? lastTraceRef.current : (trace ?? null);
+
+  const resetZoom = () => {
+    setScale(1);
+    setOffset({ x: 0, y: 0 });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+    setScale((prev) => {
+      const next = Math.min(8, Math.max(1, Number((prev * factor).toFixed(2))));
+      if (next === 1) setOffset({ x: 0, y: 0 });
+      return next;
+    });
+  };
+
+  if (waitingForCycle && !activeTrace) {
     return <section className="production-card production-image-card" data-image-state="pending">
       <header className="production-card-head"><h3>{text('实时图像', 'Live image')}</h3></header>
       <div className="production-loading" role="status">
@@ -76,7 +129,7 @@ export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace |
     </section>;
   }
 
-  if (!trace) {
+  if (!activeTrace) {
     return <section className="production-card production-image-card">
       <header className="production-card-head"><h3>{text('实时图像', 'Live image')}</h3></header>
       <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
@@ -85,30 +138,37 @@ export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace |
     </section>;
   }
 
-  const defectNodeIds = new Set(trace.nodeReports
+  const defectNodeIds = new Set(activeTrace.nodeReports
     .filter((report) => report.nodeType.toLowerCase().startsWith('defect.'))
     .map((report) => report.nodeId));
   const visibleOverlays = view === 'original' ? []
-    : view === 'defects' ? trace.overlays.filter((overlay) => overlay.nodeId && defectNodeIds.has(overlay.nodeId))
-      : trace.overlays;
-  const width = trace.previewWidth > 0 ? trace.previewWidth : 1920;
-  const height = trace.previewHeight > 0 ? trace.previewHeight : 1080;
-  const url = traces.preview(trace.runId);
-  const outcome = localizeStatus(trace.disposition) ?? trace.disposition;
+    : view === 'defects' ? activeTrace.overlays.filter((overlay) => overlay.nodeId && defectNodeIds.has(overlay.nodeId))
+      : activeTrace.overlays;
+  const width = activeTrace.previewWidth > 0 ? activeTrace.previewWidth : 1920;
+  const height = activeTrace.previewHeight > 0 ? activeTrace.previewHeight : 1080;
+  const url = traces.preview(activeTrace.runId);
+  const outcome = localizeStatus(activeTrace.disposition) ?? activeTrace.disposition;
 
-  return <section className="production-card production-image-card">
+  return <section className="production-card production-image-card" data-image-state={waitingForCycle ? 'pending' : undefined}>
     <header className="production-card-head">
       <div>
         <h3>{text('实时图像', 'Live image')}</h3>
         <span className="production-muted">
-          {new Date(trace.startedAt).toLocaleTimeString(dateLocale)}
-          {' · '}{trace.runId.slice(0, 12)}
-          {' · '}{trace.totalDurationMs.toFixed(1)} ms
+          {new Date(activeTrace.startedAt).toLocaleTimeString(dateLocale)}
+          {' · '}{activeTrace.runId.slice(0, 12)}
+          {' · '}{activeTrace.totalDurationMs.toFixed(1)} ms
         </span>
       </div>
       <div className="production-card-head-tools">
-        <Tag color={trace.disposition.toUpperCase() === 'NG' ? 'red'
-          : trace.disposition.toUpperCase() === 'OK' ? 'green' : 'orange'}>{outcome}</Tag>
+        <Tag color={activeTrace.disposition.toUpperCase() === 'NG' ? 'red'
+          : activeTrace.disposition.toUpperCase() === 'OK' ? 'green' : 'orange'}>{outcome}</Tag>
+        <Button size="small" type={isFrozen ? 'primary' : 'default'}
+          onClick={() => setFrozen(!isFrozen)}>
+          {isFrozen ? text('恢复实时', 'Resume') : text('冻结画面', 'Freeze')}
+        </Button>
+        {scale > 1 && <Button size="small" onClick={resetZoom}>
+          {text('适应窗口', 'Reset zoom')} ({Math.round(scale * 100)}%)
+        </Button>}
         <Segmented<View> size="small" value={view} onChange={setView} options={[
           { label: text('原图', 'Original'), value: 'original' },
           { label: text('检测结果', 'Result'), value: 'result' },
@@ -116,15 +176,49 @@ export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace |
         ]} />
       </div>
     </header>
-    <div className="production-image-stage">
-      {!trace.hasPreview
+    <div className="production-image-stage"
+      onWheel={handleWheel}
+      onPointerDown={(e) => {
+        if (scale <= 1) return;
+        dragRef.current = { x: e.clientX, y: e.clientY, ox: offset.x, oy: offset.y };
+      }}
+      onPointerMove={(e) => {
+        if (!dragRef.current) return;
+        setOffset({
+          x: dragRef.current.ox + (e.clientX - dragRef.current.x),
+          y: dragRef.current.oy + (e.clientY - dragRef.current.y),
+        });
+      }}
+      onPointerUp={() => { dragRef.current = null; }}
+      onPointerLeave={() => { dragRef.current = null; }}
+      style={{ cursor: scale > 1 ? 'grab' : 'default' }}>
+      {waitingForCycle && <div className="production-image-pending-badge" role="status">
+        <Spin size="small" />
+        <span>{text('当前图片加载中…', 'Loading current image…')}</span>
+      </div>}
+      {isFrozen && <div className="production-image-frozen-badge">
+        {text('已冻结当前帧', 'Frame frozen')}
+      </div>}
+      {!activeTrace.hasPreview
         ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}
           description={text('该次运行未保存预览图。', 'No preview image was saved for this run.')} />
-        : <div className="production-image-frame">
-          <img className="production-image" src={url} alt={text('最近检验图像', 'Latest inspection image')} />
+        : <div className="production-image-frame"
+          style={{
+            transform: `translate(${offset.x}px, ${offset.y}px) scale(${scale})`,
+            transformOrigin: 'center center',
+            transition: dragRef.current ? 'none' : 'transform 0.1s ease-out',
+          }}>
+          <img className="production-image" src={url} alt={text('最近检验图像', 'Latest inspection image')} draggable={false} />
           <svg className="production-overlay" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none"
             aria-label={text('检测叠加层', 'Inspection overlays')}>
-            {visibleOverlays.map((overlay) => <OverlayShape key={overlay.id} overlay={overlay} />)}
+            {visibleOverlays.map((overlay) => (
+              <OverlayShape
+                key={overlay.id}
+                overlay={overlay}
+                highlighted={Boolean(highlightedNodeId && overlay.nodeId === highlightedNodeId)}
+                dimmed={Boolean(highlightedNodeId && overlay.nodeId !== highlightedNodeId)}
+              />
+            ))}
           </svg>
         </div>}
     </div>
@@ -132,7 +226,7 @@ export function InspectionImagePanel({ trace, cycle }: { trace?: OperatorTrace |
       <span>{text('叠加层', 'Overlays')} {visibleOverlays.length}
         {view === 'defects' && defectNodeIds.size === 0
           ? text(' · 本次未运行缺陷节点', ' · no defect node in this run') : ''}</span>
-      <span>{text('图像尺寸', 'Image size')} {width} × {height}</span>
+      <span>{text('图像尺寸', 'Image size')} {width} × {height} · {Math.round(scale * 100)}%</span>
     </footer>
   </section>;
 }

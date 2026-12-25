@@ -64,19 +64,66 @@ export function planControlFanout(
   if (branchNodes.some((node) => !node)) {
     return { kind: 'manual', reason: '分支目标已变化，请重新选择连接目标' };
   }
-  const branchHasContinuation = (node: Node | undefined) => edges.some((edge) =>
-    edge.source === node?.id && isControlEdge(edge, nodes)
-  );
-  if (branchNodes.some(branchHasContinuation)) {
+
+  const collectControlReachable = (startId: string): Map<string, number> => {
+    const distances = new Map<string, number>([[startId, 0]]);
+    const queue: string[] = [startId];
+    for (let i = 0; i < queue.length; i += 1) {
+      const current = queue[i]!;
+      const dist = distances.get(current)!;
+      for (const edge of edges) {
+        if (edge.source !== current || !isControlEdge(edge, nodes)) continue;
+        if (!distances.has(edge.target)) {
+          distances.set(edge.target, dist + 1);
+          queue.push(edge.target);
+        }
+      }
+    }
+    return distances;
+  };
+
+  const reach1 = collectControlReachable(branch1);
+  const reach2 = collectControlReachable(branch2);
+  if (reach1.has(branch2) || reach2.has(branch1)) {
     return {
       kind: 'manual',
-      reason: '分支目标已经包含后续控制流程，自动插入汇合点可能改变执行顺序；请在需要的位置显式添加 Parallel/Join'
+      reason: '两条分支存在前后串联关系，无法直接并行；请调整控制流向'
     };
   }
-  if (branchNodes.some((node) => !portsOf(node, 'outputs').some((port) => port.name === 'next' && port.dataType === 'Control'))) {
+
+  const commonIds = [...reach1.keys()].filter((id) => reach2.has(id));
+  let branch1Set: Set<string>;
+  let branch2Set: Set<string>;
+
+  if (commonIds.length > 0) {
+    commonIds.sort((a, b) => (reach1.get(a)! + reach2.get(a)!) - (reach1.get(b)! + reach2.get(b)!));
+    const nearestJoinId = commonIds[0]!;
+    const nearestJoinNode = nodes.find((node) => node.id === nearestJoinId);
+    if (String(nearestJoinNode?.data?.typeKey ?? '') !== 'flow.join') {
+      return {
+        kind: 'manual',
+        reason: '两条分支在下游汇聚到非 Join 节点，请在汇合处添加 Join 节点后再连接'
+      };
+    }
+    const commonSet = new Set(commonIds);
+    branch1Set = new Set([...reach1.keys()].filter((id) => !commonSet.has(id)));
+    branch2Set = new Set([...reach2.keys()].filter((id) => !commonSet.has(id)));
+  } else {
+    branch1Set = new Set(reach1.keys());
+    branch2Set = new Set(reach2.keys());
+  }
+
+  const hasCrossBranchData = edges.some((edge) =>
+    !isControlEdge(edge, nodes)
+    && (
+      (branch1Set.has(edge.source) && branch2Set.has(edge.target))
+      || (branch2Set.has(edge.source) && branch1Set.has(edge.target))
+    )
+  );
+  if (hasCrossBranchData) {
     return {
       kind: 'manual',
-      reason: '分支终点没有可连接的“下一步”控制端口，无法自动添加 Join；请显式编排分支'
+      reason: '两条并行分支之间存在跨分支数据连线；并行分支在汇合前必须数据独立'
     };
   }
 

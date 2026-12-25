@@ -1,8 +1,11 @@
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { AlarmPanel } from '../pages/production/AlarmPanel';
 import { DeviceStatusPanel } from '../pages/production/DeviceStatusPanel';
+import { InspectionImagePanel } from '../pages/production/InspectionImagePanel';
 import { InspectionResultPanel } from '../pages/production/InspectionResultPanel';
 import { MeasurementResultPanel } from '../pages/production/MeasurementResultPanel';
+import ProductionPage from '../pages/production/ProductionPage';
 import { RecipeSwitchPanel } from '../pages/production/RecipeSwitchPanel';
 import type { OperatorConsoleSnapshot } from '../pages/production/productionConsole';
 import type { NodeRunReport } from '../domain/types';
@@ -113,14 +116,141 @@ describe('production panels', () => {
       } as unknown as NodeRunReport],
     };
     render(<MeasurementResultPanel trace={trace} />);
+    expect(screen.queryByText('0.420')).toBeNull();
+    expect(screen.getAllByText('需人工复核').length).toBeGreaterThan(0);
+    expect(screen.getAllByText('可信判定').length).toBeGreaterThan(0);
+
+    fireEvent.click(screen.getByRole('switch', { name: '详细列' }));
     expect(screen.getByText('0.420')).toBeTruthy();
     expect(screen.getByText('186/200')).toBeTruthy();
     expect(screen.getByText('96.2%')).toBeTruthy();
     expect(screen.getByText('需复检')).toBeTruthy();
     expect(screen.getByText('rmsExceeded')).toBeTruthy();
-    // 第 9 项：可信判定列展示 Review（需人工复核），与质量等级“需复检”分开呈现。
-    expect(screen.getAllByText('需人工复核').length).toBeGreaterThan(0);
-    expect(screen.getAllByText('可信判定').length).toBeGreaterThan(0);
+  });
+
+  it('highlights asymmetric tolerance violations using passed/bounds instead of symmetric half-width', () => {
+    const trace = {
+      ...snapshot.latestTrace!,
+      nodeReports: [{
+        nodeId: 'asym-1',
+        nodeType: 'measure.caliperWidth',
+        success: true,
+        durationMs: 4,
+        summary: {
+          value: 10.02, nominal: 10.0, lowerLimit: 9.99, upperLimit: 10.01,
+          deviation: 0.02, unit: 'mm', passed: false, found: true,
+        },
+      } as unknown as NodeRunReport],
+    };
+    render(<MeasurementResultPanel trace={trace} />);
+    const dev = screen.getByText('0.020');
+    expect(dev.style.color).toBe('var(--vs-text-danger)');
+  });
+
+  it('hides action buttons and alarm acknowledge buttons in kiosk mode', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/production/operator-console')) {
+        return new Response(JSON.stringify(snapshot), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+    render(<ProductionPage kiosk />);
+    await waitFor(() => expect(screen.getByText('Bracket inspection')).toBeTruthy());
+    expect(screen.queryByRole('button', { name: '启动' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '换型' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '确认' })).toBeNull();
+  });
+
+  it('supports frame freeze and measurement-to-overlay highlight', () => {
+    const onSelect = vi.fn();
+    const trace = {
+      ...snapshot.latestTrace!,
+      overlays: [{ id: 'ov-1', nodeId: 'width-1', type: 'Rectangle' as const, x: 10, y: 10, width: 50, height: 20 }],
+    };
+    const { container } = render(
+      <>
+        <InspectionImagePanel trace={trace} highlightedNodeId="width-1" />
+        <MeasurementResultPanel trace={trace} selectedNodeId="width-1" onSelectNode={onSelect} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '冻结画面' }));
+    expect(screen.getByText('已冻结当前帧')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '恢复实时' })).toBeTruthy();
+    expect(container.querySelector('.production-measurement-row-selected')).toBeTruthy();
+    const rect = container.querySelector('svg.production-overlay rect');
+    expect(rect?.getAttribute('stroke-width')).toBe('4');
+  });
+
+  it('supports batch acknowledging non-critical alarms and viewing all alarms when over 8', () => {
+    const manyAlarms = Array.from({ length: 10 }, (_, idx) => ({
+      id: `alarm-${idx + 1}`,
+      code: `CODE-${idx + 1}`,
+      severity: idx === 0 ? ('Critical' as const) : ('Warning' as const),
+      source: 'ProductionRuntime',
+      message: `Alarm message ${idx + 1}`,
+      active: true,
+      acknowledged: false,
+      raisedAt: '2026-12-22T08:00:00Z',
+      occurrenceCount: 1,
+    }));
+    const onBatchAck = vi.fn();
+    render(
+      <AlarmPanel
+        snapshot={{
+          ...snapshot,
+          activeAlarms: manyAlarms,
+          alarmSummary: { activeCount: 10, criticalCount: 1, pendingCount: 10 },
+        }}
+        onAck={() => undefined}
+        onBatchAck={onBatchAck}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '批量确认(9)' }));
+    expect(onBatchAck).toHaveBeenCalledWith(manyAlarms.slice(1).map((a) => a.id));
+    fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
+    expect(screen.getByText('全部活动报警（10）')).toBeTruthy();
+  });
+
+  it('shows manual review buttons when current judgement is Review and calls review handler', () => {
+    const onReview = vi.fn();
+    render(
+      <InspectionResultPanel
+        snapshot={{
+          ...snapshot,
+          status: { ...snapshot.status, lastDisposition: 'REVIEW' },
+          latestTrace: { ...snapshot.latestTrace!, disposition: 'REVIEW' },
+        }}
+        onReviewDecision={onReview}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '复判 OK' }));
+    expect(onReview).toHaveBeenCalledWith('run-1', 'OK');
+  });
+
+  it('filters history records by disposition and runId search in ProductionPage', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes('/api/production/operator-console')) {
+        return new Response(JSON.stringify(snapshot), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      if (url.includes('/api/production/stations')) {
+        return new Response(JSON.stringify([{ stationId: 'default', name: '主工位' }, { stationId: 'st-2', name: '二号工位' }]),
+          { status: 200, headers: { 'Content-Type': 'application/json' } });
+      }
+      return new Response('{}', { status: 404 });
+    }));
+    render(<ProductionPage />);
+    await waitFor(() => expect(screen.getByText('Bracket inspection')).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '历史查询' }));
+    expect(screen.getByText('run-1')).toBeTruthy();
+    expect(screen.getByText('run-2')).toBeTruthy();
+
+    fireEvent.change(screen.getByPlaceholderText('搜索运行 ID'), { target: { value: 'run-2' } });
+    expect(screen.queryByText('run-1')).toBeNull();
+    expect(screen.getByText('run-2')).toBeTruthy();
+
+    fireEvent.click(screen.getByRole('button', { name: '暂停' }));
+    expect(screen.getByRole('button', { name: '恢复刷新' })).toBeTruthy();
   });
 
   it('marks unconfigured equipment categories instead of hiding them', () => {

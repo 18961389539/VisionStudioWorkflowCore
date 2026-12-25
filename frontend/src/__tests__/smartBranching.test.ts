@@ -36,20 +36,90 @@ describe('smart control branching', () => {
     expect(plan).toEqual({ kind: 'direct' });
   });
 
-  it('requires an explicit choice when a branch already has downstream control flow', () => {
+  it('allows direct fanout when a branch already has independent downstream control flow', () => {
     const nodes = [
       node('source', 'region.fromRange', 0),
       node('branch-a', 'measure.blobs', 300),
-      node('after-a', 'flow.result', 600),
-      node('branch-b', 'region.morphology', 320)
+      node('after-a', 'flow.result', 600, []),
+      node('branch-b', 'region.morphology', 320, [])
     ];
     const plan = planControlFanout(connection('source', 'branch-b'), nodes, [
       controlEdge('source-a', 'source', 'branch-a'),
       controlEdge('a-next', 'branch-a', 'after-a')
     ]);
 
+    expect(plan).toEqual({ kind: 'direct' });
+  });
+
+  it('allows direct fanout when both branches converge at a flow.join node', () => {
+    const nodes = [
+      node('source', 'region.fromRange', 0),
+      node('branch-a', 'measure.blobs', 300),
+      node('branch-b', 'region.morphology', 320),
+      node('join', 'flow.join', 600)
+    ];
+    const plan = planControlFanout(connection('source', 'branch-b'), nodes, [
+      controlEdge('source-a', 'source', 'branch-a'),
+      controlEdge('a-join', 'branch-a', 'join'),
+      controlEdge('b-join', 'branch-b', 'join')
+    ]);
+
+    expect(plan).toEqual({ kind: 'direct' });
+  });
+
+  it('blocks fanout when both branches converge at a non-join node', () => {
+    const nodes = [
+      node('source', 'region.fromRange', 0),
+      node('branch-a', 'measure.blobs', 300),
+      node('branch-b', 'region.morphology', 320),
+      node('result', 'flow.result', 600, [])
+    ];
+    const plan = planControlFanout(connection('source', 'branch-b'), nodes, [
+      controlEdge('source-a', 'source', 'branch-a'),
+      controlEdge('a-res', 'branch-a', 'result'),
+      controlEdge('b-res', 'branch-b', 'result')
+    ]);
+
     expect(plan.kind).toBe('manual');
-    if (plan.kind === 'manual') expect(plan.reason).toContain('显式添加 Parallel/Join');
+    if (plan.kind === 'manual') expect(plan.reason).toContain('非 Join 节点');
+  });
+
+  it('blocks fanout when branches have a cross-branch data dependency', () => {
+    const nodes = [
+      node('source', 'region.fromRange', 0),
+      node('branch-a', 'measure.blobs', 300),
+      node('branch-b', 'region.morphology', 320)
+    ];
+    const dataEdge: Edge = {
+      id: 'd1',
+      source: 'branch-a',
+      target: 'branch-b',
+      sourceHandle: 'region',
+      targetHandle: 'region',
+      data: { kind: 'data' }
+    };
+    const plan = planControlFanout(connection('source', 'branch-b'), nodes, [
+      controlEdge('source-a', 'source', 'branch-a'),
+      dataEdge
+    ]);
+
+    expect(plan.kind).toBe('manual');
+    if (plan.kind === 'manual') expect(plan.reason).toContain('跨分支数据连线');
+  });
+
+  it('blocks fanout when the new branch reaches the existing branch sequentially', () => {
+    const nodes = [
+      node('source', 'region.fromRange', 0),
+      node('branch-b', 'region.morphology', 300),
+      node('branch-a', 'measure.blobs', 500)
+    ];
+    const plan = planControlFanout(connection('source', 'branch-b'), nodes, [
+      controlEdge('source-a', 'source', 'branch-a'),
+      controlEdge('b-a', 'branch-b', 'branch-a')
+    ]);
+
+    expect(plan.kind).toBe('manual');
+    if (plan.kind === 'manual') expect(plan.reason).toContain('串联关系');
   });
 
   it('does not reinterpret dedicated branch outputs as a normal next fanout', () => {
