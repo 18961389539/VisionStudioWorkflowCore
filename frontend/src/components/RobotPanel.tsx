@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Empty, Form, InputNumber, message, Modal, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Empty, Form, InputNumber, message, Modal, Select, Space, Statistic, Switch, Table, Tag, Typography } from 'antd';
 import type { RobotCommandTraceRecord, RobotDescriptor, RobotRuntimeSettings } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { responseErrorMessage } from '../services/apiErrors';
 import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
-import { robots as robotEndpoints, robotTraces } from '../services/endpoints';
+import { ai, robots as robotEndpoints, robotTraces } from '../services/endpoints';
 import { useMonitorSnapshot } from '../hooks/useMonitorStream';
 import { useI18n } from '../i18n/provider';
 
@@ -33,6 +33,74 @@ const handshakeColor: Record<string, string> = {
 };
 const signalColor = (value: boolean, danger = false) => value ? (danger ? 'red' : 'green') : 'default';
 
+export type HandshakeAiFinding = {
+  severity: string;
+  category: string;
+  title: string;
+  detail: string;
+  recommendedAction: string;
+  stationId?: string | null;
+};
+
+export type StationHandshakePersistenceMetrics = {
+  totalWrites: number;
+  failedWrites: number;
+  readOnlyQueries: number;
+  lastWriteDurationMs: number;
+  averageWriteDurationMs: number;
+  maxWriteDurationMs: number;
+  p95WriteDurationMs: number;
+};
+
+export type VisionStationHandshakeSummary = {
+  stationId: string;
+  state: string;
+  connected: boolean;
+  recipeVersion: string;
+  faultCode?: string | null;
+  lastStatusCode?: string | null;
+  updatedAt: string;
+  busy: boolean;
+  ack: boolean;
+  done: boolean;
+  ready: boolean;
+};
+
+export type HandshakeAiDiagnoseResponse = {
+  diagnosisId: string;
+  stationId?: string | null;
+  overallHealth: string;
+  writeOperationIssued: boolean;
+  totalStations: number;
+  faultedStations: number;
+  pendingAckStations: number;
+  persistenceMetrics: StationHandshakePersistenceMetrics;
+  stations: VisionStationHandshakeSummary[];
+  findings: HandshakeAiFinding[];
+  recommendations: string[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+const aiHealthColor = (health: string) => {
+  const normalized = health.trim().toLowerCase();
+  if (normalized === 'critical') return 'red';
+  if (normalized === 'warning') return 'orange';
+  return 'green';
+};
+
+const aiSeverityColor = (severity: string) => {
+  const normalized = severity.trim().toLowerCase();
+  if (normalized === 'critical' || normalized === 'error') return 'red';
+  if (normalized === 'warning' || normalized === 'warn') return 'orange';
+  return 'blue';
+};
+
 export default function RobotPanel({ open, onClose }: Props) {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
@@ -41,6 +109,9 @@ export default function RobotPanel({ open, onClose }: Props) {
   const [traces, setTraces] = useState<RobotCommandTraceRecord[]>([]);
   const [selectedId, setSelectedId] = useState('virtual-abb-1');
   const [busy, setBusy] = useState('');
+  const [aiDiagnosing, setAiDiagnosing] = useState(false);
+  const [aiError, setAiError] = useState<string>();
+  const [aiDiagnosis, setAiDiagnosis] = useState<HandshakeAiDiagnoseResponse>();
   const [settingsForm] = Form.useForm<RobotRuntimeSettings>();
   const [targetForm] = Form.useForm<TargetForm>();
   const [messageApi, contextHolder] = message.useMessage();
@@ -161,6 +232,26 @@ export default function RobotPanel({ open, onClose }: Props) {
     } finally { setBusy(''); }
   };
 
+  const runHandshakeDiagnosis = async () => {
+    if (aiDiagnosing) return;
+    setAiDiagnosing(true);
+    setAiError(undefined);
+    try {
+      // 严格只读：仅查询工位握手快照与持久化指标，绝不触发运动控制或设备 ACK。
+      const result = await apiJson<HandshakeAiDiagnoseResponse>(ai.devicesHandshakeDiagnose, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useAiNarrative: true }),
+        errorLabel: text('AI 握手与通信诊断失败', 'AI handshake & comm diagnosis failed')
+      });
+      setAiDiagnosis(result);
+    } catch (error) {
+      setAiError(error instanceof Error ? error.message : text('AI 握手与通信诊断失败', 'AI handshake & comm diagnosis failed'));
+    } finally {
+      setAiDiagnosing(false);
+    }
+  };
+
   const sendTarget = async (values: TargetForm) => {
     if (!selected) return;
     setBusy('target');
@@ -191,11 +282,105 @@ export default function RobotPanel({ open, onClose }: Props) {
         <section>
           <Space style={{ marginBottom: 10 }} wrap>
             <Button onClick={() => refresh()}>{text('刷新', 'Refresh')}</Button>
+            <Button type="primary" ghost loading={aiDiagnosing} onClick={() => void runHandshakeDiagnosis()}>
+              {text('AI 握手与通信诊断', 'AI handshake & comm diagnosis')}
+            </Button>
             <Tag color="red">IRobot2DAdapter</Tag>
             <Tag color="blue">RobotManager</Tag>
             <Tag color="purple">{text('6 位握手信号', '6-bit handshake signals')}</Tag>
             <Tag color="cyan">TCP JSON :40501</Tag>
           </Space>
+          {(aiError || aiDiagnosis) && (
+            <Card
+              size="small"
+              style={{ marginBottom: 12 }}
+              title={text('AI 握手与通信诊断（只读）', 'AI Handshake & Comm Diagnosis (Read-only)')}
+              extra={aiDiagnosis && (
+                <Space size={4} wrap>
+                  <Tag color={aiHealthColor(aiDiagnosis.overallHealth)}>{localizeStatus(aiDiagnosis.overallHealth)}</Tag>
+                  <Tag color={aiDiagnosis.writeOperationIssued ? 'red' : 'green'}>
+                    {aiDiagnosis.writeOperationIssued
+                      ? text('存在写操作', 'Write issued')
+                      : text('只读未写 ACK/运动', 'Read-only · No ACK/motion')}
+                  </Tag>
+                </Space>
+              )}
+            >
+              {aiError && <Alert type="error" showIcon message={aiError} style={{ marginBottom: aiDiagnosis ? 8 : 0 }} />}
+              {aiDiagnosis && (
+                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                  <Typography.Text strong>{aiDiagnosis.summary}</Typography.Text>
+                  <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                    {aiDiagnosis.narrative}
+                  </Typography.Paragraph>
+                  <Space wrap size={6}>
+                    <Tag>{text(`工位总数: ${aiDiagnosis.totalStations}`, `Stations: ${aiDiagnosis.totalStations}`)}</Tag>
+                    <Tag color={aiDiagnosis.faultedStations > 0 ? 'red' : 'default'}>
+                      {text(`故障工位: ${aiDiagnosis.faultedStations}`, `Faulted: ${aiDiagnosis.faultedStations}`)}
+                    </Tag>
+                    <Tag color={aiDiagnosis.pendingAckStations > 0 ? 'orange' : 'default'}>
+                      {text(`待确认积压: ${aiDiagnosis.pendingAckStations}`, `Pending ACK: ${aiDiagnosis.pendingAckStations}`)}
+                    </Tag>
+                    <Tag>{text(`总写入: ${aiDiagnosis.persistenceMetrics.totalWrites}`, `Writes: ${aiDiagnosis.persistenceMetrics.totalWrites}`)}</Tag>
+                    <Tag color={aiDiagnosis.persistenceMetrics.failedWrites > 0 ? 'red' : 'default'}>
+                      {text(`写入失败: ${aiDiagnosis.persistenceMetrics.failedWrites}`, `Failed writes: ${aiDiagnosis.persistenceMetrics.failedWrites}`)}
+                    </Tag>
+                    <Tag color={aiDiagnosis.persistenceMetrics.p95WriteDurationMs > 50 ? 'orange' : 'default'}>
+                      {text(`P95 延迟: ${aiDiagnosis.persistenceMetrics.p95WriteDurationMs.toFixed(2)} ms`, `P95 write: ${aiDiagnosis.persistenceMetrics.p95WriteDurationMs.toFixed(2)} ms`)}
+                    </Tag>
+                  </Space>
+                  {aiDiagnosis.stations.length > 0 && (
+                    <div>
+                      <Typography.Text type="secondary" style={{ display: 'block', marginBottom: 4 }}>
+                        {text('工位状态快照', 'Station status snapshot')}
+                      </Typography.Text>
+                      <Space wrap size={6}>
+                        {aiDiagnosis.stations.map((station) => (
+                          <Tag key={station.stationId} color={station.state === 'Faulted' ? 'red' : station.connected ? 'blue' : 'orange'}>
+                            {`${station.stationId}: ${localizeStatus(station.state)} (${station.connected ? text('已连接', 'Connected') : text('断开', 'Disconnected')}${station.faultCode ? ` · ${station.faultCode}` : ''})`}
+                          </Tag>
+                        ))}
+                      </Space>
+                    </div>
+                  )}
+                  {aiDiagnosis.findings.length > 0 && (
+                    <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+                      <Typography.Text strong>{text('异常发现与排障建议', 'Findings & troubleshooting advice')}</Typography.Text>
+                      {aiDiagnosis.findings.map((finding, index) => (
+                        <Alert
+                          key={`${finding.category}-${finding.stationId ?? 'all'}-${index}`}
+                          type={aiSeverityColor(finding.severity) === 'red' ? 'error' : aiSeverityColor(finding.severity) === 'orange' ? 'warning' : 'info'}
+                          showIcon
+                          message={
+                            <Space size={6} wrap>
+                              <Tag color={aiSeverityColor(finding.severity)}>{finding.severity}</Tag>
+                              <span>{finding.title}</span>
+                              {finding.stationId && <Tag>{finding.stationId}</Tag>}
+                            </Space>
+                          }
+                          description={
+                            <div>
+                              <div>{finding.detail}</div>
+                              <div style={{ marginTop: 4 }}>
+                                <strong>{text('排障建议：', 'Recommended action: ')}</strong>
+                                {finding.recommendedAction}
+                              </div>
+                            </div>
+                          }
+                        />
+                      ))}
+                    </Space>
+                  )}
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {text(
+                      `提供方: ${aiDiagnosis.providerId} (${aiDiagnosis.modelVersion}) · 审计追踪: ${aiDiagnosis.auditTraceId}`,
+                      `Provider: ${aiDiagnosis.providerId} (${aiDiagnosis.modelVersion}) · Audit trace: ${aiDiagnosis.auditTraceId}`
+                    )}
+                  </Typography.Text>
+                </Space>
+              )}
+            </Card>
+          )}
           <Table<RobotDescriptor>
             size="small"
             pagination={false}

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { Button, Empty, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Empty, Popconfirm, Space, Table, Tag, Typography, message } from 'antd';
 import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { templateAssets } from '../services/endpoints';
+import { ai, templateAssets } from '../services/endpoints';
 import { bytesToBase64 } from '../services/modelAssets';
+import { useI18n } from '../i18n/provider';
 import DataErrorAlert from './DataErrorAlert';
 
 type TemplateVersion = {
@@ -13,6 +14,16 @@ type TemplateVersion = {
 type TemplateAsset = {
   id: string; name: string; description: string; createdAt: string; updatedAt: string;
   latestVersion: number; versions: TemplateVersion[];
+};
+type TemplateGcExplainResponse = {
+  totalAssets: number;
+  reclaimableCount: number;
+  reclaimableBytes: number;
+  protectedCount: number;
+  riskLevel: string;
+  summary: string;
+  recommendations: string[];
+  auditTraceId: string;
 };
 
 const formatBytes = (value: number) => value >= 1024 * 1024
@@ -27,9 +38,13 @@ const latest = (asset: TemplateAsset) => asset.versions.find((item) => item.vers
  * 上传即创建新资产；同一张图的不同版本走 append（节点侧仍可 pin 具体版本）。
  */
 export default function TemplateAssetTable() {
+  const { lang } = useI18n();
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [assets, setAssets] = useState<TemplateAsset[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [gcLoading, setGcLoading] = useState(false);
+  const [gcResult, setGcResult] = useState<TemplateGcExplainResponse | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [messageApi, holder] = message.useMessage();
 
@@ -89,17 +104,104 @@ export default function TemplateAssetTable() {
     } finally { setBusy(false); }
   };
 
+  const explainGc = async () => {
+    setGcLoading(true);
+    try {
+      const res = await apiJson<TemplateGcExplainResponse>(ai.templatesGcExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          assetKind: 'Template',
+          retainLatestVersions: 1,
+          useAiNarrative: false
+        }),
+        errorLabel: text('AI 清理影响评估失败', 'AI cleanup impact assessment failed')
+      });
+      setGcResult(res);
+    } catch (explainError) {
+      messageApi.error(explainError instanceof Error ? explainError.message : text('AI 清理影响评估失败', 'AI cleanup impact assessment failed'));
+    } finally {
+      setGcLoading(false);
+    }
+  };
+
+  const formatRiskLevel = (level: string) => {
+    switch (level) {
+      case 'Low':
+        return { label: text('Low (低风险)', 'Low'), color: 'success' as const };
+      case 'Medium':
+        return { label: text('Medium (中风险)', 'Medium'), color: 'warning' as const };
+      case 'High':
+        return { label: text('High (高风险)', 'High'), color: 'error' as const };
+      default:
+        return { label: level, color: 'default' as const };
+    }
+  };
+
   return (
     <Space orientation="vertical" style={{ width: '100%' }}>
       {holder}
       <Space wrap>
         <Button size="small" onClick={() => void load()} loading={busy}>刷新</Button>
         <Button size="small" type="primary" loading={busy} onClick={() => inputRef.current?.click()}>上传模板图</Button>
+        <Button
+          size="small"
+          type="primary"
+          ghost
+          loading={gcLoading}
+          onClick={() => void explainGc()}
+          data-testid="ai-template-gc-explain-btn"
+        >
+          {text('AI 清理影响评估', 'AI Cleanup Impact Assessment')}
+        </Button>
         <Typography.Text type="secondary">上传后尺寸由服务端解码确定；节点里用「从资产选择」引用。</Typography.Text>
         <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/bmp,image/tiff" style={{ display: 'none' }}
           onChange={(event) => { const file = event.target.files?.[0]; if (file) void upload(file); }} />
       </Space>
       {error && <DataErrorAlert scope="模板图资产" error={error} onRetry={() => void load()} retrying={busy} />}
+      {gcResult && (() => {
+        const risk = formatRiskLevel(gcResult.riskLevel);
+        return (
+          <Card
+            size="small"
+            title={text('AI 清理影响评估（只读，绝不自动删除）', 'AI Cleanup Impact Assessment (Read-only, never auto-deletes)')}
+            extra={<Button size="small" type="text" onClick={() => setGcResult(null)}>{text('收起', 'Close')}</Button>}
+            data-testid="ai-template-gc-result"
+          >
+            <Space orientation="vertical" style={{ width: '100%' }} size="small">
+              <Descriptions bordered size="small" column={2}>
+                <Descriptions.Item label={text('可回收版本数', 'Reclaimable Versions')}>
+                  <span data-testid="ai-template-gc-reclaimable-count">{gcResult.reclaimableCount}</span>
+                </Descriptions.Item>
+                <Descriptions.Item label={text('预计释放空间', 'Estimated Reclaimable Space')}>
+                  <span data-testid="ai-template-gc-reclaimable-bytes">{formatBytes(gcResult.reclaimableBytes)}</span>
+                </Descriptions.Item>
+                <Descriptions.Item label={text('受保护版本数', 'Protected Versions')}>
+                  <span data-testid="ai-template-gc-protected-count">{gcResult.protectedCount}</span>
+                </Descriptions.Item>
+                <Descriptions.Item label={text('风险等级', 'Risk Level')}>
+                  <Tag color={risk.color} data-testid="ai-template-gc-risk-level">{risk.label}</Tag>
+                </Descriptions.Item>
+              </Descriptions>
+              {gcResult.summary && (
+                <Alert
+                  type={risk.color === 'error' ? 'error' : risk.color === 'warning' ? 'warning' : 'info'}
+                  showIcon
+                  message={gcResult.summary}
+                />
+              )}
+              {gcResult.recommendations.length > 0 && (
+                <Space orientation="vertical" size={2} data-testid="ai-template-gc-recommendations">
+                  <Typography.Text strong>{text('清理建议：', 'Recommendations:')}</Typography.Text>
+                  {gcResult.recommendations.map((rec, index) => (
+                    <Typography.Text key={index} type="secondary">• {rec}</Typography.Text>
+                  ))}
+                </Space>
+              )}
+            </Space>
+          </Card>
+        );
+      })()}
       <Table<TemplateAsset>
         size="small"
         rowKey="id"

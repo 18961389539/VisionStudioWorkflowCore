@@ -5,7 +5,7 @@ import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { flashDocumentTitle, playBatchCompletionTone, useBatchCompletionNotice } from '../hooks/useBatchCompletionNotice';
 import { apiJsonResult } from '../services/apiClient';
-import { jobs as jobEndpoints, validation, apiUrl } from '../services/endpoints';
+import { ai, jobs as jobEndpoints, validation, apiUrl } from '../services/endpoints';
 import DataErrorAlert from './DataErrorAlert';
 import ValidationComparisonCard from './validation/ValidationComparisonCard';
 import { buildValidationResultsCsv, summarizeFailedNodes, validateWorkflowJson } from './validation/validationUtils';
@@ -20,6 +20,52 @@ type Props = {
   onOpenTrace?: (runId: string) => void;
 };
 const clsColor: Record<string, string> = { TRUE_OK: 'green', TRUE_NG: 'green', FALSE_OK: 'red', FALSE_NG: 'orange', ERROR: 'volcano' };
+
+export type DatasetHealthFinding = {
+  severity: string;
+  category: string;
+  title: string;
+  detail: string;
+  recommendedAction: string;
+};
+
+export type DatasetHealthCheckResponse = {
+  checkId: string;
+  collection?: string | null;
+  overallHealth: string;
+  healthScore: number;
+  totalItems: number;
+  sampledItems: number;
+  labelDistribution: Record<string, number>;
+  missingOrCorruptCount: number;
+  duplicateCount: number;
+  duplicateRate: number;
+  abnormalResolutionCount: number;
+  abnormalResolutionRate: number;
+  findings: DatasetHealthFinding[];
+  recommendations: string[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+const datasetHealthColor = (health: string) => {
+  const normalized = health.trim().toLowerCase();
+  if (normalized === 'critical') return 'red';
+  if (normalized === 'warning') return 'orange';
+  return 'green';
+};
+
+const datasetSeverityColor = (severity: string) => {
+  const normalized = severity.trim().toLowerCase();
+  if (normalized === 'critical' || normalized === 'error') return 'red';
+  if (normalized === 'warning' || normalized === 'warn') return 'orange';
+  return 'blue';
+};
 
 export default function DatasetValidationPanel({ open, onClose, currentWorkflow, initialWorkflow, autoLinkRecipe, onOpenTrace }: Props) {
   const { lang } = useI18n();
@@ -47,6 +93,9 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
   const [bulkLabel, setBulkLabel] = useState<'OK' | 'NG'>('OK');
   const [bulkBusy, setBulkBusy] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [healthChecking, setHealthChecking] = useState(false);
+  const [healthError, setHealthError] = useState<string>();
+  const [healthReport, setHealthReport] = useState<DatasetHealthCheckResponse>();
   const [sourcesCollapsed, setSourcesCollapsed] = useState(false);
   const [traceSearch, setTraceSearch] = useState('');
   const [hideAddedTraces, setHideAddedTraces] = useState(false);
@@ -409,6 +458,23 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
     if (!result.ok) return messageApi.error(result.message);
     messageApi.success(text('已请求取消', 'Cancellation requested'));
   };
+  const runDatasetHealthCheck = async () => {
+    if (healthChecking) return;
+    setHealthChecking(true);
+    setHealthError(undefined);
+    const result = await apiJsonResult<DatasetHealthCheckResponse>(ai.datasetsHealthCheck, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ maxItems: 1000, useAiNarrative: true }),
+      errorLabel: text('AI 数据集质量体检失败', 'AI dataset health check failed')
+    });
+    setHealthChecking(false);
+    if (!result.ok) {
+      setHealthError(result.message);
+      return;
+    }
+    setHealthReport(result.data);
+  };
 
   // 非模态（2026-10-25）：对照画布挑失败样本时不需要反复开关面板。
   return <Modal open={open} width="min(1560px, calc(100vw - 32px))" mask={false} title={text('数据集 / 批量验证', 'Datasets / Batch validation')} footer={null} onCancel={onClose} destroyOnHidden>
@@ -479,9 +545,103 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
         </Card>
       </Col>
       <Col xs={24} lg={sourcesCollapsed ? 24 : 17} xl={sourcesCollapsed ? 24 : 19}>
-        <Card size="small" title={text('已标注数据集', 'Labeled dataset')} extra={<Button size="small" onClick={() => setSourcesCollapsed((prev) => !prev)}>
-          {sourcesCollapsed ? text('展开来源栏', 'Show sources') : text('收起来源栏', 'Hide sources')}
-        </Button>}>
+        <Card size="small" title={text('已标注数据集', 'Labeled dataset')} extra={<Space size={8}>
+          <Button size="small" type="primary" ghost loading={healthChecking} onClick={() => void runDatasetHealthCheck()}>
+            {text('AI 数据集质量体检', 'AI dataset health check')}
+          </Button>
+          <Button size="small" onClick={() => setSourcesCollapsed((prev) => !prev)}>
+            {sourcesCollapsed ? text('展开来源栏', 'Show sources') : text('收起来源栏', 'Hide sources')}
+          </Button>
+        </Space>}>
+          {(healthError || healthReport) && (
+            <Card
+              size="small"
+              style={{ marginBottom: 12 }}
+              title={text('AI 数据集质量体检（只读）', 'AI Dataset Health Check (Read-only)')}
+              extra={healthReport && (
+                <Space size={6} wrap>
+                  <Tag color={datasetHealthColor(healthReport.overallHealth)}>{localizeStatus(healthReport.overallHealth)}</Tag>
+                  <Tag color={healthReport.healthScore >= 85 ? 'green' : healthReport.healthScore >= 60 ? 'orange' : 'red'}>
+                    {text(`健康评分 ${healthReport.healthScore}/100`, `Health score ${healthReport.healthScore}/100`)}
+                  </Tag>
+                </Space>
+              )}
+            >
+              {healthError && <Alert type="error" showIcon message={healthError} style={{ marginBottom: healthReport ? 8 : 0 }} />}
+              {healthReport && (
+                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                  <Row gutter={8} align="middle">
+                    <Col xs={12} sm={6} md={4}>
+                      <Statistic title={text('健康评分', 'Health score')} value={healthReport.healthScore} suffix="/ 100" />
+                    </Col>
+                    <Col xs={12} sm={6} md={4}>
+                      <Statistic title={text('样本总数', 'Total samples')} value={healthReport.totalItems} />
+                    </Col>
+                    <Col xs={12} sm={6} md={5}>
+                      <Statistic title={text('缺失 / 损坏路径', 'Missing / corrupt')} value={healthReport.missingOrCorruptCount} />
+                    </Col>
+                    <Col xs={12} sm={6} md={5}>
+                      <Statistic title={text('SHA256 重复率', 'Duplicate rate')} value={(healthReport.duplicateRate * 100).toFixed(1)} suffix="%" />
+                    </Col>
+                    <Col xs={12} sm={6} md={6}>
+                      <Statistic title={text('异常分辨率占比', 'Abnormal resolution')} value={(healthReport.abnormalResolutionRate * 100).toFixed(1)} suffix="%" />
+                    </Col>
+                  </Row>
+                  <div>
+                    <Typography.Text type="secondary" style={{ marginRight: 8 }}>
+                      {text('标签分布均衡度：', 'Label balance:')}
+                    </Typography.Text>
+                    <Space wrap size={4}>
+                      {Object.entries(healthReport.labelDistribution).length > 0
+                        ? Object.entries(healthReport.labelDistribution).map(([label, count]) => (
+                            <Tag key={label} color={label === 'OK' ? 'green' : label === 'NG' ? 'red' : 'default'}>
+                              {`${label}: ${count}`}
+                            </Tag>
+                          ))
+                        : <Tag>{text('无标签数据', 'No label data')}</Tag>}
+                    </Space>
+                  </div>
+                  <Typography.Text strong>{healthReport.summary}</Typography.Text>
+                  <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                    {healthReport.narrative}
+                  </Typography.Paragraph>
+                  {healthReport.findings.length > 0 && (
+                    <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+                      <Typography.Text strong>{text('质量发现与清洗 / 补采建议', 'Findings & cleaning / recapture advice')}</Typography.Text>
+                      {healthReport.findings.map((finding, index) => (
+                        <Alert
+                          key={`${finding.category}-${index}`}
+                          type={datasetSeverityColor(finding.severity) === 'red' ? 'error' : datasetSeverityColor(finding.severity) === 'orange' ? 'warning' : 'info'}
+                          showIcon
+                          message={
+                            <Space size={6} wrap>
+                              <Tag color={datasetSeverityColor(finding.severity)}>{finding.severity}</Tag>
+                              <span>{finding.title}</span>
+                            </Space>
+                          }
+                          description={
+                            <div>
+                              <div>{finding.detail}</div>
+                              <div style={{ marginTop: 4 }}>
+                                <strong>{text('清洗/补采建议：', 'Recommended action: ')}</strong>
+                                {finding.recommendedAction}
+                              </div>
+                            </div>
+                          }
+                        />
+                      ))}
+                    </Space>
+                  )}
+                  <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                    {text(
+                      `提供方: ${healthReport.providerId} (${healthReport.modelVersion}) · 审计追踪: ${healthReport.auditTraceId}`,
+                      `Provider: ${healthReport.providerId} (${healthReport.modelVersion}) · Audit trace: ${healthReport.auditTraceId}`
+                    )}
+                  </Typography.Text>
+                </Space>
+              )}
+            </Card>
+          )}
           <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <Segmented size="small" value={itemFilter} onChange={(value) => setItemFilter(value as typeof itemFilter)}
               options={[

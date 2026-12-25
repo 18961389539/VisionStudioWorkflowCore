@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Button, Checkbox, Descriptions, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, message
+  Alert, Button, Card, Checkbox, Descriptions, Input, InputNumber, Modal, Select, Space, Table, Tabs, Tag, message
 } from 'antd';
 import { apiJson, apiText } from '../services/apiClient';
-import { defectGovernance, metrology, metrologyThreeD, modelGovernance, ocrTemplates } from '../services/endpoints';
+import { ai, defectGovernance, metrology, metrologyThreeD, modelGovernance, ocrTemplates } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type DefectThresholdVersion = {
@@ -116,6 +116,83 @@ type ThreeDHeatmapSummary = {
   sampledPointCount: number;
 };
 
+type DefectReviewPriorityItem = {
+  reviewId: string;
+  sampleRef: string;
+  imagePath?: string | null;
+  datasetName?: string | null;
+  confidence: number;
+  predictedLabel: string;
+  priorityScore: number;
+  priorityReason: string;
+  createdAt: string;
+};
+
+type DefectReviewClusterSummary = {
+  datasetName: string;
+  predictedLabel: string;
+  pendingCount: number;
+  borderlineCount: number;
+  averageConfidence: number;
+  maxPriorityScore: number;
+};
+
+type DefectReviewPrioritizeResponse = {
+  evaluationId: string;
+  totalPendingCount: number;
+  items: DefectReviewPriorityItem[];
+  clusters: DefectReviewClusterSummary[];
+  clusterSummary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+type ModelShadowEvaluateResponse = {
+  evaluationId: string;
+  primaryModelId: string;
+  shadowModelId: string;
+  primaryModelName?: string | null;
+  primaryModelVersion?: string | null;
+  shadowModelName?: string | null;
+  shadowModelVersion?: string | null;
+  shadowIsTampered: boolean;
+  sampleCount: number;
+  agreedCount: number;
+  disagreedCount: number;
+  agreementRate: number;
+  meanConfidenceDelta: number;
+  meanAbsoluteConfidenceDelta: number;
+  primaryMeanLatencyMs: number;
+  shadowMeanLatencyMs: number;
+  meanLatencyDeltaMs: number;
+  primaryP95LatencyMs: number;
+  shadowP95LatencyMs: number;
+  p95LatencyDeltaMs: number;
+  riskLevel: string;
+  recommendedAction: string;
+  riskReasons: string[];
+  report: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+type OcrRuleSuggestResponse = {
+  suggestedRegex: string;
+  suggestedPositionalPattern?: string | null;
+  suggestedCharset: string;
+  suggestedMinCharConfidence: number;
+  sampleMatchRate: number;
+  explanation: string;
+  auditTraceId: string;
+};
+
 type Props = {
   open: boolean;
   onClose: () => void;
@@ -160,6 +237,17 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
   const [threeDHeatmap, setThreeDHeatmap] = useState<ThreeDHeatmapSummary | null>(null);
   const [threeDMarkdown, setThreeDMarkdown] = useState<string>('');
 
+  // AI governance assistive views (strictly read-only)
+  const [defectAiLoading, setDefectAiLoading] = useState(false);
+  const [defectPrioritizeResult, setDefectPrioritizeResult] = useState<DefectReviewPrioritizeResponse | null>(null);
+  const [primaryModelId, setPrimaryModelId] = useState<string>();
+  const [shadowModelId, setShadowModelId] = useState<string>();
+  const [shadowAiLoading, setShadowAiLoading] = useState(false);
+  const [shadowEvalResult, setShadowEvalResult] = useState<ModelShadowEvaluateResponse | null>(null);
+  const [ocrSamplesInput, setOcrSamplesInput] = useState('');
+  const [ocrAiLoading, setOcrAiLoading] = useState(false);
+  const [ocrSuggestResult, setOcrSuggestResult] = useState<OcrRuleSuggestResponse | null>(null);
+
   const loadAll = useCallback(async () => {
     setLoading(true);
     try {
@@ -180,6 +268,12 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
       setShadowComparisons(s);
       setStudies(st);
       if (!selectedStudyId && st.length > 0) setSelectedStudyId(st[0].id);
+      if (m.length > 0) {
+        const defaultPrimary = m.find((x) => x.isActive)?.id ?? m[0].id;
+        const defaultShadow = m.find((x) => x.id !== defaultPrimary)?.id ?? m[0].id;
+        setPrimaryModelId((prev) => prev ?? defaultPrimary);
+        setShadowModelId((prev) => prev ?? defaultShadow);
+      }
     } finally {
       setLoading(false);
     }
@@ -303,6 +397,115 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
     }
   };
 
+  const handlePrioritizeDefectReviews = async () => {
+    setDefectAiLoading(true);
+    try {
+      const res = await apiJson<DefectReviewPrioritizeResponse>(ai.defectReviewPrioritize, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ limit: 50, useAiNarrative: false })
+      });
+      setDefectPrioritizeResult(res);
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setDefectAiLoading(false);
+    }
+  };
+
+  const handleEvaluateModelShadow = async () => {
+    if (!primaryModelId || !shadowModelId) {
+      void messageApi.warning(text('请先选择主模型与影子模型', 'Please select both primary and shadow models'));
+      return;
+    }
+    setShadowAiLoading(true);
+    try {
+      const res = await apiJson<ModelShadowEvaluateResponse>(ai.modelShadowEvaluate, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          primaryModelId,
+          shadowModelId,
+          maxSamples: 500,
+          useAiNarrative: false
+        })
+      });
+      setShadowEvalResult(res);
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setShadowAiLoading(false);
+    }
+  };
+
+  const handleSuggestOcrRules = async () => {
+    const samples = ocrSamplesInput
+      .split(/[\r\n,]+/)
+      .map((s) => s.trim())
+      .filter((s) => s.length > 0);
+    if (samples.length === 0) {
+      void messageApi.warning(text('请至少输入一条 OCR 样例文本', 'Please enter at least one OCR sample'));
+      return;
+    }
+    setOcrAiLoading(true);
+    try {
+      const res = await apiJson<OcrRuleSuggestResponse>(ai.ocrSuggestRules, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          samples,
+          templateName: templateName.trim() || null,
+          useAiNarrative: false
+        })
+      });
+      setOcrSuggestResult(res);
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : String(err));
+    } finally {
+      setOcrAiLoading(false);
+    }
+  };
+
+  const handleApplyOcrSuggestion = () => {
+    if (!ocrSuggestResult) return;
+    setCharset(ocrSuggestResult.suggestedCharset);
+    setRegexPattern(ocrSuggestResult.suggestedRegex);
+    setPositionalPattern(ocrSuggestResult.suggestedPositionalPattern ?? '');
+    if (typeof ocrSuggestResult.suggestedMinCharConfidence === 'number') {
+      setMinCharConfidence(ocrSuggestResult.suggestedMinCharConfidence);
+    }
+    void messageApi.info(text(
+      '已填入 OCR 模板表单（未自动保存，请核对后点击「新增模板版本」）',
+      'Filled into OCR template form (not auto-saved; review and click "Create template")'
+    ));
+  };
+
+  const formatRecommendedAction = (action: string) => {
+    switch (action) {
+      case 'PromoteCanary':
+        return { label: text('灰度 (PromoteCanary)', 'Canary (PromoteCanary)'), color: 'success' as const };
+      case 'HoldAndCollectSamples':
+        return { label: text('补采 (HoldAndCollectSamples)', 'Collect Samples (HoldAndCollectSamples)'), color: 'warning' as const };
+      case 'Reject':
+        return { label: text('拦截 (Reject)', 'Block (Reject)'), color: 'error' as const };
+      default:
+        return { label: action, color: 'default' as const };
+    }
+  };
+
+  const formatRiskLevel = (level: string) => {
+    switch (level) {
+      case 'Low':
+        return { label: text('Low (低风险)', 'Low'), color: 'success' as const };
+      case 'Medium':
+        return { label: text('Medium (中风险)', 'Medium'), color: 'warning' as const };
+      case 'High':
+        return { label: text('High (高风险)', 'High'), color: 'error' as const };
+      default:
+        return { label: level, color: 'default' as const };
+    }
+  };
+
   return (
     <Modal
       open={open}
@@ -383,7 +586,55 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
                     {text('回流至验证/训练数据集', 'Feed back to validation dataset')}
                   </Checkbox>
                   <Button onClick={loadAll}>{text('刷新', 'Refresh')}</Button>
+                  <Button
+                    type="primary"
+                    ghost
+                    loading={defectAiLoading}
+                    onClick={handlePrioritizeDefectReviews}
+                    data-testid="ai-defect-prioritize-btn"
+                  >
+                    {text('AI 优先复核筛选', 'AI Priority Screening')}
+                  </Button>
                 </Space>
+                {defectPrioritizeResult && (
+                  <Card
+                    size="small"
+                    title={text('AI 优先复核建议（只读，不自动写入复核决定）', 'AI Priority Screening (Read-only, never auto-writes decisions)')}
+                    data-testid="ai-defect-prioritize-result"
+                  >
+                    <Space direction="vertical" style={{ width: '100%' }} size="small">
+                      <Alert
+                        type="info"
+                        showIcon
+                        message={defectPrioritizeResult.clusterSummary || text('暂无聚类摘要', 'No cluster summary')}
+                        description={defectPrioritizeResult.narrative}
+                      />
+                      {defectPrioritizeResult.clusters.length > 0 && (
+                        <Space wrap>
+                          {defectPrioritizeResult.clusters.map((cluster) => (
+                            <Tag key={`${cluster.datasetName}-${cluster.predictedLabel}`} color="processing">
+                              {`${cluster.datasetName} / ${cluster.predictedLabel}: ${text('待复核', 'Pending')} ${cluster.pendingCount} (${text('边界', 'Borderline')} ${cluster.borderlineCount}, ${text('最高分', 'Max')} ${cluster.maxPriorityScore.toFixed(2)})`}
+                            </Tag>
+                          ))}
+                        </Space>
+                      )}
+                      <Table
+                        size="small"
+                        rowKey="reviewId"
+                        dataSource={defectPrioritizeResult.items}
+                        pagination={{ pageSize: 5 }}
+                        columns={[
+                          { title: text('优先样本', 'Sample'), dataIndex: 'sampleRef' },
+                          { title: text('数据集', 'Dataset'), dataIndex: 'datasetName', render: (v) => v || '—' },
+                          { title: text('预测标签', 'Predicted'), dataIndex: 'predictedLabel' },
+                          { title: text('置信度', 'Confidence'), dataIndex: 'confidence', render: (v: number) => `${(v * 100).toFixed(1)}%` },
+                          { title: text('优先分', 'Priority'), dataIndex: 'priorityScore', render: (v: number) => <Tag color="orange">{v.toFixed(2)}</Tag> },
+                          { title: text('排序依据', 'Reason'), dataIndex: 'priorityReason', ellipsis: true }
+                        ]}
+                      />
+                    </Space>
+                  </Card>
+                )}
                 <Table
                   size="small"
                   rowKey="id"
@@ -418,12 +669,80 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
                 <Space wrap>
                   <Input value={templateName} onChange={(e) => setTemplateName(e.target.value)} placeholder="templateName" style={{ width: 150 }} />
                   <Input value={expectedText} onChange={(e) => setExpectedText(e.target.value)} placeholder="expectedText" style={{ width: 150 }} />
-                  <Input value={charset} onChange={(e) => setCharset(e.target.value)} placeholder="charset" style={{ width: 180 }} />
-                  <Input value={regexPattern} onChange={(e) => setRegexPattern(e.target.value)} placeholder="regexPattern" style={{ width: 150 }} />
-                  <Input value={positionalPattern} onChange={(e) => setPositionalPattern(e.target.value)} placeholder="positionalPattern" style={{ width: 150 }} />
+                  <Input value={charset} onChange={(e) => setCharset(e.target.value)} placeholder="charset" style={{ width: 180 }} data-testid="ocr-charset-input" />
+                  <Input value={regexPattern} onChange={(e) => setRegexPattern(e.target.value)} placeholder="regexPattern" style={{ width: 150 }} data-testid="ocr-regex-input" />
+                  <Input value={positionalPattern} onChange={(e) => setPositionalPattern(e.target.value)} placeholder="positionalPattern" style={{ width: 150 }} data-testid="ocr-positional-input" />
                   <InputNumber min={0} max={1} step={0.05} value={minCharConfidence} onChange={(v) => setMinCharConfidence(v ?? 0.65)} />
                   <Button type="primary" onClick={handleCreateOcrTemplate}>{text('新增模板版本', 'Create template')}</Button>
                 </Space>
+                <Card
+                  size="small"
+                  title={text('AI 规则推导（只读推导，不自动保存）', 'AI Rule Inference (Read-only, does not auto-save)')}
+                >
+                  <Space direction="vertical" style={{ width: '100%' }} size="small">
+                    <Input.TextArea
+                      rows={3}
+                      value={ocrSamplesInput}
+                      onChange={(e) => setOcrSamplesInput(e.target.value)}
+                      placeholder={text(
+                        '输入样例文本（每行或逗号分隔，例如：LOT-2026-001, LOT-2026-002）',
+                        'Enter sample texts (newline or comma separated, e.g. LOT-2026-001, LOT-2026-002)'
+                      )}
+                      data-testid="ai-ocr-samples-input"
+                    />
+                    <Space wrap>
+                      <Button
+                        type="primary"
+                        ghost
+                        loading={ocrAiLoading}
+                        onClick={handleSuggestOcrRules}
+                        data-testid="ai-ocr-suggest-btn"
+                      >
+                        {text('AI 规则推导', 'AI Rule Inference')}
+                      </Button>
+                      {ocrSuggestResult && (
+                        <Button
+                          onClick={handleApplyOcrSuggestion}
+                          data-testid="ai-ocr-apply-btn"
+                        >
+                          {text('一键填入 OCR 模板表单', 'Fill into OCR Form')}
+                        </Button>
+                      )}
+                    </Space>
+                    {ocrSuggestResult && (
+                      <Space direction="vertical" style={{ width: '100%' }} size="small" data-testid="ai-ocr-suggest-result">
+                        <Descriptions bordered size="small" column={2}>
+                          <Descriptions.Item label={text('推导正则 (suggestedRegex)', 'Suggested Regex')}>
+                            <Tag color="blue" data-testid="ai-ocr-suggested-regex">{ocrSuggestResult.suggestedRegex}</Tag>
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('位置掩码 (suggestedPositionalPattern)', 'Positional Pattern')}>
+                            <span data-testid="ai-ocr-suggested-positional">
+                              {ocrSuggestResult.suggestedPositionalPattern || text('变长 / 无固定掩码', 'Variable length / None')}
+                            </span>
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('推导字符集 (suggestedCharset)', 'Suggested Charset')}>
+                            <Tag data-testid="ai-ocr-suggested-charset">{ocrSuggestResult.suggestedCharset}</Tag>
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('回测匹配率', 'Backtest Match Rate')}>
+                            <Tag
+                              color={ocrSuggestResult.sampleMatchRate >= 0.999 ? 'success' : 'warning'}
+                              data-testid="ai-ocr-match-rate"
+                            >
+                              {`${(ocrSuggestResult.sampleMatchRate * 100).toFixed(1)}%`}
+                            </Tag>
+                          </Descriptions.Item>
+                        </Descriptions>
+                        {ocrSuggestResult.explanation && (
+                          <Alert
+                            type="info"
+                            showIcon
+                            message={ocrSuggestResult.explanation}
+                          />
+                        )}
+                      </Space>
+                    )}
+                  </Space>
+                </Card>
                 <Table
                   size="small"
                   rowKey="id"
@@ -479,6 +798,81 @@ export default function AlgorithmGovernancePanel({ open, onClose }: Props) {
                     }
                   ]}
                 />
+                <Space wrap>
+                  <Select
+                    style={{ width: 240 }}
+                    value={primaryModelId}
+                    onChange={setPrimaryModelId}
+                    placeholder={text('选择主模型', 'Select primary model')}
+                    data-testid="ai-shadow-primary-select"
+                    options={modelVersions.map((m) => ({
+                      value: m.id,
+                      label: `${m.modelName} v${m.version}${m.isActive ? text(' (当前激活)', ' (Active)') : ''}`
+                    }))}
+                  />
+                  <Select
+                    style={{ width: 240 }}
+                    value={shadowModelId}
+                    onChange={setShadowModelId}
+                    placeholder={text('选择影子模型', 'Select shadow model')}
+                    data-testid="ai-shadow-shadow-select"
+                    options={modelVersions.map((m) => ({
+                      value: m.id,
+                      label: `${m.modelName} v${m.version}${m.isTampered ? text(' (已篡改)', ' (Tampered)') : ''}`
+                    }))}
+                  />
+                  <Button
+                    type="primary"
+                    ghost
+                    loading={shadowAiLoading}
+                    disabled={!primaryModelId || !shadowModelId}
+                    onClick={handleEvaluateModelShadow}
+                    data-testid="ai-shadow-evaluate-btn"
+                  >
+                    {text('AI 上线风险评估', 'AI Rollout Risk Evaluation')}
+                  </Button>
+                </Space>
+                {shadowEvalResult && (() => {
+                  const risk = formatRiskLevel(shadowEvalResult.riskLevel);
+                  const action = formatRecommendedAction(shadowEvalResult.recommendedAction);
+                  return (
+                    <Card
+                      size="small"
+                      title={text('AI 上线风险评估报告（只读，绝不自动激活模型）', 'AI Rollout Risk Evaluation (Read-only, never auto-activates models)')}
+                      data-testid="ai-shadow-evaluate-result"
+                    >
+                      <Space direction="vertical" style={{ width: '100%' }} size="small">
+                        <Descriptions bordered size="small" column={2}>
+                          <Descriptions.Item label={text('一致率', 'Agreement Rate')}>
+                            {`${(shadowEvalResult.agreementRate * 100).toFixed(1)}% (${shadowEvalResult.agreedCount}/${shadowEvalResult.sampleCount})`}
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('置信度偏移', 'Confidence Delta')}>
+                            {`${shadowEvalResult.meanConfidenceDelta >= 0 ? '+' : ''}${shadowEvalResult.meanConfidenceDelta.toFixed(4)} (${text('绝对均值', 'MAE')} ${shadowEvalResult.meanAbsoluteConfidenceDelta.toFixed(4)})`}
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('延迟对比 (均值 / P95)', 'Latency (Mean / P95)')}>
+                            {`${shadowEvalResult.primaryMeanLatencyMs.toFixed(1)}ms → ${shadowEvalResult.shadowMeanLatencyMs.toFixed(1)}ms (${shadowEvalResult.meanLatencyDeltaMs >= 0 ? '+' : ''}${shadowEvalResult.meanLatencyDeltaMs.toFixed(1)}ms) | P95: ${shadowEvalResult.primaryP95LatencyMs.toFixed(1)}ms → ${shadowEvalResult.shadowP95LatencyMs.toFixed(1)}ms (${shadowEvalResult.p95LatencyDeltaMs >= 0 ? '+' : ''}${shadowEvalResult.p95LatencyDeltaMs.toFixed(1)}ms)`}
+                          </Descriptions.Item>
+                          <Descriptions.Item label={text('风险等级与建议动作', 'Risk & Action')}>
+                            <Space>
+                              <Tag color={risk.color} data-testid="ai-shadow-risk-level">{risk.label}</Tag>
+                              <Tag color={action.color} data-testid="ai-shadow-recommended-action">{action.label}</Tag>
+                            </Space>
+                          </Descriptions.Item>
+                        </Descriptions>
+                        {shadowEvalResult.riskReasons.length > 0 && (
+                          <Alert
+                            type={risk.color === 'error' ? 'error' : risk.color === 'warning' ? 'warning' : 'success'}
+                            showIcon
+                            message={shadowEvalResult.riskReasons.join('；')}
+                          />
+                        )}
+                        {shadowEvalResult.report && (
+                          <pre className="debug-json" data-testid="ai-shadow-report-text">{shadowEvalResult.report}</pre>
+                        )}
+                      </Space>
+                    </Card>
+                  );
+                })()}
                 <Table
                   size="small"
                   rowKey="id"

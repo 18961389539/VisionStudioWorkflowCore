@@ -63,6 +63,8 @@ public sealed class AssemblyBoundaryTests
         // 不得引用 Engine/Algorithms（否则插件会随宿主内部实现一起漂移）。
         { "VisionStudio.Plugin.PpOcr", ["VisionStudio.Abstractions"],
             ["Microsoft.ML.OnnxRuntime", "OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
+        { "VisionStudio.Plugin.VisualAi", ["VisionStudio.Abstractions"],
+            ["Microsoft.ML.OnnxRuntime", "OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win"] },
         { "VisionStudio.Plugin.Packager", [], [] },
         { "VisionStudio.Plugin.Worker", ["VisionStudio.Engine"], ["McMaster.NETCore.Plugins"] },
         { "VisionStudio.Script.Worker", ["VisionStudio.Engine", "VisionStudio.Scripting"], [] },

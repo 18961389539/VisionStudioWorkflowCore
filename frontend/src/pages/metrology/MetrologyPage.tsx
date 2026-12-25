@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  Alert, Button, Descriptions, Drawer, Empty, Input, InputNumber, Modal, Select, Space, Spin, Table, Tag, message,
+  Alert, Button, Card, Descriptions, Drawer, Empty, Input, InputNumber, Modal, Select, Space, Spin, Table, Tag, message,
 } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { apiJson } from '../../services/apiClient';
-import { metrology, spc } from '../../services/endpoints';
+import { ai, metrology, spc } from '../../services/endpoints';
 import { useI18n } from '../../i18n/provider';
 import type { MessageKey, MessageParams } from '../../i18n';
 import {
@@ -22,6 +22,67 @@ interface StatisticRow {
   key: string;
   label: string;
   value: string;
+}
+
+interface MetrologyAiIssue {
+  code: string;
+  category: string;
+  severity: string;
+  title: string;
+  detail: string;
+  metricName?: string | null;
+  actualValue?: number | null;
+  threshold?: string | null;
+  recommendedActions?: string[] | null;
+}
+
+interface MetrologyAiExplainResponse {
+  explanationId: string;
+  studyId: string;
+  studyName: string;
+  studyType: MetrologyStudyType;
+  studyStatus: MetrologyStudy['status'];
+  qualityGrade: string;
+  verdict: string;
+  grrVerdict: string;
+  ndcVerdict: string;
+  dominantVariationSource: string;
+  percentGrr?: number | null;
+  percentEv?: number | null;
+  percentAv?: number | null;
+  distinctCategories?: number | null;
+  bias?: number | null;
+  slope?: number | null;
+  rSquared?: number | null;
+  cpk?: number | null;
+  executiveSummary: string;
+  ruleSummary: string;
+  issues: MetrologyAiIssue[];
+  recommendedActions: string[];
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  generatedAt: string;
+}
+
+function verdictColor(verdict: string): string {
+  switch (verdict) {
+    case 'Pass': return 'green';
+    case 'Conditional': return 'orange';
+    case 'Fail':
+    case 'Invalid': return 'red';
+    default: return 'default';
+  }
+}
+
+function issueSeverityColor(severity: string): string {
+  switch (severity) {
+    case 'High': return 'red';
+    case 'Medium': return 'orange';
+    case 'Low': return 'blue';
+    default: return 'default';
+  }
 }
 
 function statisticsRows(study: MetrologyStudy): StatisticRow[] {
@@ -516,6 +577,34 @@ function CreateStudyModal({ open, onClose, onCreated }: {
 function StudyDetail({ study }: { study: MetrologyStudy }) {
   const { lang, dateLocale, t } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  const [aiExplain, setAiExplain] = useState<MetrologyAiExplainResponse | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiError, setAiError] = useState<string>();
+
+  useEffect(() => {
+    setAiExplain(null);
+    setAiError(undefined);
+    setAiLoading(false);
+  }, [study.id]);
+
+  const runAiExplain = async () => {
+    setAiLoading(true);
+    setAiError(undefined);
+    try {
+      const result = await apiJson<MetrologyAiExplainResponse>(ai.metrologyExplain(study.id), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ useAiNarrative: true }),
+        errorLabel: text('AI 结论摘要生成失败', 'Failed to generate AI metrology explanation'),
+      });
+      setAiExplain(result);
+    } catch (reason) {
+      setAiError(reason instanceof Error ? reason.message : text('AI 结论摘要生成失败', 'Failed to generate AI metrology explanation'));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const accuracyNotice = text('精度指标必须由客户公差、设备条件与测量方案共同约定，不能对所有设备统一承诺 0.01 mm。', 'Accuracy must be agreed per customer tolerance, equipment condition and measurement plan; no blanket 0.01 mm claim.');
   const statisticColumns: TableColumnsType<StatisticRow> = [
     { title: text('指标', 'Metric'), dataIndex: 'label', width: 230 },
@@ -538,6 +627,96 @@ function StudyDetail({ study }: { study: MetrologyStudy }) {
         ? text('精度声明：已按客户约定评估', 'Accuracy claim: assessed against customer requirement')
         : text('精度声明：未评估（不承诺绝对精度）', 'Accuracy claim: not assessed (no absolute accuracy claim)')}
       description={accuracyNotice} />
+
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 16, marginBottom: 8, gap: 8, flexWrap: 'wrap' }}>
+      <h3 style={{ margin: 0 }}>{text('AI 结论摘要与超差定位（只读分析）', 'AI conclusion summary & out-of-spec localization (read-only)')}</h3>
+      <Button type="primary" ghost loading={aiLoading} onClick={() => void runAiExplain()}>
+        {text('AI 结论摘要与超差定位', 'AI conclusion summary & out-of-spec localization')}
+      </Button>
+    </div>
+
+    {aiError && (
+      <Alert
+        type="error"
+        showIcon
+        style={{ marginBottom: 12 }}
+        title={text('AI 结论摘要生成失败', 'Failed to generate AI metrology explanation')}
+        description={aiError}
+      />
+    )}
+
+    {aiExplain && (
+      <Card size="small" style={{ marginBottom: 12 }}>
+        <Descriptions size="small" bordered column={2} items={[
+          { key: 'verdict', label: text('综合结论 (verdict)', 'Verdict'), children: <Tag color={verdictColor(aiExplain.verdict)}>{aiExplain.verdict}</Tag> },
+          { key: 'grrVerdict', label: text('%GRR 判定 (grrVerdict)', 'GRR verdict'), children: <Tag color={verdictColor(aiExplain.grrVerdict)}>{aiExplain.grrVerdict}</Tag> },
+          { key: 'ndcVerdict', label: text('ndc 判定 (ndcVerdict)', 'ndc verdict'), children: <Tag color={verdictColor(aiExplain.ndcVerdict)}>{aiExplain.ndcVerdict}</Tag> },
+          { key: 'dominant', label: text('主导变异源 (dominantVariationSource)', 'Dominant variation source'), children: <code>{aiExplain.dominantVariationSource}</code> },
+          {
+            key: 'engine',
+            label: text('分析引擎 / 追踪', 'Engine / trace'),
+            span: 2,
+            children: (
+              <Space size={6} wrap>
+                <Tag color={aiExplain.aiUsed ? 'purple' : 'default'}>
+                  {aiExplain.aiUsed ? `${aiExplain.providerId} / ${aiExplain.modelVersion}` : text('规则引擎回退', 'Rule engine fallback')}
+                </Tag>
+                <code>{aiExplain.auditTraceId}</code>
+              </Space>
+            ),
+          },
+        ]} />
+
+        <Alert
+          type={aiExplain.verdict === 'Pass' ? 'success' : aiExplain.verdict === 'Conditional' ? 'warning' : 'error'}
+          showIcon
+          style={{ marginTop: 10 }}
+          title={text('执行摘要', 'Executive summary')}
+          description={aiExplain.executiveSummary}
+        />
+
+        {aiExplain.ruleSummary && aiExplain.ruleSummary !== aiExplain.executiveSummary && (
+          <p className="metrology-muted" style={{ marginTop: 8, marginBottom: 0 }}>
+            {text('规则基线：', 'Rule baseline: ')}{aiExplain.ruleSummary}
+          </p>
+        )}
+
+        <h4 style={{ margin: '12px 0 6px', fontSize: 12 }}>{text('超差定位', 'Out-of-spec localization')}</h4>
+        {aiExplain.issues.length === 0 ? (
+          <p className="metrology-muted" style={{ margin: 0 }}>{text('未检测到超差项。', 'No out-of-spec issues detected.')}</p>
+        ) : (
+          <Space direction="vertical" size={8} style={{ width: '100%' }}>
+            {aiExplain.issues.map((issue) => (
+              <div key={issue.code} style={{ padding: '8px 10px', border: '1px solid var(--vs-border, #e5e7eb)', borderRadius: 6 }}>
+                <Space size={6} wrap style={{ marginBottom: 4 }}>
+                  <Tag color={issueSeverityColor(issue.severity)}>{issue.severity}</Tag>
+                  <Tag>{issue.category}</Tag>
+                  <code>{issue.code}</code>
+                  <strong>{issue.title}</strong>
+                </Space>
+                <div style={{ fontSize: 12 }}>{issue.detail}</div>
+                {(issue.metricName || issue.actualValue != null || issue.threshold) && (
+                  <div className="metrology-muted" style={{ marginTop: 4 }}>
+                    {issue.metricName && <span>{text('指标', 'Metric')}: <code>{issue.metricName}</code>{' '}</span>}
+                    {issue.actualValue != null && <span>{text('实际值', 'Actual')}: <code>{formatMeasure(issue.actualValue)}</code>{' '}</span>}
+                    {issue.threshold && <span>{text('阈值', 'Threshold')}: <code>{issue.threshold}</code></span>}
+                  </div>
+                )}
+              </div>
+            ))}
+          </Space>
+        )}
+
+        {aiExplain.recommendedActions.length > 0 && (
+          <>
+            <h4 style={{ margin: '12px 0 6px', fontSize: 12 }}>{text('改善建议（只读）', 'Recommended actions (read-only)')}</h4>
+            <ul className="metrology-error-list" style={{ fontSize: 12 }}>
+              {aiExplain.recommendedActions.map((action) => <li key={action}>{action}</li>)}
+            </ul>
+          </>
+        )}
+      </Card>
+    )}
 
     <h3>{text('采集证据', 'Acquisition evidence')}</h3>
     <Descriptions size="small" bordered column={3} items={[

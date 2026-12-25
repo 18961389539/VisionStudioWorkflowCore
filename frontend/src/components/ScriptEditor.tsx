@@ -22,6 +22,7 @@ import {
 } from './scriptEditorCompletions';
 import type { ScriptDiagnostic, ScriptPreviewReport, ScriptPreviewValue } from './scriptPreviewHelpers';
 import { ScriptDiagnosticsList, ScriptPreviewPanel } from './ScriptDiagnosticsAndPreview';
+import { ScriptAiAssistantPanel } from './ScriptAiAssistantPanel';
 
 export type { ScriptDiagnostic, ScriptPreviewReport, ScriptPreviewValue };
 
@@ -67,6 +68,7 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
   const [serverError, setServerError] = useState<string>();
   const [fullscreen, setFullscreen] = useState(false);
   const [showApi, setShowApi] = useState(false);
+  const [showAi, setShowAi] = useState(false);
   const [snippet, setSnippet] = useState<string>();
   const [previewOpen, setPreviewOpen] = useState(true);
   const [signature, setSignature] = useState<SignatureHint>();
@@ -326,6 +328,12 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
     view.focus();
   };
 
+  const handleAdoptAiSource = useCallback((nextSource: string) => {
+    if (disabled) return;
+    onChange(nextSource);
+    setValidatedSource(undefined);
+  }, [disabled, onChange]);
+
   return (
     <div className={'script-editor' + (fullscreen ? ' is-fullscreen' : '')} aria-label={text('C# 脚本编辑器', 'C# script editor')}>
       <div className="script-editor-toolbar">
@@ -357,11 +365,28 @@ export default function ScriptEditor({ value, disabled, connectedInputPorts, onR
           <Tooltip title={text('显示可用脚本 API', 'Show available script API')}>
             <Button size="small" onClick={() => setShowApi(current => !current)}>{showApi ? text('隐藏 API', 'Hide API') : 'API'}</Button>
           </Tooltip>
+          <Tooltip title={text('打开 AI 脚本生成、修复与安全审查助手', 'Open AI script generation, fix, and security review assistant')}>
+            <Button size="small" type={showAi ? 'primary' : 'default'} aria-pressed={showAi}
+              onClick={() => setShowAi(current => !current)}>
+              {text('AI 助手', 'AI Assistant')}
+            </Button>
+          </Tooltip>
           <Tooltip title={fullscreen ? text('退出全屏（Esc）', 'Exit fullscreen (Esc)') : text('全屏编辑', 'Fullscreen editing')}>
             <Button size="small" onClick={() => setFullscreen(current => !current)}>{fullscreen ? text('退出全屏', 'Exit fullscreen') : text('全屏', 'Fullscreen')}</Button>
           </Tooltip>
         </Space>
       </div>
+      {showAi && (
+        <ScriptAiAssistantPanel
+          source={value}
+          ports={ports}
+          diagnostics={diagnostics}
+          disabled={disabled}
+          onAdoptSource={handleAdoptAiSource}
+          onJumpToLine={jumpToLine}
+          text={text}
+        />
+      )}
       <div className={'script-editor-main' + (showApi ? ' with-api' : '')}>
         <div className="script-editor-code">
           <CodeMirror

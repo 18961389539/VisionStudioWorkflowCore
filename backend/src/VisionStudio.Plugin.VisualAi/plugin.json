@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 2,
+  "id": "visionstudio.visualai",
+  "name": "Visual AI Inspection",
+  "version": "1.0.0",
+  "entryAssembly": "VisionStudio.Plugin.VisualAi.dll",
+  "enabled": true,
+  "minimumSdkApiVersion": 2,
+  "maximumSdkApiVersion": 2,
+  "vendor": "VisionStudio",
+  "description": "Experimental out-of-process visual AI plugin providing ONNX anomaly detection and privacy-guarded VLM semantic review.",
+  "isolationMode": "WorkerProcess",
+  "workerPoolSize": 1,
+  "workerSharedMemoryThresholdBytes": 262144
+}

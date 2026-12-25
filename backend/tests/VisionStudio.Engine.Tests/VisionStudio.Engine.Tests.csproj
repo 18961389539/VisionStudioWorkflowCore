@@ -28,6 +28,7 @@
     <ProjectReference Include="..\..\src\VisionStudio.Algorithms.JLVision\VisionStudio.Algorithms.JLVision.csproj" Condition="'$(VisionLinuxX64)' != 'true'" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.Sample\VisionStudio.Plugin.Sample.csproj" />
     <ProjectReference Include="..\..\src\VisionStudio.Plugin.PpOcr\VisionStudio.Plugin.PpOcr.csproj" />
+    <ProjectReference Include="..\..\src\VisionStudio.Plugin.VisualAi\VisionStudio.Plugin.VisualAi.csproj" />
   </ItemGroup>
   <ItemGroup>
     <Using Include="VisionStudio.Imaging" />

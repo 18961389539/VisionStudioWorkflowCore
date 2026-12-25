@@ -62,6 +62,10 @@ public sealed partial class CalibrationWizardService
             (document, id) => document with { SessionId = id }, JsonOpts(), PersistJson, Warn(logger));
     }
 
+    internal IntrinsicsWizardSessionRepository IntrinsicsSessions => _intrinsicsSessions;
+    internal WizardSessionStore<HandEyeWizardSessionDocument> HandEyeSessions => _handEyeSessions;
+    internal WizardSessionStore<HandEye3DWizardSessionDocument> HandEye3DSessions => _handEye3DSessions;
+
     private static Action<string>? Warn(ILogger<CalibrationWizardService>? logger)
         => logger is null ? null : text => logger.LogWarning("{WizardSessionIssue}", text);
 

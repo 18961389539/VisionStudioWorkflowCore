@@ -12,6 +12,7 @@ import {
 import { HandEyeClosureChart } from './HandEyeClosureChart';
 import { HandEyeSampleTable } from './HandEyeSampleTable';
 import { useHandEyeWizardSession } from './useHandEyeWizardSession';
+import CalibrationAiDiagnosisCard from './CalibrationAiDiagnosisCard';
 import { useI18n } from '../i18n/provider';
 
 type Props = {
@@ -53,6 +54,7 @@ export default function CalibrationHandEyeWizard({ canApplyToSelectedNode, selec
         title={text('二维手眼向导（平面 SE(2)）', '2D hand-eye wizard (planar SE(2))')}
         description={text('录入机器人位姿 + 视觉位姿对，求解前预览样本平面分布、角度跨度与近重合姿态，并排核对源/目标坐标系与换算比例；求解后区分拟合误差与留出样本误差，查看鲁棒权重与异常样本编号，可排除异常样本后并排对比两次解；支持会话持久化、CSV/JSON 导入导出、版本化资产保存，并导出到 calibration.handEye2D。仅平面手眼，非 3D。',
           'Enter robot pose + vision pose pairs; preview the planar distribution, angular span and near-coincident poses before solving, and verify the source/target frames and conversion scale side by side. After solving, distinguish fit error from held-out error, inspect robust weights and outlier sample IDs, exclude bad samples and compare both solutions side by side; supports session persistence, CSV/JSON import/export, versioned asset saving, and export to calibration.handEye2D. Planar hand-eye only, not 3D.')} />
+      <CalibrationAiDiagnosisCard sessionId={s.sessionId} kind="HandEye" />
 
       {s.step === 0 && (
         <Space orientation="vertical" size="middle">

@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Alert, Button, Checkbox, Empty, message, Modal, Select, Space, Spin, Table, Tag } from 'antd';
+import { Alert, Button, Card, Checkbox, Empty, message, Modal, Select, Space, Spin, Table, Tag, Typography } from 'antd';
 import { apiFetch, apiJson, readJsonResponse } from '../services/apiClient';
 import { apiErrorMessage, readErrorPayload } from '../services/apiErrors';
-import { jobs, production } from '../services/endpoints';
+import { ai, jobs, production } from '../services/endpoints';
 import type { ContractDto, JobDescriptor } from '../domain/types';
 import { useProductionActions } from '../hooks/useProductionActions';
 import { useProductionPoll } from '../hooks/useProductionPoll';
@@ -14,6 +14,132 @@ type Station = ContractDto<'ProductionStationOverview'>;
 type Batch = ContractDto<'RecipeRolloutBatch'>;
 type Receipt = ContractDto<'RecipeDeliveryReceipt'>;
 type Finding = ContractDto<'Finding'>;
+
+export type DeliveryRiskFactor = {
+  category: string;
+  severity: string;
+  title: string;
+  detail: string;
+  jobId?: string | null;
+  stationId?: string | null;
+  nodeType?: string | null;
+};
+
+export type DeliveryRiskEvaluateResponse = {
+  evaluationId: string;
+  jobId?: string | null;
+  stationId?: string | null;
+  riskLevel: 'Low' | 'Medium' | 'High' | string;
+  totalDeliveriesEvaluated: number;
+  stationCount: number;
+  hasVersionDrift: boolean;
+  pendingConfirmationCount: number;
+  unvalidatedDeliveryCount: number;
+  highLatencyNodeCount: number;
+  timeoutRiskNodeCount: number;
+  factors: DeliveryRiskFactor[];
+  prePublishChecklist: string[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+const riskColor = (level: string) => {
+  switch (level.toLowerCase()) {
+    case 'high':
+      return 'red';
+    case 'medium':
+      return 'orange';
+    default:
+      return 'green';
+  }
+};
+
+function DeliveryRiskCard({
+  result,
+  text,
+}: {
+  result: DeliveryRiskEvaluateResponse;
+  text: (zh: string, en: string) => string;
+}) {
+  return (
+    <Card
+      size="small"
+      style={{ marginTop: 12, marginBottom: 12 }}
+      data-testid="ai-delivery-risk-result"
+      title={
+        <Space wrap>
+          <Typography.Text strong>{text('AI 发布风险评估', 'AI Delivery Risk Assessment')}</Typography.Text>
+          <Tag color={riskColor(result.riskLevel)}>{result.riskLevel}</Tag>
+          <Tag color="blue">{text('只读评估 · 不自动下发', 'Read-only · No auto-rollout')}</Tag>
+        </Space>
+      }
+    >
+      <Typography.Paragraph style={{ marginBottom: 8 }}>{result.summary}</Typography.Paragraph>
+      {result.narrative && result.narrative !== result.summary && (
+        <Typography.Paragraph type="secondary" style={{ marginBottom: 8, whiteSpace: 'pre-line' }}>
+          {result.narrative}
+        </Typography.Paragraph>
+      )}
+      <Space wrap style={{ marginBottom: 8 }}>
+        <Tag>{text(`回执数 ${result.totalDeliveriesEvaluated}`, `Deliveries ${result.totalDeliveriesEvaluated}`)}</Tag>
+        <Tag>{text(`工位数 ${result.stationCount}`, `Stations ${result.stationCount}`)}</Tag>
+        <Tag color={result.hasVersionDrift ? 'red' : 'default'}>
+          {text(`版本漂移: ${result.hasVersionDrift ? '是' : '否'}`, `Version drift: ${result.hasVersionDrift ? 'Yes' : 'No'}`)}
+        </Tag>
+        <Tag color={result.pendingConfirmationCount > 0 ? 'orange' : 'default'}>
+          {text(`待确认 ${result.pendingConfirmationCount}`, `Pending ${result.pendingConfirmationCount}`)}
+        </Tag>
+        <Tag color={result.unvalidatedDeliveryCount > 0 ? 'red' : 'default'}>
+          {text(`未验证 ${result.unvalidatedDeliveryCount}`, `Unvalidated ${result.unvalidatedDeliveryCount}`)}
+        </Tag>
+        <Tag color={result.highLatencyNodeCount > 0 ? 'orange' : 'default'}>
+          {text(`高耗时节点 ${result.highLatencyNodeCount}`, `High-latency nodes ${result.highLatencyNodeCount}`)}
+        </Tag>
+        <Tag color={result.timeoutRiskNodeCount > 0 ? 'red' : 'default'}>
+          {text(`超时风险节点 ${result.timeoutRiskNodeCount}`, `Timeout-risk nodes ${result.timeoutRiskNodeCount}`)}
+        </Tag>
+      </Space>
+      <div style={{ marginBottom: 8 }}>
+        <Typography.Text strong>{text('风险因子', 'Risk factors')}</Typography.Text>
+        {result.factors.length === 0 ? (
+          <div>
+            <Typography.Text type="secondary">{text('未检测到发布风险因子。', 'No delivery risk factors detected.')}</Typography.Text>
+          </div>
+        ) : (
+          <Space direction="vertical" size={6} style={{ width: '100%', marginTop: 4 }}>
+            {result.factors.map((factor, index) => (
+              <Card key={`${factor.category}-${factor.title}-${index}`} size="small">
+                <Space wrap style={{ marginBottom: 4 }}>
+                  <Tag color={riskColor(factor.severity)}>{factor.severity}</Tag>
+                  <Tag>{factor.category}</Tag>
+                  <Typography.Text strong>{factor.title}</Typography.Text>
+                </Space>
+                <div>
+                  <Typography.Text type="secondary">{factor.detail}</Typography.Text>
+                </div>
+              </Card>
+            ))}
+          </Space>
+        )}
+      </div>
+      {result.prePublishChecklist.length > 0 && (
+        <div>
+          <Typography.Text strong>{text('发布前核查清单', 'Pre-publish checklist')}</Typography.Text>
+          <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+            {result.prePublishChecklist.map((item, index) => (
+              <li key={index}>{item}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </Card>
+  );
+}
 
 const text = (lang: Lang, zh: string, en: string) => (lang === 'en' ? en : zh);
 
@@ -70,6 +196,9 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
   const [stationIds, setStationIds] = useState<string[]>([]);
   const [lastBatch, setLastBatch] = useState<Batch>();
   const [retryBatch, setRetryBatch] = useState<Batch>();
+  const [riskLoading, setRiskLoading] = useState(false);
+  const [riskError, setRiskError] = useState<string>();
+  const [riskResult, setRiskResult] = useState<DeliveryRiskEvaluateResponse>();
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const recipes = useList<JobDescriptor>(jobs.list);
@@ -106,6 +235,27 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
     });
   };
 
+  const evaluateRisk = async () => {
+    setRiskLoading(true);
+    setRiskError(undefined);
+    try {
+      const result = await apiJson<DeliveryRiskEvaluateResponse>(ai.deliveryPreflightRisk, {
+        method: 'POST',
+        body: JSON.stringify({
+          jobId: jobId ?? null,
+          stationId: stationIds.length === 1 ? stationIds[0] : null,
+          useAiNarrative: true,
+        }),
+        errorLabel: text('AI 发布风险评估失败', 'AI delivery risk evaluation failed'),
+      });
+      setRiskResult(result);
+    } catch (reason) {
+      setRiskError(reason instanceof Error ? reason.message : text('AI 发布风险评估失败', 'AI delivery risk evaluation failed'));
+    } finally {
+      setRiskLoading(false);
+    }
+  };
+
   return <Modal open title={text('配方分批下发', 'Batch recipe rollout')} footer={null} onCancel={onClose} closable={!pending}
     keyboard={!pending} mask={{ closable: !pending }} width="min(870px, calc(100vw - 32px))">
     {holder}
@@ -133,8 +283,15 @@ export function RecipeRolloutDialog({ stations, onCompleted, onClose }: {
         action={<Button size="small" disabled={pending} onClick={() => { setRetryBatch(undefined); setJobId(undefined); setStationIds([]); }}>{text('退出重试', 'Exit retry')}</Button>} />}
       {recipes.error && <Alert type="error" showIcon title={recipes.error} />}
       {error && <Alert type="error" showIcon title={error} />}
-      <Button type="primary" loading={pending} disabled={!canSend} onClick={send}>{text('下发本批', 'Roll out this batch')}</Button>
+      {riskError && <Alert type="error" showIcon title={riskError} />}
+      <Space wrap>
+        <Button type="primary" loading={pending} disabled={!canSend} onClick={send}>{text('下发本批', 'Roll out this batch')}</Button>
+        <Button loading={riskLoading} disabled={pending} onClick={() => void evaluateRisk()} data-testid="ai-delivery-risk-btn">
+          {text('AI 发布风险评估', 'AI Delivery Risk')}
+        </Button>
+      </Space>
     </div>
+    {riskResult && <DeliveryRiskCard result={riskResult} text={text} />}
     <div className="workstation-heading"><h3>{text('批次记录', 'Batch history')}</h3><Button size="small" loading={history.refreshing} onClick={history.refresh}>{text('刷新记录', 'Refresh history')}</Button></div>
     {history.error && <Alert type="warning" showIcon title={history.error} />}
     {!history.data && !lastBatch ? (!history.error && <Spin />) : <Table<Batch> rowKey="id" size="small" dataSource={recent}
@@ -167,12 +324,41 @@ export function RecipeDeliveryInbox({ onPublished }: { onPublished: () => void }
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const deliveries = useList<Receipt>(production.recipeDeliveries);
   const [candidate, setCandidate] = useState<Receipt>();
+  const [riskLoading, setRiskLoading] = useState(false);
+  const [riskError, setRiskError] = useState<string>();
+  const [riskResult, setRiskResult] = useState<DeliveryRiskEvaluateResponse>();
   const simulation = productionDemoEnabled && deliveries.data?.length === 0;
   const rows = simulation ? demoRecipeDeliveries() : deliveries.data;
+
+  const evaluateInboxRisk = async () => {
+    setRiskLoading(true);
+    setRiskError(undefined);
+    try {
+      const result = await apiJson<DeliveryRiskEvaluateResponse>(ai.deliveryPreflightRisk, {
+        method: 'POST',
+        body: JSON.stringify({ useAiNarrative: true }),
+        errorLabel: text('AI 发布风险评估失败', 'AI delivery risk evaluation failed'),
+      });
+      setRiskResult(result);
+    } catch (reason) {
+      setRiskError(reason instanceof Error ? reason.message : text('AI 发布风险评估失败', 'AI delivery risk evaluation failed'));
+    } finally {
+      setRiskLoading(false);
+    }
+  };
+
   return <section className="station-overview" aria-label={text('工位配方收件箱', 'Station recipe inbox')}>
     <div className="workstation-heading">
-      <h2>{text('工位配方收件箱', 'Station recipe inbox')}</h2><Button onClick={deliveries.refresh}>{text('刷新收件箱', 'Refresh inbox')}</Button>
+      <h2>{text('工位配方收件箱', 'Station recipe inbox')}</h2>
+      <Space>
+        <Button loading={riskLoading} onClick={() => void evaluateInboxRisk()} data-testid="ai-inbox-risk-btn">
+          {text('AI 发布风险评估', 'AI Delivery Risk')}
+        </Button>
+        <Button onClick={deliveries.refresh}>{text('刷新收件箱', 'Refresh inbox')}</Button>
+      </Space>
     </div>
+    {riskError && <Alert type="error" showIcon title={riskError} style={{ marginBottom: 8 }} />}
+    {riskResult && <DeliveryRiskCard result={riskResult} text={text} />}
     {simulation && <Alert type="info" showIcon title={text('开发仿真收件箱', 'Development simulation inbox')}
       description={text('以下配方回执用于预览待发布、待验证和已发布状态；仿真记录不会写入工位或触发真实发布。', 'These recipe receipts preview the awaiting-publish, awaiting-validation and published states; simulation records are not written to stations and never trigger a real publish.')} />}
     {deliveries.error && <Alert type="warning" showIcon title={deliveries.error} />}

@@ -1,19 +1,178 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Checkbox, Input, InputNumber, Modal, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
 import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DeploymentCheckItem, DeploymentCheckStatus, DeploymentPreflightReport, DiagnosticsSummary, FieldObservabilityReport, LogLevelConfiguration, LogLevelName, NodeSpanRecord, NodeSpanSnapshot, RollingLogFormat, RunCounterPersistenceStatus } from '../domain/types';
 import { normalizeFieldObservabilityReport, sumSignalValues } from '../domain/fieldObservability';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { apiFetch, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { apiUrl, diagnostics } from '../services/endpoints';
+import { ai, apiUrl, diagnostics } from '../services/endpoints';
 import { useSecurityAccount } from '../services/security';
 
 type Props = { open: boolean; onClose: () => void };
 type Filter = 'All' | AssetKind;
 type PanelTab = 'runtime' | 'preflight';
 type PreflightStatusFilter = 'All' | DeploymentCheckStatus;
+
+type DiagnosticsAiIssue = {
+  id: string;
+  source: string;
+  category: string;
+  severity: string;
+  title: string;
+  summary: string;
+  priorityRank: number;
+  detail?: string | null;
+  remediation?: string | null;
+  cliOrConfigGuidance?: string[] | null;
+};
+
+type DiagnosticsAiExplainResponse = {
+  explanationId: string;
+  mode: string;
+  overallStatus: string;
+  ready?: boolean | null;
+  totalCheckedOrAssets: number;
+  criticalOrFailCount: number;
+  warningOrDegradedCount: number;
+  issues: DiagnosticsAiIssue[];
+  remediationChecklist: string[];
+  troubleshootingPriorityOrder: string[];
+  executiveSummary: string;
+  ruleSummary: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  generatedAt: string;
+};
+
+function aiStatusTagColor(status: string): string {
+  const normalized = status.toLowerCase();
+  if (normalized === 'fail' || normalized === 'critical' || normalized === 'faulted') return 'red';
+  if (normalized === 'warn' || normalized === 'warning' || normalized === 'degraded') return 'orange';
+  return 'green';
+}
+
+function aiIssueAlertType(severity: string): 'error' | 'warning' | 'info' {
+  const normalized = severity.toLowerCase();
+  if (normalized === 'critical' || normalized === 'fail' || normalized === 'error' || normalized === 'high') return 'error';
+  if (normalized === 'warn' || normalized === 'warning' || normalized === 'degraded' || normalized === 'medium') return 'warning';
+  return 'info';
+}
+
+function DiagnosticsAiCard({
+  title,
+  result,
+  text
+}: {
+  title: string;
+  result: DiagnosticsAiExplainResponse;
+  text: (zh: string, en: string) => string;
+}) {
+  return (
+    <Card
+      size="small"
+      style={{ marginBottom: 12 }}
+      title={(
+        <Space wrap>
+          <span>{title}</span>
+          <Tag color={aiStatusTagColor(result.overallStatus)}>{result.overallStatus}</Tag>
+          {result.ready !== null && result.ready !== undefined && (
+            <Tag color={result.ready ? 'green' : 'red'}>
+              {result.ready ? text('就绪', 'Ready') : text('未就绪', 'Not Ready')}
+            </Tag>
+          )}
+          <Tag color={result.aiUsed ? 'purple' : 'default'}>
+            {result.aiUsed ? `${result.providerId} / ${result.modelVersion}` : text('规则引擎', 'Rule Engine')}
+          </Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {result.auditTraceId}
+          </Typography.Text>
+        </Space>
+      )}
+    >
+      <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+        <div>
+          <Typography.Text strong>{text('摘要：', 'Summary: ')}</Typography.Text>
+          <Typography.Text>{result.executiveSummary}</Typography.Text>
+          {result.ruleSummary && result.ruleSummary !== result.executiveSummary && (
+            <div style={{ marginTop: 4 }}>
+              <Typography.Text type="secondary">{text('规则基线：', 'Rule baseline: ')}{result.ruleSummary}</Typography.Text>
+            </div>
+          )}
+        </div>
+
+        <div>
+          <Typography.Text strong>{text('问题定位', 'Issue Localization')} ({result.issues.length})</Typography.Text>
+          {result.issues.length === 0 ? (
+            <div style={{ marginTop: 4 }}>
+              <Typography.Text type="secondary">{text('未发现异常或阻断问题。', 'No anomalies or blocking issues detected.')}</Typography.Text>
+            </div>
+          ) : (
+            <Space orientation="vertical" size={6} style={{ width: '100%', marginTop: 6 }}>
+              {result.issues.map((issue) => (
+                <Alert
+                  key={issue.id}
+                  type={aiIssueAlertType(issue.severity)}
+                  showIcon
+                  title={(
+                    <Space wrap size={6}>
+                      <Tag color={aiStatusTagColor(issue.severity)}>{issue.severity}</Tag>
+                      <Tag>{issue.category}</Tag>
+                      <span>{issue.title}</span>
+                    </Space>
+                  )}
+                  description={(
+                    <div>
+                      <div>{issue.summary}</div>
+                      {issue.detail && <div className="muted-code" style={{ marginTop: 4 }}>{issue.detail}</div>}
+                      {issue.remediation && (
+                        <div style={{ marginTop: 4 }}>
+                          <Typography.Text type="secondary">{text('修复建议：', 'Remediation: ')}{issue.remediation}</Typography.Text>
+                        </div>
+                      )}
+                      {issue.cliOrConfigGuidance && issue.cliOrConfigGuidance.length > 0 && (
+                        <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                          {issue.cliOrConfigGuidance.map((cmd, idx) => (
+                            <li key={idx}><Typography.Text code>{cmd}</Typography.Text></li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  )}
+                />
+              ))}
+            </Space>
+          )}
+        </div>
+
+        {result.remediationChecklist.length > 0 && (
+          <div>
+            <Typography.Text strong>{text('修复步骤', 'Remediation Steps')}</Typography.Text>
+            <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              {result.remediationChecklist.map((step, idx) => (
+                <li key={idx}><Typography.Text>{step}</Typography.Text></li>
+              ))}
+            </ol>
+          </div>
+        )}
+
+        {result.troubleshootingPriorityOrder.length > 0 && (
+          <div>
+            <Typography.Text strong>{text('建议排障顺序', 'Troubleshooting Priority Order')}</Typography.Text>
+            <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+              {result.troubleshootingPriorityOrder.map((step, idx) => (
+                <li key={idx}><Typography.Text>{step}</Typography.Text></li>
+              ))}
+            </ol>
+          </div>
+        )}
+      </Space>
+    </Card>
+  );
+}
 
 const levelColor: Record<AssetHealthLevel, string> = {
   Unknown: 'default', Healthy: 'green', Degraded: 'orange', Faulted: 'red', Offline: 'default'
@@ -76,6 +235,12 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
   const [logConfigBusy, setLogConfigBusy] = useState(false);
   const [fieldObs, setFieldObs] = useState<FieldObservabilityReport>();
   const [fieldObservabilityError, setFieldObservabilityError] = useState<string>();
+  const [centerAi, setCenterAi] = useState<DiagnosticsAiExplainResponse>();
+  const [centerAiBusy, setCenterAiBusy] = useState(false);
+  const [centerAiError, setCenterAiError] = useState<string>();
+  const [preflightAi, setPreflightAi] = useState<DiagnosticsAiExplainResponse>();
+  const [preflightAiBusy, setPreflightAiBusy] = useState(false);
+  const [preflightAiError, setPreflightAiError] = useState<string>();
 
   const refresh = useCallback(async () => {
     try {
@@ -263,6 +428,44 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     }
   }, []);
 
+  const runCenterAiExplain = useCallback(async () => {
+    setCenterAiBusy(true);
+    setCenterAiError(undefined);
+    try {
+      const response = await apiFetch(ai.diagnosticsCenterExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ eventTake: 200, useAiNarrative: true })
+      });
+      const fallback = text(`AI 现场排障解读失败（HTTP ${response.status}）`, `AI field troubleshooting failed (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(await responseErrorMessage(response, fallback));
+      setCenterAi(await readJsonResponse<DiagnosticsAiExplainResponse>(response, { errorLabel: text('AI 现场排障解读失败', 'AI field troubleshooting failed') }));
+    } catch (ex) {
+      setCenterAiError(ex instanceof Error ? ex.message : text('AI 现场排障解读失败', 'AI field troubleshooting failed'));
+    } finally {
+      setCenterAiBusy(false);
+    }
+  }, [text]);
+
+  const runPreflightAiExplain = useCallback(async () => {
+    setPreflightAiBusy(true);
+    setPreflightAiError(undefined);
+    try {
+      const response = await apiFetch(ai.diagnosticsPreflightExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ probeBrowserVersion: true, useAiNarrative: true })
+      });
+      const fallback = text(`AI 预检修复引导失败（HTTP ${response.status}）`, `AI preflight fix guide failed (HTTP ${response.status})`);
+      if (!response.ok) throw new Error(await responseErrorMessage(response, fallback));
+      setPreflightAi(await readJsonResponse<DiagnosticsAiExplainResponse>(response, { errorLabel: text('AI 预检修复引导失败', 'AI preflight fix guide failed') }));
+    } catch (ex) {
+      setPreflightAiError(ex instanceof Error ? ex.message : text('AI 预检修复引导失败', 'AI preflight fix guide failed'));
+    } finally {
+      setPreflightAiBusy(false);
+    }
+  }, [text]);
+
   useEffect(() => {
     if (open && activeTab === 'preflight' && !preflight && !preflightBusy) {
       void runPreflight();
@@ -313,6 +516,9 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
           <Button type="primary" loading={preflightBusy} onClick={() => void runPreflight()}>
             {text('重新检测', 'Re-run checks')}
           </Button>
+          <Button loading={preflightAiBusy} onClick={() => void runPreflightAiExplain()}>
+            {text('AI 预检修复引导', 'AI Preflight Fix Guide')}
+          </Button>
           {preflight && (
             <Button onClick={downloadPreflightJson}>
               {text('导出 JSON 报告', 'Export JSON')}
@@ -325,6 +531,8 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
           )}
         </Space>
         {preflightError && <Alert type="error" showIcon title={text('部署前置检查失败', 'Deployment preflight failed')} description={preflightError} style={{ marginBottom: 12 }} />}
+        {preflightAiError && <Alert type="error" showIcon title={text('AI 预检修复引导失败', 'AI preflight fix guide failed')} description={preflightAiError} style={{ marginBottom: 12 }} />}
+        {preflightAi && <DiagnosticsAiCard title={text('AI 预检修复引导（只读）', 'AI Preflight Fix Guide (Read-Only)')} result={preflightAi} text={text} />}
         {preflight && (
           <>
             <div className="diagnostics-summary" style={{ marginBottom: 12 }}>
@@ -386,6 +594,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
         实时连接 {live === 'connected' ? '已连接' : live === 'reconnecting' ? '正在重连' : live === 'connecting' ? '连接中' : '已断开'}
       </Tag>
       <Button onClick={() => void refresh()}>{text('刷新状态', 'Refresh')}</Button>
+      <Button loading={centerAiBusy} onClick={() => void runCenterAiExplain()}>{text('AI 现场排障解读', 'AI Field Troubleshooting')}</Button>
       {canDownloadBundle && <Button ghost onClick={() => setFieldOpen(true)}>{text('一键现场诊断包…', 'Field diagnostic package…')}</Button>}
       {canDownloadBundle && <Button ghost loading={reproBusy} onClick={() => void downloadReproPackage()}>{text('导出问题复现包', 'Export repro package')}</Button>}
       {canDownloadBundle && <Button type="primary" ghost loading={bundleBusy} onClick={() => void downloadBundle()}>{text('下载诊断包', 'Download bundle')}</Button>}
@@ -413,6 +622,8 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
       <Typography.Text type="secondary">{text('仅当状态、健康度或错误发生变化时才会发送事件，不会在每次轮询时重复发送。', 'Events are emitted only when state, health or errors change, not on every poll.')}</Typography.Text>
     </Space>
     {bundleError && <Alert type="error" showIcon title={text('诊断包导出失败', 'Diagnostic bundle export failed')} description={bundleError} style={{ marginBottom: 12 }} />}
+    {centerAiError && <Alert type="error" showIcon title={text('AI 现场排障解读失败', 'AI field troubleshooting failed')} description={centerAiError} style={{ marginBottom: 12 }} />}
+    {centerAi && <DiagnosticsAiCard title={text('AI 现场排障解读（只读）', 'AI Field Troubleshooting (Read-Only)')} result={centerAi} text={text} />}
     {error && <Alert type="warning" showIcon title={error} style={{ marginBottom: 12 }} />}
     {fieldObservabilityError && <Alert type="warning" showIcon title={fieldObservabilityError} style={{ marginBottom: 12 }} />}
     {summary?.staleProviders && summary.staleProviders.length > 0 && (

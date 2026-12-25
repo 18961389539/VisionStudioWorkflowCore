@@ -6,10 +6,11 @@
  * 同一个组件既作为编辑器抽屉面板，也作为 `?view=spc` 独立页面（embedded）。
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Alert, Button, Drawer, Empty, InputNumber, Select, Space, Spin, Statistic, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Descriptions, Drawer, Empty, InputNumber, Select, Space, Spin, Statistic, Table, Tag, Typography } from 'antd';
+import type { AiInvestigationReport } from '../domain/aiAssistant';
 import type { SpcAnalysis, SpcDatasetSummary } from '../domain/types';
 import { apiJson, isAbortError } from '../services/apiClient';
-import { spc } from '../services/endpoints';
+import { ai, spc } from '../services/endpoints';
 import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
 import { useI18n } from '../i18n/provider';
 import type { MessageKey } from '../i18n';
@@ -28,6 +29,32 @@ type DatasetSpcPref = {
   windowKey: WindowKey;
   lsl: number | null;
   usl: number | null;
+};
+
+type SpcAiAttributionHypothesis = {
+  hypothesisId: string;
+  category: string;
+  title: string;
+  confidence: string;
+  rationale: string;
+  evidenceSignals: string[];
+  recommendedActions: string[];
+};
+
+type SpcAiExplainResponse = {
+  explanationId: string;
+  dataset: string;
+  status: string;
+  detectedAnomalies: string[];
+  hypotheses: SpcAiAttributionHypothesis[];
+  suggestedInvestigationQuestion: string;
+  summary: string;
+  ruleSummary: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  generatedAt: string;
 };
 
 const WINDOW_HOURS: Record<WindowKey, number | null> = { '1d': 24, '7d': 24 * 7, '30d': 24 * 30, all: null };
@@ -89,6 +116,13 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
   const [analysisError, setAnalysisError] = useState<string>();
   const [lastUpdatedAt, setLastUpdatedAt] = useState<Date>();
   const [refreshNonce, setRefreshNonce] = useState(0);
+  const [aiExplain, setAiExplain] = useState<SpcAiExplainResponse>();
+  const [aiExplainLoading, setAiExplainLoading] = useState(false);
+  const [aiExplainError, setAiExplainError] = useState<string>();
+  const [investigationReport, setInvestigationReport] = useState<AiInvestigationReport>();
+  const [investigationLoading, setInvestigationLoading] = useState(false);
+  const [investigationError, setInvestigationError] = useState<string>();
+  const [copiedQuestion, setCopiedQuestion] = useState(false);
   const loadedPrefDatasetRef = useRef<string | undefined>(undefined);
 
   const specRangeInvalid = lsl !== null && usl !== null && lsl >= usl;
@@ -256,6 +290,84 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
 
   const refresh = () => setRefreshNonce((value) => value + 1);
 
+  useEffect(() => {
+    setAiExplain(undefined);
+    setAiExplainError(undefined);
+    setInvestigationReport(undefined);
+    setInvestigationError(undefined);
+    setCopiedQuestion(false);
+  }, [dataset]);
+
+  const runAiExplain = async () => {
+    if (!dataset || specRangeInvalid) return;
+    setAiExplainLoading(true);
+    setAiExplainError(undefined);
+    setInvestigationReport(undefined);
+    setInvestigationError(undefined);
+    setCopiedQuestion(false);
+    const hours = WINDOW_HOURS[windowKey];
+    try {
+      const res = await apiJson<SpcAiExplainResponse>(ai.spcExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          dataset,
+          from: hours !== null ? new Date(Date.now() - hours * 3_600_000).toISOString() : undefined,
+          limit: 5000,
+          chartType: chartType === 'auto' ? undefined : chartType,
+          subgroupSize,
+          grouping,
+          lowerSpecificationLimit: lsl ?? undefined,
+          upperSpecificationLimit: usl ?? undefined,
+          useAiNarrative: true,
+        }),
+        errorLabel: text('AI 趋势归因失败', 'AI trend attribution failed'),
+      });
+      setAiExplain(res);
+    } catch (error: unknown) {
+      setAiExplainError(error instanceof Error ? error.message : text('AI 趋势归因失败', 'AI trend attribution failed'));
+    } finally {
+      setAiExplainLoading(false);
+    }
+  };
+
+  const runLinkedInvestigation = async () => {
+    const question = aiExplain?.suggestedInvestigationQuestion?.trim();
+    if (!question) return;
+    setInvestigationLoading(true);
+    setInvestigationError(undefined);
+    const lookbackDays = windowKey === '1d' ? 1 : windowKey === '30d' ? 30 : 7;
+    try {
+      const res = await apiJson<AiInvestigationReport>(ai.investigate, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          question,
+          lookbackDays,
+          useAiNarrative: true,
+        }),
+        errorLabel: text('只读排查 Agent 调用失败', 'Read-only investigation failed'),
+      });
+      setInvestigationReport(res);
+    } catch (error: unknown) {
+      setInvestigationError(error instanceof Error ? error.message : text('只读排查 Agent 调用失败', 'Read-only investigation failed'));
+    } finally {
+      setInvestigationLoading(false);
+    }
+  };
+
+  const copySuggestedQuestion = async () => {
+    const question = aiExplain?.suggestedInvestigationQuestion;
+    if (!question) return;
+    try {
+      await navigator.clipboard?.writeText(question);
+      setCopiedQuestion(true);
+      window.setTimeout(() => setCopiedQuestion(false), 2000);
+    } catch {
+      // 忽略剪贴板权限受限场景
+    }
+  };
+
   const controls = <div className="spc-controls">
     <label className="spc-control">
       <span>{t('spc.dataset')}</span>
@@ -312,6 +424,9 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
     </label>
     <Button onClick={refresh} loading={datasetsLoading || analysisLoading}>{t('spc.refresh')}</Button>
     <Button disabled={!analysis} onClick={exportCsv}>{text('导出 CSV', 'Export CSV')}</Button>
+    <Button type="primary" ghost disabled={!dataset || specRangeInvalid} loading={aiExplainLoading} onClick={runAiExplain}>
+      {text('AI 趋势归因', 'AI Trend Attribution')}
+    </Button>
     {lastUpdatedAt && <Typography.Text type="secondary" style={{ alignSelf: 'center', fontSize: 12 }}>
       {text(`更新于 ${lastUpdatedAt.toLocaleTimeString(dateLocale)}`, `Updated ${lastUpdatedAt.toLocaleTimeString(dateLocale)}`)}
     </Typography.Text>}
@@ -390,6 +505,209 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
     </Typography.Text>
   </>;
 
+  const statusTagColor = (status: string) => {
+    if (status === 'OutOfControl' || status === 'Critical') return 'red';
+    if (status === 'Warning' || status === 'Attention' || status === 'Degraded') return 'orange';
+    if (status === 'Healthy' || status === 'Normal' || status === 'InControl') return 'green';
+    return 'blue';
+  };
+
+  const confidenceTagColor = (confidence: string) => {
+    if (confidence === 'High') return 'red';
+    if (confidence === 'Medium') return 'orange';
+    if (confidence === 'Low') return 'blue';
+    return 'default';
+  };
+
+  const aiAttributionSection = <>
+    {aiExplainError && (
+      <Alert
+        type="error"
+        showIcon
+        title={text('AI 趋势归因失败', 'AI trend attribution failed')}
+        description={aiExplainError}
+      />
+    )}
+    {aiExplain && (
+      <Card
+        size="small"
+        title={
+          <Space wrap size={8}>
+            <span>{text('AI 趋势归因分析', 'AI Trend Attribution')}</span>
+            <Tag color={statusTagColor(aiExplain.status)}>{aiExplain.status}</Tag>
+            <Tag color={aiExplain.aiUsed ? 'purple' : 'default'}>
+              {aiExplain.aiUsed ? `${aiExplain.providerId} / ${aiExplain.modelVersion}` : text('规则引擎', 'Rule Engine')}
+            </Tag>
+          </Space>
+        }
+        extra={
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {aiExplain.auditTraceId}
+          </Typography.Text>
+        }
+      >
+        <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+          <div>
+            <Typography.Text strong>{text('归因总结：', 'Summary: ')}</Typography.Text>
+            <Typography.Text>{aiExplain.summary}</Typography.Text>
+          </div>
+          {aiExplain.ruleSummary && aiExplain.ruleSummary !== aiExplain.summary && (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {aiExplain.ruleSummary}
+            </Typography.Text>
+          )}
+          <div>
+            <Typography.Text strong style={{ marginRight: 8 }}>{text('异常信号：', 'Detected Anomalies:')}</Typography.Text>
+            {aiExplain.detectedAnomalies.length === 0 ? (
+              <Tag color="green">{text('未检测到显著异常信号', 'No significant anomaly signals')}</Tag>
+            ) : (
+              <Space wrap size={[4, 4]}>
+                {aiExplain.detectedAnomalies.map((signal) => (
+                  <Tag key={signal} color="volcano">{signal}</Tag>
+                ))}
+              </Space>
+            )}
+          </div>
+          {aiExplain.hypotheses.length > 0 && (
+            <div>
+              <Typography.Text strong>{text('工程归因假设', 'Engineering Attribution Hypotheses')}</Typography.Text>
+              <Space orientation="vertical" size={8} style={{ width: '100%', marginTop: 6 }}>
+                {aiExplain.hypotheses.map((hypothesis) => (
+                  <Card key={hypothesis.hypothesisId} size="small" type="inner"
+                    title={
+                      <Space wrap size={6}>
+                        <span>{hypothesis.title}</span>
+                        <Tag>{hypothesis.category}</Tag>
+                        <Tag color={confidenceTagColor(hypothesis.confidence)}>
+                          {text(`置信度: ${hypothesis.confidence}`, `Confidence: ${hypothesis.confidence}`)}
+                        </Tag>
+                      </Space>
+                    }
+                  >
+                    <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+                      <Typography.Text>{hypothesis.rationale}</Typography.Text>
+                      {hypothesis.evidenceSignals.length > 0 && (
+                        <div>
+                          <Typography.Text type="secondary" style={{ marginRight: 6 }}>
+                            {text('依据信号：', 'Evidence signals: ')}
+                          </Typography.Text>
+                          <Space wrap size={[4, 4]}>
+                            {hypothesis.evidenceSignals.map((sig) => (
+                              <Tag key={sig} color="blue">{sig}</Tag>
+                            ))}
+                          </Space>
+                        </div>
+                      )}
+                      {hypothesis.recommendedActions.length > 0 && (
+                        <div>
+                          <Typography.Text type="secondary">{text('建议动作：', 'Recommended actions:')}</Typography.Text>
+                          <ul className="spc-warning-list" style={{ marginTop: 2 }}>
+                            {hypothesis.recommendedActions.map((action) => (
+                              <li key={action}>{action}</li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
+                    </Space>
+                  </Card>
+                ))}
+              </Space>
+            </div>
+          )}
+          {aiExplain.suggestedInvestigationQuestion && (
+            <Alert
+              type="info"
+              showIcon
+              title={text('建议排查问题', 'Suggested Investigation Question')}
+              description={
+                <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                  <Typography.Text>{aiExplain.suggestedInvestigationQuestion}</Typography.Text>
+                  <Space wrap>
+                    <Button type="primary" size="small" loading={investigationLoading} onClick={runLinkedInvestigation}>
+                      {text('联动只读排查 Agent', 'Launch Read-Only Investigation Agent')}
+                    </Button>
+                    <Button size="small" onClick={copySuggestedQuestion}>
+                      {copiedQuestion ? text('已复制排查问题', 'Copied') : text('复制排查问题', 'Copy Question')}
+                    </Button>
+                  </Space>
+                </Space>
+              }
+            />
+          )}
+          {investigationError && (
+            <Alert
+              type="error"
+              showIcon
+              title={text('只读排查 Agent 调用失败', 'Read-only investigation failed')}
+              description={investigationError}
+            />
+          )}
+          {investigationReport && (
+            <Card
+              size="small"
+              type="inner"
+              title={
+                <Space wrap size={8}>
+                  <span>{text('只读排查 Agent 报告摘要', 'Read-Only Investigation Report Summary')}</span>
+                  <Tag color="geekblue">{investigationReport.investigationId}</Tag>
+                </Space>
+              }
+              extra={
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {investigationReport.auditTraceId}
+                </Typography.Text>
+              }
+            >
+              <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                <Descriptions size="small" column={2} bordered>
+                  <Descriptions.Item label={text('排查摘要', 'Summary')} span={2}>
+                    {investigationReport.summary}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('模型版本', 'Model')}>
+                    {investigationReport.providerId} / {investigationReport.modelVersion}
+                  </Descriptions.Item>
+                  <Descriptions.Item label={text('工具调用数', 'Tool Calls')}>
+                    {investigationReport.toolCalls.length}
+                  </Descriptions.Item>
+                </Descriptions>
+                {investigationReport.narrative && (
+                  <pre style={{ whiteSpace: 'pre-wrap', margin: 0, padding: 8, background: 'var(--vs-bg-subtle)', borderRadius: 6 }}>
+                    {investigationReport.narrative}
+                  </pre>
+                )}
+                {investigationReport.evidences.length > 0 && (
+                  <div>
+                    <Typography.Text strong>{text('关键证据：', 'Key Evidences:')}</Typography.Text>
+                    <ul className="spc-warning-list" style={{ marginTop: 4 }}>
+                      {investigationReport.evidences.map((ev, idx) => (
+                        <li key={`${ev.category}-${ev.title}-${idx}`}>
+                          <Tag color={ev.severity === 'Critical' ? 'red' : ev.severity === 'Warning' ? 'orange' : 'blue'}>
+                            {ev.severity}
+                          </Tag>
+                          <strong>{ev.title}</strong>：{ev.detail}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {investigationReport.recommendedNextSteps.length > 0 && (
+                  <div>
+                    <Typography.Text strong>{text('后续排查建议：', 'Recommended Next Steps:')}</Typography.Text>
+                    <ul className="spc-warning-list" style={{ marginTop: 4 }}>
+                      {investigationReport.recommendedNextSteps.map((step) => (
+                        <li key={step}>{step}</li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </Space>
+            </Card>
+          )}
+        </Space>
+      </Card>
+    )}
+  </>;
+
   const body = <Space orientation="vertical" size={12} style={{ width: '100%' }}>
     {datasetsError && <Alert type="error" showIcon title={t('spc.error.datasets')} description={datasetsError}
       action={<Button size="small" onClick={refresh}>{t('spc.refresh')}</Button>} />}
@@ -400,6 +718,7 @@ export default function SpcDashboard({ open, onClose, embedded = false }: Props)
     {analysisError && analysis && <Alert type="warning" showIcon title={text('当前图表为上次成功查询结果，尚未反映最新筛选条件。', 'Showing the last successful query; latest filter changes failed to load.')} />}
     {analysisLoading && !analysis && <div className="spc-loading"><Spin size="small" /> {t('spc.loading')}</div>}
     {notes}
+    {aiAttributionSection}
     {analysis && (analysis.primaryChart.points.length === 0 ? <Empty description={t('spc.empty')} /> : result)}
     {!analysis && !analysisLoading && !analysisError && datasetOptions.length > 0 && <Empty description={t('spc.empty')} />}
   </Space>;

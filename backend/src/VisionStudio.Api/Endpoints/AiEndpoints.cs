@@ -552,6 +552,391 @@ public static class AiEndpoints
             .Produces<AiWorkflowRefactorResult>()
             .RequireEngineer("ai.workflow.refactor", "ai");
 
+        // 光学调优 AI 顾问（只读推荐与诊断，绝不直接下发相机/光源硬件指令）
+        app.MapPost("/api/ai/optical/recommend", async (
+                OpticalAiRecommendRequest request,
+                HttpContext context,
+                OpticalAiAdvisorService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.RecommendAsync(request, context.User.Identity?.Name, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<OpticalAiRecommendResponse>()
+            .RequireEngineer("ai.optical.recommend", "ai");
+
+        app.MapPost("/api/ai/optical/sessions/{sessionId}/diagnose", async (
+                string sessionId,
+                HttpContext context,
+                OpticalAiAdvisorService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.DiagnoseSessionAsync(sessionId, context.User.Identity?.Name, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<OpticalAiDiagnoseResponse>()
+            .RequireEngineer("ai.optical.diagnose", "ai");
+
+        // 脚本引擎 AI 助手（仅返回候选源码/Diff/审查报告，不自动写入或自动批准）
+        app.MapPost("/api/ai/scripts/generate", async (
+                ScriptAiGenerateRequest request,
+                HttpContext context,
+                ScriptAiAssistantService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.GenerateAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<ScriptAiGenerateResponse>()
+            .RequireEngineer("ai.scripts.generate", "ai");
+
+        app.MapPost("/api/ai/scripts/fix", async (
+                ScriptAiFixRequest request,
+                HttpContext context,
+                ScriptAiAssistantService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.FixAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<ScriptAiFixResponse>()
+            .RequireEngineer("ai.scripts.fix", "ai");
+
+        app.MapPost("/api/ai/scripts/review", async (
+                ScriptAiReviewRequest request,
+                HttpContext context,
+                ScriptAiAssistantService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ReviewAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<ScriptAiReviewResponse>()
+            .RequireEngineer("ai.scripts.review", "ai");
+
+        // 缺陷与模型治理 AI 评估（只读排序与风险评估，绝不自动激活模型或修改阈值）
+        app.MapPost("/api/ai/defect/review-prioritize", async (
+                DefectReviewPrioritizeRequest request,
+                HttpContext context,
+                GovernanceAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.PrioritizeDefectReviewsAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.EvaluationId);
+                return Results.Ok(result);
+            })
+            .Produces<DefectReviewPrioritizeResponse>()
+            .RequireEngineer("ai.defect.review_prioritize", "ai");
+
+        app.MapPost("/api/ai/models/shadow-evaluate", async (
+                ModelShadowEvaluateRequest request,
+                HttpContext context,
+                GovernanceAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.EvaluateModelShadowAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.EvaluationId);
+                return Results.Ok(result);
+            })
+            .Produces<ModelShadowEvaluateResponse>()
+            .RequireEngineer("ai.models.shadow_evaluate", "ai");
+
+        // SPC 趋势异常归因与根因排查联动（只读分析）
+        app.MapPost("/api/ai/spc/explain", async (
+                SpcAiExplainRequest request,
+                HttpContext context,
+                SpcAiAnalysisService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainAsync(request, context.User.Identity?.Name, ct);
+                AuditContext.SetTarget(context, result.ExplanationId);
+                return Results.Ok(result);
+            })
+            .Produces<SpcAiExplainResponse>()
+            .RequireEngineer("ai.spc.explain", "ai");
+
+        // 标定向导 AI 误差诊断与补采引导（只读，不自动采图或覆盖资产）
+        app.MapPost("/api/ai/calibration/diagnose", async (
+                CalibrationAiDiagnoseRequest request,
+                HttpContext context,
+                CalibrationAiAdvisorService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.DiagnoseAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.SessionId);
+                return Results.Ok(result);
+            })
+            .Produces<CalibrationAiDiagnoseResponse>()
+            .RequireEngineer("ai.calibration.diagnose", "ai");
+
+        // 计量与 MSA/GR&R AI 结论摘要（只读分析）
+        app.MapPost("/api/ai/metrology/studies/{studyId}/explain", async (
+                string studyId,
+                MetrologyAiExplainRequest? request,
+                HttpContext context,
+                MetrologyAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainStudyAsync(studyId, request, context.User, ct);
+                AuditContext.SetTarget(context, result.ExplanationId);
+                return Results.Ok(result);
+            })
+            .Produces<MetrologyAiExplainResponse>()
+            .RequireEngineer("ai.metrology.explain", "ai");
+
+        // 产线智能交接班摘要与告警降噪聚合（只读，不自动写入备注或确认报警）
+        app.MapPost("/api/ai/operations/handoff-summary", async (
+                HandoffSummaryRequest? request,
+                HttpContext context,
+                OperationsAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.GenerateHandoffSummaryAsync(request ?? new HandoffSummaryRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.SummaryId);
+                return Results.Ok(result);
+            })
+            .Produces<HandoffSummaryResponse>()
+            .RequireResultsRead("ai.operations.handoff_summary", "ai");
+
+        app.MapPost("/api/ai/operations/alarms/correlate", async (
+                AlarmCorrelateRequest? request,
+                HttpContext context,
+                OperationsAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.CorrelateAlarmsAsync(request ?? new AlarmCorrelateRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.CorrelationId);
+                return Results.Ok(result);
+            })
+            .Produces<AlarmCorrelateResponse>()
+            .RequireResultsRead("ai.operations.alarms_correlate", "ai");
+
+        // 相机与硬件同步调试 AI 诊断（只读，不下发网卡或相机命令）
+        app.MapPost("/api/ai/camera-sync/groups/{groupId}/diagnose", async (
+                string groupId,
+                CameraSyncAiDiagnoseRequest? request,
+                HttpContext context,
+                CameraSyncAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.DiagnoseGroupAsync(groupId, request, context.User, ct);
+                AuditContext.SetTarget(context, result.DiagnosisId);
+                return Results.Ok(result);
+            })
+            .Produces<CameraSyncAiDiagnoseResponse>()
+            .RequireEngineer("ai.camera_sync.diagnose", "ai");
+
+        // 升级兼容性 AI 解读（只读预检与报告解读，不自动执行迁移）
+        app.MapPost("/api/ai/upgrade/explain", async (
+                UpgradeAiExplainRequest? request,
+                HttpContext context,
+                UpgradeCompatibilityAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainAsync(request ?? new UpgradeAiExplainRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<UpgradeAiExplainResponse>()
+            .RequireAdministrator("ai.upgrade.explain", "ai");
+
+        // 部署预检与现场诊断摘要 AI 解读（只读）
+        app.MapPost("/api/ai/diagnostics/preflight-explain", async (
+                PreflightAiExplainRequest? request,
+                HttpContext context,
+                FieldDiagnosticsAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainPreflightAsync(request ?? new PreflightAiExplainRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<DiagnosticsAiExplainResponse>()
+            .RequireEngineer("ai.diagnostics.preflight_explain", "ai");
+
+        app.MapPost("/api/ai/diagnostics/center-explain", async (
+                CenterDiagnosticsAiExplainRequest? request,
+                HttpContext context,
+                FieldDiagnosticsAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainCenterSummaryAsync(request ?? new CenterDiagnosticsAiExplainRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<DiagnosticsAiExplainResponse>()
+            .RequireEngineer("ai.diagnostics.center_explain", "ai");
+
+        // 配方发布与产线切换风险评估（只读）
+        app.MapPost("/api/ai/delivery/preflight-risk", async (
+                DeliveryRiskEvaluateRequest? request,
+                HttpContext context,
+                DeliveryRiskAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.EvaluateAsync(request ?? new DeliveryRiskEvaluateRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<DeliveryRiskEvaluateResponse>()
+            .RequireEngineer("ai.delivery.preflight_risk", "ai");
+
+        // 验收报告摘要与插件基准性能退化解读（只读）
+        app.MapPost("/api/ai/acceptance/summarize", async (
+                AcceptanceSummaryAiRequest? request,
+                HttpContext context,
+                AcceptanceBenchmarkAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.SummarizeAcceptanceAsync(request ?? new AcceptanceSummaryAiRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<AcceptanceSummaryAiResponse>()
+            .RequireEngineer("ai.acceptance.summarize", "ai");
+
+        app.MapPost("/api/ai/plugins/benchmark-explain", async (
+                BenchmarkExplainAiRequest? request,
+                HttpContext context,
+                AcceptanceBenchmarkAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainBenchmarksAsync(request ?? new BenchmarkExplainAiRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<BenchmarkExplainAiResponse>()
+            .RequireEngineer("ai.plugins.benchmark_explain", "ai");
+
+        // 机器人/工位握手只读诊断（绝不触发运动或设备 ACK）
+        app.MapPost("/api/ai/devices/handshake-diagnose", async (
+                HandshakeAiDiagnoseRequest? request,
+                HttpContext context,
+                RobotHandshakeAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.DiagnoseAsync(request ?? new HandshakeAiDiagnoseRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<HandshakeAiDiagnoseResponse>()
+            .RequireEngineer("ai.devices.handshake_diagnose", "ai");
+
+        // 媒体库与数据集质量体检（只读）
+        app.MapPost("/api/ai/datasets/health-check", async (
+                DatasetHealthCheckRequest? request,
+                HttpContext context,
+                DatasetMediaAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.CheckHealthAsync(request ?? new DatasetHealthCheckRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<DatasetHealthCheckResponse>()
+            .RequireEngineer("ai.datasets.health_check", "ai");
+
+        // OCR 规则推导与模板/模型资产清理影响评估（只读）
+        app.MapPost("/api/ai/ocr/suggest-rules", async (
+                OcrRuleSuggestRequest request,
+                HttpContext context,
+                TemplateOcrAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.SuggestOcrRulesAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<OcrRuleSuggestResponse>()
+            .RequireEngineer("ai.ocr.suggest_rules", "ai");
+
+        app.MapPost("/api/ai/templates/gc-explain", async (
+                TemplateGcExplainRequest? request,
+                HttpContext context,
+                TemplateOcrAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainAssetGcAsync(request ?? new TemplateGcExplainRequest("Template"), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<TemplateGcExplainResponse>()
+            .RequireEngineer("ai.templates.gc_explain", "ai");
+
+        // 离线回放与影子运行分歧 AI 分析（只读）
+        app.MapPost("/api/ai/shadow/explain-disagreements", async (
+                ShadowDisagreementExplainRequest? request,
+                HttpContext context,
+                ReplayShadowAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainShadowDisagreementsAsync(request ?? new ShadowDisagreementExplainRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<ShadowDisagreementExplainResponse>()
+            .RequireEngineer("ai.shadow.explain_disagreements", "ai");
+
+        // 安全审计与高危审批上下文 AI 辅助（严格只读，绝不自动审批/拒绝）
+        app.MapPost("/api/ai/security/audit-explain", async (
+                SecurityAuditExplainRequest? request,
+                HttpContext context,
+                SecurityGovernanceAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainAuditAsync(request ?? new SecurityAuditExplainRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<SecurityAuditExplainResponse>()
+            .RequireAdministrator("ai.security.audit_explain", "ai");
+
+        app.MapPost("/api/ai/security/approval-context", async (
+                ApprovalContextExplainRequest request,
+                HttpContext context,
+                SecurityGovernanceAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.ExplainApprovalContextAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<ApprovalContextExplainResponse>()
+            .RequireEngineer("ai.security.approval_context", "ai");
+
+        // 工程模板与可复用子流程模块 AI 推荐（只读）
+        app.MapPost("/api/ai/templates/recommend", async (
+                TemplateRecommendRequest request,
+                HttpContext context,
+                TemplateModuleAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.RecommendAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<TemplateRecommendResponse>()
+            .RequireEngineer("ai.templates.recommend", "ai");
+
+        // 告警通知聚合摘要草稿生成（只读，不自动外发 HTTP 通知）
+        app.MapPost("/api/ai/notifications/summarize", async (
+                NotificationSummarizeRequest? request,
+                HttpContext context,
+                NotificationAiService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.SummarizeAsync(request ?? new NotificationSummarizeRequest(), context.User, ct);
+                AuditContext.SetTarget(context, result.AuditTraceId);
+                return Results.Ok(result);
+            })
+            .Produces<NotificationSummarizeResponse>()
+            .RequireResultsRead("ai.notifications.summarize", "ai");
+
         return app;
     }
 }

@@ -8,6 +8,7 @@ import { analyzeHandEye3DMotion } from './handEye3DMotion';
 import type { MotionCoverage } from './handEye3DMotion';
 import { asCoverage, asHoldOut, asTransform, coverageFromMotion, formatAxis, readRejectedIndices, type PoseCoverage } from './handEye3DResultModel';
 import { CrossCheckPanel, HoldOutValidationPanel, MotionCoverageTags, RejectionDiagnosticsPanel, TransformDirectionPanel } from './HandEye3DInsightPanels';
+import CalibrationAiDiagnosisCard from './CalibrationAiDiagnosisCard';
 import { useI18n } from '../i18n/provider';
 import type { Lang } from '../i18n/lang';
 
@@ -471,6 +472,7 @@ export default function CalibrationHandEye3DWizard({ canApplyToSelectedNode, sel
       <Alert type="info" showIcon style={{ marginBottom: 12 }} title={text('三维手眼向导（SE(3)）', '3D hand-eye wizard (SE(3))')}
         description={text('逐样本录入机器人基座到工具、标定板到相机的刚性 4×4 变换，或从 JSON/CSV 批量导入。至少六组样本并覆盖两个非平行旋转轴；支持鲁棒剔除、多方法交叉验证、会话持久化与版本化资产，求解后回写 handEye3D 节点。',
           'Enter rigid 4×4 transforms from robot base to tool and from board to camera per sample, or batch-import from JSON/CSV. At least six samples covering two non-parallel rotation axes; robust outlier rejection, multi-method cross-validation, session persistence and versioned assets; results are written back to the handEye3D node after solving.')} />
+      <CalibrationAiDiagnosisCard sessionId={sessionId} kind="HandEye3D" />
 
       {step === 0 && <Space orientation="vertical" size="middle" style={{ width: '100%' }}>
         <Space wrap>

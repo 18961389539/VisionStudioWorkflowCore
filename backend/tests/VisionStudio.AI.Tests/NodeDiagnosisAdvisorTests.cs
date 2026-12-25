@@ -29,8 +29,8 @@ public sealed class NodeDiagnosisAdvisorTests
     public void Registry_RegistersTwelveFamiliesAndResolvesAliases()
     {
         var registry = new NodeTuningAdvisorRegistry();
-        Assert.Equal(12, registry.Advisors.Count);
-        Assert.Equal(12, registry.Descriptors.Count);
+        Assert.Equal(16, registry.Advisors.Count);
+        Assert.Equal(16, registry.Descriptors.Count);
         Assert.True(registry.Advisors.All(advisor => advisor is NodeDiagnosisAdvisorBase));
 
         foreach (var (nodeType, expectedAdvisor) in new (string, string)[]
@@ -46,14 +46,21 @@ public sealed class NodeDiagnosisAdvisorTests
             ("recognition.ocr", "ocr"),
             ("inference.obb", "onnx-detection"),
             ("camera.syncCapture", "camera-acquisition"),
-            ("calibration.handEye3D", "calibration"),
+            ("calibration.handEye2D", "calibration"),
+            ("measure.pointCloudCompare3D", "three-d-measurement"),
+            ("surface.photometricStereo", "three-d-measurement"),
+            ("calibration.handEye3D", "three-d-measurement"),
+            ("contour.matchXld", "morphology-contour"),
+            ("jlvision.worldPlaneContour", "morphology-contour"),
+            ("image.stitch", "image-stitching"),
+            ("image.whiteBalance", "color-enhancement"),
         })
         {
             Assert.True(registry.TryGetAdvisor(nodeType, out var advisor), $"{nodeType} should resolve");
             Assert.Equal(expectedAdvisor, ((NodeDiagnosisAdvisorBase)advisor).AdvisorId);
         }
         Assert.Throws<NotSupportedException>(() => registry.RequireAdvisor("unknown.node"));
-        // 12 类诊断内容的能力标签都必须暴露给前端/审计。
+        // 16 类诊断内容的能力标签都必须暴露给前端/审计。
         var capabilities = registry.Descriptors.SelectMany(item => item.Capabilities).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Assert.Contains("edge-polarity", capabilities);
         Assert.Contains("fit-residual", capabilities);
@@ -67,6 +74,10 @@ public sealed class NodeDiagnosisAdvisorTests
         Assert.Contains("nms", capabilities);
         Assert.Contains("overexposure", capabilities);
         Assert.Contains("reprojection-error", capabilities);
+        Assert.Contains("point-cloud-quality", capabilities);
+        Assert.Contains("morphology-kernel", capabilities);
+        Assert.Contains("seam-blending", capabilities);
+        Assert.Contains("color-drift", capabilities);
     }
 
     [Fact]
@@ -306,6 +317,101 @@ public sealed class NodeDiagnosisAdvisorTests
         Assert.Contains(result.Findings, f => f.ReasonCode == "low-calibration-coverage");
         Assert.Contains(result.Findings, f => f.ReasonCode == "calibration-outliers");
         Assert.Contains(result.Evidence, line => line.Contains("rmse=1.2px", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public async Task ThreeDMeasurementAdvisor_DiagnosesPointCloudRmsPhotometricAndDepthNoise()
+    {
+        var result = await Diagnose(new ThreeDMeasurementTuningAdvisor(), Context("measure.pointCloudCompare3D",
+            new { filterRadius = 1.5, voxelSize = 0.5, icpMaxIterations = 40, icpDistanceThreshold = 0.4, regularizationWeight = 0.05 },
+            new Dictionary<string, double>
+            {
+                ["validPointRatio"] = 0.35, ["holeRatio"] = 0.25, ["rmsError"] = 1.8,
+                ["shadowRatio"] = 0.2, ["specularRatio"] = 0.12, ["depthNoiseStd"] = 0.45
+            }));
+
+        Assert.Equal("Critical", result.Severity);
+        Assert.Contains(result.Findings, f => f.ReasonCode == "low-point-cloud-validity");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "high-3d-rms-error");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "photometric-surface-artifacts");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "excessive-depth-noise");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "filterRadius");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "voxelSize");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "icpMaxIterations");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "icpDistanceThreshold");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "regularizationWeight");
+    }
+
+    [Fact]
+    public async Task MorphologyContourAdvisor_DiagnosesSpeckleFragmentationAdhesionAndXldScore()
+    {
+        var result = await Diagnose(new MorphologyContourTuningAdvisor(), Context("region.morphology",
+            new { kernelSize = 3, openIterations = 1, closeIterations = 1, minArea = 50, maxArea = 10000, smoothSigma = 1.0 },
+            new Dictionary<string, double>
+            {
+                ["noiseSpeckleRatio"] = 0.2, ["fragmentedRatio"] = 0.25, ["touchingRatio"] = 0.22,
+                ["contourPointCount"] = 8, ["jaggednessScore"] = 0.5, ["xldMatchScore"] = 0.3
+            }));
+
+        Assert.Equal("Critical", result.Severity);
+        Assert.Contains(result.Findings, f => f.ReasonCode == "excessive-speckle-noise");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "target-fragmentation");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "target-adhesion");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "insufficient-contour-points");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "jagged-contour");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "low-xld-match-score");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "kernelSize");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "openIterations");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "closeIterations");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "minArea");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "smoothSigma");
+    }
+
+    [Fact]
+    public async Task ImageStitchingAdvisor_DiagnosesGhostingFeaturesOverlapAndHomography()
+    {
+        var result = await Diagnose(new ImageStitchingTuningAdvisor(), Context("image.stitch",
+            new { overlapRatio = 0.2, blendWidth = 32, featureThreshold = 0.04, maxReprojError = 3.0 },
+            new Dictionary<string, double>
+            {
+                ["ghostingScore"] = 0.4, ["seamVisibility"] = 0.35, ["matchedFeatureCount"] = 12,
+                ["overlapRatio"] = 0.1, ["homographyCondition"] = 1500, ["reprojectionErrorPx"] = 4.2
+            }));
+
+        Assert.Equal("Critical", result.Severity);
+        Assert.Contains(result.Findings, f => f.ReasonCode == "stitch-ghosting-or-seam");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "insufficient-stitch-features");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "low-stitch-overlap");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "abnormal-homography");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "overlapRatio");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "blendWidth");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "featureThreshold");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "maxReprojError");
+    }
+
+    [Fact]
+    public async Task ColorEnhancementAdvisor_DiagnosesDeltaEGainImbalanceSaturationAndHighlight()
+    {
+        var result = await Diagnose(new ColorEnhancementTuningAdvisor(), Context("color.classify",
+            new { deltaETolerance = 3.0, redGainMin = 0.7, redGainMax = 1.5, blueGainMin = 0.7, blueGainMax = 1.5, colorSpace = "RGB" },
+            new Dictionary<string, double>
+            {
+                ["deltaE"] = 7.5, ["channelGainImbalance"] = 0.35, ["meanSaturation"] = 0.15,
+                ["highlightClipRatio"] = 0.09, ["classificationConfidence"] = 0.35
+            }));
+
+        Assert.Equal("Critical", result.Severity);
+        Assert.Contains(result.Findings, f => f.ReasonCode == "color-delta-e-drift");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "white-balance-gain-imbalance");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "low-color-saturation");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "highlight-color-clipping");
+        Assert.Contains(result.Findings, f => f.ReasonCode == "low-color-classification-confidence");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "deltaETolerance");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "redGainMin");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "redGainMax");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "blueGainMin");
+        Assert.Contains(result.Recommendations, r => r.Parameter == "blueGainMax");
+        Assert.Contains(result.Recommendations, r => r is { Parameter: "colorSpace", RecommendedValue: "Lab" });
     }
 
     [Fact]

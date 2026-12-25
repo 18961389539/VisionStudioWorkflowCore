@@ -10,7 +10,7 @@ public sealed class CalibrationTuningAdvisor : NodeDiagnosisAdvisorBase
     public override string Title => "标定诊断";
     public override IReadOnlyList<string> SupportedNodeTypes =>
     [
-        "calibration.planar", "calibration.cameraIntrinsics", "calibration.handEye2D", "calibration.handEye3D",
+        "calibration.planar", "calibration.cameraIntrinsics", "calibration.handEye2D",
         "calibration.charuco", "calibration.conveyor", "calibration.dualCameraExtrinsics",
         "calibration.detectBoard", "calibration.gridRectification"
     ];

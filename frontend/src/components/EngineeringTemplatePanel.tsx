@@ -3,6 +3,7 @@ import {
   Alert, Button, Card, Col, Descriptions, Input, Modal, Row, Select, Space, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
+import { ai } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type TemplateSummary = {
@@ -55,6 +56,41 @@ type DiffResult = {
   deviceSlotChanges: string[];
 };
 
+type TemplateRecommendationItem = {
+  templateId: string;
+  name: string;
+  category: string;
+  latestVersion: number;
+  matchScore: number;
+  matchedKeywords: string[];
+  parameterAdaptations: string[];
+  deviceSlotOverrides: string[];
+  reason: string;
+};
+
+type ModuleRecommendationItem = {
+  moduleId: string;
+  name: string;
+  latestVersion: number;
+  matchScore: number;
+  matchedKeywords: string[];
+  parameterAdaptations: string[];
+  inputPorts: string[];
+  outputPorts: string[];
+  reason: string;
+};
+
+type TemplateRecommendResponse = {
+  requirement: string;
+  preferredIndustry?: string | null;
+  extractedKeywords: string[];
+  templates: TemplateRecommendationItem[];
+  modules: ModuleRecommendationItem[];
+  adaptationChecklist: string[];
+  summary: string;
+  auditTraceId: string;
+};
+
 export default function EngineeringTemplatePanel() {
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
@@ -75,6 +111,10 @@ export default function EngineeringTemplatePanel() {
   const [newId, setNewId] = useState('');
   const [newName, setNewName] = useState('');
   const [newWorkflowJson, setNewWorkflowJson] = useState('{"id":"wf-1","name":"Template","nodes":[],"edges":[]}');
+
+  const [aiRequirement, setAiRequirement] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState<TemplateRecommendResponse | null>(null);
 
   const loadList = useCallback(async () => {
     try {
@@ -195,6 +235,32 @@ export default function EngineeringTemplatePanel() {
     }
   };
 
+  const runAiRecommend = async () => {
+    const requirement = aiRequirement.trim();
+    if (!requirement) {
+      message.warning(text('请输入需求描述', 'Please enter a requirement'));
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const res = await apiJson<TemplateRecommendResponse>(ai.templatesRecommend, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requirement,
+          maxResults: 5,
+          useAiNarrative: false
+        }),
+        errorLabel: text('AI 推荐失败', 'AI recommendation failed')
+      });
+      setAiResult(res);
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : text('AI 推荐失败', 'AI recommendation failed'));
+    } finally {
+      setAiLoading(false);
+    }
+  };
+
   const activeVerDetail = selected?.versions.find((v) => v.version === selectedVer);
 
   return (
@@ -208,6 +274,105 @@ export default function EngineeringTemplatePanel() {
           <Button type="primary" onClick={() => setCreateOpen(true)}>{text('新建模板', 'New Template')}</Button>
         </Space>
       </Space>
+
+      <Card size="small" style={{ marginBottom: 12 }} title={text('AI 推荐模板 / 子流程（只读）', 'AI Recommend Templates / Sub-flows (Read-only)')}>
+        <Space direction="vertical" style={{ width: '100%' }} size="small">
+          <Space.Compact style={{ width: '100%' }}>
+            <Input
+              data-testid="ai-template-recommend-input"
+              value={aiRequirement}
+              onChange={(e) => setAiRequirement(e.target.value)}
+              onPressEnter={() => void runAiRecommend()}
+              placeholder={text('描述检测需求，例如：锂电电芯尺寸测量与二维码识别', 'Describe inspection requirements, e.g. battery metrology & QR OCR')}
+            />
+            <Button
+              type="primary"
+              ghost
+              data-testid="ai-template-recommend-btn"
+              loading={aiLoading}
+              onClick={() => void runAiRecommend()}
+            >
+              {text('AI 推荐模板 / 子流程', 'AI Recommend Templates / Sub-flows')}
+            </Button>
+          </Space.Compact>
+
+          {aiResult && (
+            <div data-testid="ai-template-recommend-result">
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginBottom: 8 }}
+                title={aiResult.summary}
+                description={
+                  <Space wrap size={[4, 4]}>
+                    {aiResult.extractedKeywords.map((kw) => <Tag key={kw} color="blue">{kw}</Tag>)}
+                    <Typography.Text type="secondary">Trace: {aiResult.auditTraceId}</Typography.Text>
+                  </Space>
+                }
+              />
+              <Row gutter={12}>
+                <Col span={12}>
+                  <Typography.Text strong>{text('推荐工程模板', 'Recommended Templates')}</Typography.Text>
+                  {aiResult.templates.length > 0 ? (
+                    <Space direction="vertical" style={{ width: '100%', marginTop: 6 }} size="small">
+                      {aiResult.templates.map((tpl) => (
+                        <Card key={tpl.templateId} size="small" data-testid={`ai-template-item-${tpl.templateId}`}>
+                          <Space wrap style={{ marginBottom: 4 }}>
+                            <Typography.Text strong>{tpl.name}</Typography.Text>
+                            <Tag>{tpl.templateId} · v{tpl.latestVersion}</Tag>
+                            <Tag color="geekblue">{tpl.category}</Tag>
+                            <Tag color="green">{text('匹配分', 'Score')}: {tpl.matchScore}</Tag>
+                          </Space>
+                          <div><Typography.Text type="secondary">{tpl.reason}</Typography.Text></div>
+                          {tpl.parameterAdaptations.length > 0 && (
+                            <div style={{ marginTop: 4 }}>
+                              <Typography.Text type="secondary">{text('参数适配建议', 'Parameter adaptations')}: </Typography.Text>
+                              {tpl.parameterAdaptations.map((p) => <Tag key={p} color="orange">{p}</Tag>)}
+                            </div>
+                          )}
+                          {tpl.deviceSlotOverrides.length > 0 && (
+                            <div style={{ marginTop: 4 }}>
+                              <Typography.Text type="secondary">{text('设备槽位', 'Device slots')}: </Typography.Text>
+                              {tpl.deviceSlotOverrides.map((d) => <Tag key={d}>{d}</Tag>)}
+                            </div>
+                          )}
+                        </Card>
+                      ))}
+                    </Space>
+                  ) : (
+                    <div><Typography.Text type="secondary">{text('暂无匹配工程模板', 'No matching engineering templates')}</Typography.Text></div>
+                  )}
+                </Col>
+                <Col span={12}>
+                  <Typography.Text strong>{text('推荐可复用子流程模块', 'Recommended Reusable Modules')}</Typography.Text>
+                  {aiResult.modules.length > 0 ? (
+                    <Space direction="vertical" style={{ width: '100%', marginTop: 6 }} size="small">
+                      {aiResult.modules.map((mod) => (
+                        <Card key={mod.moduleId} size="small" data-testid={`ai-module-item-${mod.moduleId}`}>
+                          <Space wrap style={{ marginBottom: 4 }}>
+                            <Typography.Text strong>{mod.name}</Typography.Text>
+                            <Tag>{mod.moduleId} · V{mod.latestVersion}</Tag>
+                            <Tag color="green">{text('匹配分', 'Score')}: {mod.matchScore}</Tag>
+                          </Space>
+                          <div><Typography.Text type="secondary">{mod.reason}</Typography.Text></div>
+                          <div style={{ marginTop: 4 }}>
+                            <Typography.Text type="secondary">{text('输入端口', 'Inputs')}: </Typography.Text>
+                            {mod.inputPorts.length > 0 ? mod.inputPorts.map((p) => <Tag key={p} color="cyan">{p}</Tag>) : '—'}
+                            <Typography.Text type="secondary" style={{ marginLeft: 8 }}>{text('输出端口', 'Outputs')}: </Typography.Text>
+                            {mod.outputPorts.length > 0 ? mod.outputPorts.map((p) => <Tag key={p} color="purple">{p}</Tag>) : '—'}
+                          </div>
+                        </Card>
+                      ))}
+                    </Space>
+                  ) : (
+                    <div><Typography.Text type="secondary">{text('暂无匹配子流程模块', 'No matching sub-flow modules')}</Typography.Text></div>
+                  )}
+                </Col>
+              </Row>
+            </div>
+          )}
+        </Space>
+      </Card>
 
       <Row gutter={12}>
         <Col span={8}>

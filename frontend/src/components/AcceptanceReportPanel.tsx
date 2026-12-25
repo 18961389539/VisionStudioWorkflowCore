@@ -4,7 +4,7 @@ import {
   Space, Statistic, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
-import { acceptanceReports as accApi, jobs as jobsApi, metrology as metrologyApi, validation as valApi } from '../services/endpoints';
+import { acceptanceReports as accApi, ai, jobs as jobsApi, metrology as metrologyApi, validation as valApi } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type ConfusionMatrix = {
@@ -110,6 +110,68 @@ type Props = {
   embedded?: boolean;
 };
 
+export type AcceptanceSummaryAiResponse = {
+  evaluationId: string;
+  reportId: string;
+  reportType: string;
+  projectName: string;
+  customerName: string;
+  equipmentCode: string;
+  conclusion: string;
+  passRatePercent?: number | null;
+  totalValidatedSamples: number;
+  detectionAccuracy?: number | null;
+  falsePositiveRate?: number | null;
+  falseNegativeRate?: number | null;
+  meetsTakt: boolean;
+  taktP95Ms: number;
+  targetTaktMs: number;
+  uptimePercent?: number | null;
+  blockers: string[];
+  remainingRisks: string[];
+  customerSummary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+export type BenchmarkPluginFinding = {
+  pluginId: string;
+  runId: string;
+  pluginVersion: string;
+  status: string;
+  regressionStatus?: string | null;
+  bestP95Ms?: number | null;
+  bestThroughputPerSecond?: number | null;
+  observedWorkingSetBytes?: number | null;
+  maxFailureRate: number;
+  hasLatencyRegression: boolean;
+  hasMemoryRegression: boolean;
+  hasHighFailureRate: boolean;
+  issues: string[];
+  recommendations: string[];
+};
+
+export type BenchmarkExplainAiResponse = {
+  evaluationId: string;
+  pluginId?: string | null;
+  evaluatedRunCount: number;
+  degradedPluginCount: number;
+  highFailurePluginCount: number;
+  findings: BenchmarkPluginFinding[];
+  optimizationSuggestions: string[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
 function toLocalInputValue(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
@@ -148,6 +210,12 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
   const [metrologyStudies, setMetrologyStudies] = useState<{ id: string; name: string; status?: string; qualityGrade?: string }[]>([]);
   const [report, setReport] = useState<AcceptanceReport | null>(null);
   const [busy, setBusy] = useState(false);
+  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+  const [aiSummaryError, setAiSummaryError] = useState<string>();
+  const [aiSummary, setAiSummary] = useState<AcceptanceSummaryAiResponse | null>(null);
+  const [benchmarkLoading, setBenchmarkLoading] = useState(false);
+  const [benchmarkError, setBenchmarkError] = useState<string>();
+  const [benchmarkExplain, setBenchmarkExplain] = useState<BenchmarkExplainAiResponse | null>(null);
 
   const loadRefs = useCallback(async () => {
     try {
@@ -203,29 +271,31 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
       .catch(() => setRuns([]));
   }, [open, datasetId]);
 
+  const buildGeneratePayload = () => ({
+    reportType,
+    projectName,
+    customerName,
+    equipmentCode,
+    stationId,
+    jobId: jobId || null,
+    recipeVersion: recipeVersion ?? null,
+    from: from ? new Date(from).toISOString() : null,
+    to: to ? new Date(to).toISOString() : null,
+    datasetId: datasetId || null,
+    validationRunId: validationRunId || null,
+    metrologyStudyId: metrologyStudyId || null,
+    requireMetrologyStudy,
+    targetTaktMs,
+    customerRepresentative: customerRep || '________________',
+    supplierRepresentative: supplierRep || '________________',
+  });
+
   const generateReport = async () => {
     setBusy(true);
     try {
       const generated = await apiJson<AcceptanceReport>(accApi.generate, {
         method: 'POST',
-        body: JSON.stringify({
-          reportType,
-          projectName,
-          customerName,
-          equipmentCode,
-          stationId,
-          jobId: jobId || null,
-          recipeVersion: recipeVersion ?? null,
-          from: from ? new Date(from).toISOString() : null,
-          to: to ? new Date(to).toISOString() : null,
-          datasetId: datasetId || null,
-          validationRunId: validationRunId || null,
-          metrologyStudyId: metrologyStudyId || null,
-          requireMetrologyStudy,
-          targetTaktMs,
-          customerRepresentative: customerRep || '________________',
-          supplierRepresentative: supplierRep || '________________',
-        }),
+        body: JSON.stringify(buildGeneratePayload()),
       });
       setReport(generated);
       void messageApi.success(text(`已生成验收报告 ${generated.project.reportId}`, `Generated acceptance report ${generated.project.reportId}`));
@@ -233,6 +303,44 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
       void messageApi.error(err instanceof Error ? err.message : text('生成报告失败', 'Failed to generate report'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const summarizeAcceptanceWithAi = async () => {
+    setAiSummaryLoading(true);
+    setAiSummaryError(undefined);
+    try {
+      const result = await apiJson<AcceptanceSummaryAiResponse>(ai.acceptanceSummarize, {
+        method: 'POST',
+        body: JSON.stringify(
+          report?.project.reportId
+            ? { reportId: report.project.reportId, useAiNarrative: true }
+            : { generateRequest: buildGeneratePayload(), useAiNarrative: true }
+        ),
+        errorLabel: text('AI 验收总结失败', 'AI acceptance summary failed'),
+      });
+      setAiSummary(result);
+    } catch (err) {
+      setAiSummaryError(err instanceof Error ? err.message : text('AI 验收总结失败', 'AI acceptance summary failed'));
+    } finally {
+      setAiSummaryLoading(false);
+    }
+  };
+
+  const explainBenchmarksWithAi = async () => {
+    setBenchmarkLoading(true);
+    setBenchmarkError(undefined);
+    try {
+      const result = await apiJson<BenchmarkExplainAiResponse>(ai.pluginBenchmarkExplain, {
+        method: 'POST',
+        body: JSON.stringify({ maxRuns: 20, useAiNarrative: true }),
+        errorLabel: text('AI 插件基准解读失败', 'AI plugin benchmark explanation failed'),
+      });
+      setBenchmarkExplain(result);
+    } catch (err) {
+      setBenchmarkError(err instanceof Error ? err.message : text('AI 插件基准解读失败', 'AI plugin benchmark explanation failed'));
+    } finally {
+      setBenchmarkLoading(false);
     }
   };
 
@@ -341,6 +449,18 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
               <Button type="primary" block loading={busy} onClick={() => void generateReport()} data-testid="generate-acceptance-btn">
                 {text('生成客户验收报告', 'Generate Acceptance Report')}
               </Button>
+              <Row gutter={8}>
+                <Col span={12}>
+                  <Button block loading={aiSummaryLoading} onClick={() => void summarizeAcceptanceWithAi()} data-testid="ai-acceptance-summarize-btn">
+                    {text('AI 验收总结', 'AI Acceptance Summary')}
+                  </Button>
+                </Col>
+                <Col span={12}>
+                  <Button block loading={benchmarkLoading} onClick={() => void explainBenchmarksWithAi()} data-testid="ai-benchmark-explain-btn">
+                    {text('AI 插件基准解读', 'AI Benchmark Insights')}
+                  </Button>
+                </Col>
+              </Row>
             </Space>
           </Card>
         </Col>
@@ -508,6 +628,147 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
               <Typography.Text type="secondary">
                 {text('填写项目与设备信息后点击「生成客户验收报告」，即可一键汇总生成 PDF 与 Excel 交付件。', 'Fill in project and equipment details, then click Generate Acceptance Report to create PDF and Excel deliverables.')}
               </Typography.Text>
+            </Card>
+          )}
+          {aiSummaryError && (
+            <Alert type="error" showIcon style={{ marginTop: 12 }} title={aiSummaryError} />
+          )}
+          {aiSummary && (
+            <Card
+              size="small"
+              style={{ marginTop: 12 }}
+              data-testid="ai-acceptance-summary-result"
+              title={
+                <Space wrap>
+                  <Typography.Text strong>{text('AI 验收总结', 'AI Acceptance Summary')}</Typography.Text>
+                  <Tag color={conclusionColor[aiSummary.conclusion] ?? 'default'}>{aiSummary.conclusion}</Tag>
+                  <Tag color="blue">{text('只读解读', 'Read-only')}</Tag>
+                </Space>
+              }
+            >
+              <Typography.Paragraph style={{ marginBottom: 8 }}>{aiSummary.customerSummary}</Typography.Paragraph>
+              <Row gutter={12} style={{ marginBottom: 8 }}>
+                <Col span={8}>
+                  <Statistic
+                    title={text('通过率评估', 'Pass Rate')}
+                    value={aiSummary.passRatePercent == null ? t('acceptance.noSamples') : aiSummary.passRatePercent}
+                    precision={aiSummary.passRatePercent == null ? undefined : 2}
+                    suffix={aiSummary.passRatePercent == null ? undefined : '%'}
+                  />
+                </Col>
+                <Col span={8}>
+                  <Statistic
+                    title={text('已验证样本', 'Validated Samples')}
+                    value={aiSummary.totalValidatedSamples}
+                  />
+                </Col>
+                <Col span={8}>
+                  <Statistic
+                    title={text('节拍 P95 / 目标', 'Takt P95 / Target')}
+                    value={`${aiSummary.taktP95Ms} / ${aiSummary.targetTaktMs} ms`}
+                    valueStyle={{ fontSize: 16 }}
+                  />
+                </Col>
+              </Row>
+              {aiSummary.blockers.length > 0 && (
+                <Alert
+                  type="error"
+                  showIcon
+                  style={{ marginBottom: 8 }}
+                  title={text('验收阻断项', 'Acceptance Blockers')}
+                  description={
+                    <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                      {aiSummary.blockers.map((item, index) => (
+                        <li key={`blocker-${index}`}>{item}</li>
+                      ))}
+                    </ul>
+                  }
+                />
+              )}
+              <div style={{ marginBottom: 8 }}>
+                <Typography.Text strong>{text('遗留风险项', 'Remaining Risks')}</Typography.Text>
+                {aiSummary.remainingRisks.length === 0 ? (
+                  <div>
+                    <Typography.Text type="secondary">{text('无遗留风险项。', 'No remaining risks.')}</Typography.Text>
+                  </div>
+                ) : (
+                  <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                    {aiSummary.remainingRisks.map((risk, index) => (
+                      <li key={`risk-${index}`}>{risk}</li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+              {aiSummary.narrative && aiSummary.narrative !== aiSummary.customerSummary && (
+                <Typography.Paragraph type="secondary" style={{ marginBottom: 0, whiteSpace: 'pre-line' }}>
+                  {aiSummary.narrative}
+                </Typography.Paragraph>
+              )}
+            </Card>
+          )}
+          {benchmarkError && (
+            <Alert type="error" showIcon style={{ marginTop: 12 }} title={benchmarkError} />
+          )}
+          {benchmarkExplain && (
+            <Card
+              size="small"
+              style={{ marginTop: 12 }}
+              data-testid="ai-benchmark-explain-result"
+              title={
+                <Space wrap>
+                  <Typography.Text strong>{text('AI 插件基准解读', 'AI Plugin Benchmark Insights')}</Typography.Text>
+                  <Tag color={benchmarkExplain.degradedPluginCount > 0 || benchmarkExplain.highFailurePluginCount > 0 ? 'orange' : 'green'}>
+                    {benchmarkExplain.degradedPluginCount > 0 || benchmarkExplain.highFailurePluginCount > 0
+                      ? text('存在关注项', 'Attention needed')
+                      : text('基准正常', 'Healthy')}
+                  </Tag>
+                  <Tag color="blue">{text('只读分析', 'Read-only')}</Tag>
+                </Space>
+              }
+            >
+              <Typography.Paragraph style={{ marginBottom: 8 }}>{benchmarkExplain.summary}</Typography.Paragraph>
+              <Space wrap style={{ marginBottom: 8 }}>
+                <Tag>{text(`基准运行数 ${benchmarkExplain.evaluatedRunCount}`, `Runs ${benchmarkExplain.evaluatedRunCount}`)}</Tag>
+                <Tag color={benchmarkExplain.degradedPluginCount > 0 ? 'orange' : 'default'}>
+                  {text(`退化插件 ${benchmarkExplain.degradedPluginCount}`, `Degraded ${benchmarkExplain.degradedPluginCount}`)}
+                </Tag>
+                <Tag color={benchmarkExplain.highFailurePluginCount > 0 ? 'red' : 'default'}>
+                  {text(`高失败插件 ${benchmarkExplain.highFailurePluginCount}`, `High failure ${benchmarkExplain.highFailurePluginCount}`)}
+                </Tag>
+              </Space>
+              {benchmarkExplain.findings.length > 0 && (
+                <Space direction="vertical" size={6} style={{ width: '100%', marginBottom: 8 }}>
+                  {benchmarkExplain.findings.map((finding) => (
+                    <Card key={`${finding.pluginId}-${finding.runId}`} size="small">
+                      <Space wrap style={{ marginBottom: 4 }}>
+                        <Typography.Text strong>{finding.pluginId}</Typography.Text>
+                        <Tag>v{finding.pluginVersion}</Tag>
+                        <Tag>{finding.status}</Tag>
+                        {finding.hasLatencyRegression && <Tag color="orange">{text('耗时退化', 'Latency regression')}</Tag>}
+                        {finding.hasMemoryRegression && <Tag color="orange">{text('内存退化', 'Memory regression')}</Tag>}
+                        {finding.hasHighFailureRate && <Tag color="red">{text('失败率偏高', 'High failure')}</Tag>}
+                        {finding.bestP95Ms != null && <Tag>{`P95 ${finding.bestP95Ms} ms`}</Tag>}
+                      </Space>
+                      {finding.issues.map((issue, idx) => (
+                        <div key={`issue-${idx}`}><Typography.Text type="secondary">· {issue}</Typography.Text></div>
+                      ))}
+                      {finding.recommendations.map((rec, idx) => (
+                        <div key={`rec-${idx}`}><Typography.Text>· {rec}</Typography.Text></div>
+                      ))}
+                    </Card>
+                  ))}
+                </Space>
+              )}
+              {benchmarkExplain.optimizationSuggestions.length > 0 && (
+                <div>
+                  <Typography.Text strong>{text('优化建议', 'Optimization Suggestions')}</Typography.Text>
+                  <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                    {benchmarkExplain.optimizationSuggestions.map((item, idx) => (
+                      <li key={`opt-${idx}`}>{item}</li>
+                    ))}
+                  </ul>
+                </div>
+              )}
             </Card>
           )}
         </Col>

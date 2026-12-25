@@ -75,6 +75,10 @@ public sealed class NodeTuningAdvisorRegistry
         new OnnxDetectionTuningAdvisor(),
         new CameraAcquisitionTuningAdvisor(),
         new CalibrationTuningAdvisor(),
+        new ThreeDMeasurementTuningAdvisor(),
+        new MorphologyContourTuningAdvisor(),
+        new ImageStitchingTuningAdvisor(),
+        new ColorEnhancementTuningAdvisor(),
     ];
 
     public bool TryGetAdvisor(string nodeType, out INodeTuningAdvisor advisor)

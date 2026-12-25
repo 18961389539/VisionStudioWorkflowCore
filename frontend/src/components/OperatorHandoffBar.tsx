@@ -6,10 +6,10 @@
  * 换班、换设备仍可看到。后端不可用时退回本机存储并明确标注“未同步”。
  */
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Input, message, Modal } from 'antd';
+import { Alert, Button, Input, message, Modal, Tag } from 'antd';
 import { apiFetch, apiJson } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { alarms, production } from '../services/endpoints';
+import { ai, alarms, production } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type HandoffNote = {
@@ -21,6 +21,29 @@ type HandoffNote = {
   createdAt: string;
 };
 type LocalNote = { note: string; savedAt: string; shift?: string | null };
+type HandoffTopAlarmItem = {
+  code: string;
+  severity: string;
+  source: string;
+  alarmCount: number;
+  occurrenceCount: number;
+  active: boolean;
+  latestMessage: string;
+  lastRaisedAt: string;
+};
+type HandoffSummaryResponse = {
+  summaryId: string;
+  stationId: string;
+  shift?: string | null;
+  totalRuns: number;
+  failCount: number;
+  yieldPercent: number;
+  topAlarms: HandoffTopAlarmItem[];
+  recentNoteCount: number;
+  draftHandoffNote: string;
+  highlights: string[];
+  narrative: string;
+};
 type Props = { stationId?: string; kiosk?: boolean; onCalled?: () => void };
 
 const storageKey = (stationId?: string) => `visionstudio.operator.handoff.${stationId ?? 'default'}`;
@@ -64,6 +87,9 @@ export default function OperatorHandoffBar({ stationId, kiosk = false, onCalled 
   const [shiftDraft, setShiftDraft] = useState('');
   const [savingNote, setSavingNote] = useState(false);
   const [noteError, setNoteError] = useState<string>();
+  const [aiSummaryLoading, setAiSummaryLoading] = useState(false);
+  const [aiSummaryError, setAiSummaryError] = useState<string>();
+  const [aiSummary, setAiSummary] = useState<HandoffSummaryResponse>();
   const [callOpen, setCallOpen] = useState(false);
   const [callDraft, setCallDraft] = useState('');
   const [calling, setCalling] = useState(false);
@@ -207,7 +233,30 @@ export default function OperatorHandoffBar({ stationId, kiosk = false, onCalled 
   const openNoteEditor = () => {
     setNoteDraft(localNote?.note ?? '');
     setShiftDraft(localNote?.shift ?? '');
+    setAiSummary(undefined);
+    setAiSummaryError(undefined);
     setNoteOpen(true);
+  };
+
+  const generateAiSummary = async () => {
+    setAiSummaryLoading(true);
+    setAiSummaryError(undefined);
+    try {
+      const result = await apiJson<HandoffSummaryResponse>(ai.operationsHandoffSummary, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          stationId: stationId || undefined,
+          shift: shiftDraft.trim() || undefined
+        }),
+        errorLabel: text('生成 AI 交接摘要失败', 'Failed to generate AI handoff summary')
+      });
+      setAiSummary(result);
+    } catch (reason) {
+      setAiSummaryError(reason instanceof Error ? reason.message : text('生成 AI 交接摘要失败', 'Failed to generate AI handoff summary'));
+    } finally {
+      setAiSummaryLoading(false);
+    }
   };
 
   const latest = notes[0];
@@ -255,6 +304,43 @@ export default function OperatorHandoffBar({ stationId, kiosk = false, onCalled 
     </Modal>
     <Modal open={noteOpen} title={text('交接班备注', 'Shift handover note')} okText={text('保存', 'Save')}
       cancelText={text('取消', 'Cancel')} confirmLoading={savingNote} onCancel={() => setNoteOpen(false)} onOk={() => void saveNote()}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 8, flexWrap: 'wrap' }}>
+        <span className="station-secondary">{text('可先生成 AI 交接摘要并按需填入备注框，需手动点击保存。', 'Generate an AI summary and fill it into the note before saving manually.')}</span>
+        <Button size="small" loading={aiSummaryLoading} onClick={() => void generateAiSummary()}>
+          {text('AI 生成交接摘要', 'AI handoff summary')}
+        </Button>
+      </div>
+      {aiSummaryError && <Alert type="error" showIcon style={{ marginBottom: 8 }} title={aiSummaryError} />}
+      {aiSummary && (
+        <div style={{ marginBottom: 10, padding: 10, borderRadius: 6, border: '1px solid var(--ant-color-border, #d9d9d9)', background: 'var(--ant-color-fill-quaternary, #fafafa)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+              <Tag color="blue">{text(`良率 ${aiSummary.yieldPercent}%`, `Yield ${aiSummary.yieldPercent}%`)}</Tag>
+              <Tag>{text(`运行 ${aiSummary.totalRuns} / 不良 ${aiSummary.failCount}`, `Runs ${aiSummary.totalRuns} / Fail ${aiSummary.failCount}`)}</Tag>
+              <Tag>{text(`高频告警 ${aiSummary.topAlarms.length} 项`, `Top alarms ${aiSummary.topAlarms.length}`)}</Tag>
+            </div>
+            <Button size="small" type="primary" ghost onClick={() => setNoteDraft(aiSummary.draftHandoffNote)}>
+              {text('填入备注框', 'Fill into note')}
+            </Button>
+          </div>
+          {aiSummary.highlights.length > 0 && (
+            <ul style={{ margin: '0 0 6px 18px', padding: 0 }}>
+              {aiSummary.highlights.map((item, idx) => <li key={idx}>{item}</li>)}
+            </ul>
+          )}
+          {aiSummary.topAlarms.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 6 }}>
+              {aiSummary.topAlarms.map((alarm) => (
+                <div key={`${alarm.code}-${alarm.source}`} style={{ fontSize: 12 }}>
+                  <Tag color={alarm.active ? 'red' : 'default'}>{alarm.code}</Tag>
+                  <span>{alarm.source} · {text(`触发 ${alarm.occurrenceCount} 次`, `${alarm.occurrenceCount}x`)} · {alarm.latestMessage}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {aiSummary.narrative && <div style={{ fontSize: 12, opacity: 0.85 }}>{aiSummary.narrative}</div>}
+        </div>
+      )}
       <Input style={{ marginBottom: 8 }} value={shiftDraft} maxLength={40}
         placeholder={text('班次（可选，例如：白班 / 夜班）', 'Shift (optional, e.g. day / night)')}
         onChange={(event) => setShiftDraft(event.target.value)} />

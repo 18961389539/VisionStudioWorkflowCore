@@ -516,7 +516,35 @@ export const ai = {
     params.set('take', String(take));
     return apiUrl(`ai/cases?${params.toString()}`);
   },
-  workflowRefactor: apiUrl('ai/workflows/refactor')
+  workflowRefactor: apiUrl('ai/workflows/refactor'),
+  opticalRecommend: apiUrl('ai/optical/recommend'),
+  opticalDiagnose: (sessionId: string) => apiUrl(`ai/optical/sessions/${encodeURIComponent(sessionId)}/diagnose`),
+  scriptGenerate: apiUrl('ai/scripts/generate'),
+  scriptFix: apiUrl('ai/scripts/fix'),
+  scriptReview: apiUrl('ai/scripts/review'),
+  defectReviewPrioritize: apiUrl('ai/defect/review-prioritize'),
+  modelShadowEvaluate: apiUrl('ai/models/shadow-evaluate'),
+  spcExplain: apiUrl('ai/spc/explain'),
+  calibrationDiagnose: apiUrl('ai/calibration/diagnose'),
+  metrologyExplain: (studyId: string) => apiUrl(`ai/metrology/studies/${encodeURIComponent(studyId)}/explain`),
+  operationsHandoffSummary: apiUrl('ai/operations/handoff-summary'),
+  operationsAlarmsCorrelate: apiUrl('ai/operations/alarms/correlate'),
+  cameraSyncDiagnose: (groupId: string) => apiUrl(`ai/camera-sync/groups/${encodeURIComponent(groupId)}/diagnose`),
+  upgradeExplain: apiUrl('ai/upgrade/explain'),
+  diagnosticsPreflightExplain: apiUrl('ai/diagnostics/preflight-explain'),
+  diagnosticsCenterExplain: apiUrl('ai/diagnostics/center-explain'),
+  deliveryPreflightRisk: apiUrl('ai/delivery/preflight-risk'),
+  acceptanceSummarize: apiUrl('ai/acceptance/summarize'),
+  pluginBenchmarkExplain: apiUrl('ai/plugins/benchmark-explain'),
+  devicesHandshakeDiagnose: apiUrl('ai/devices/handshake-diagnose'),
+  datasetsHealthCheck: apiUrl('ai/datasets/health-check'),
+  ocrSuggestRules: apiUrl('ai/ocr/suggest-rules'),
+  templatesGcExplain: apiUrl('ai/templates/gc-explain'),
+  shadowExplainDisagreements: apiUrl('ai/shadow/explain-disagreements'),
+  securityAuditExplain: apiUrl('ai/security/audit-explain'),
+  securityApprovalContext: apiUrl('ai/security/approval-context'),
+  templatesRecommend: apiUrl('ai/templates/recommend'),
+  notificationsSummarize: apiUrl('ai/notifications/summarize')
 } as const;
 
 // ── diagnostics ───────────────────────────────────────────────────────────────

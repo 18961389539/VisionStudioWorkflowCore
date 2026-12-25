@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Alert, Button, Descriptions, Modal, Popconfirm, Select, Space, Statistic, Switch, Table, Tabs, Tag, Typography, message } from 'antd';
+import { Alert, Button, Card, Descriptions, Modal, Popconfirm, Select, Space, Statistic, Switch, Table, Tabs, Tag, Typography, message } from 'antd';
 import type {
   ContractMigrationExecutionResult,
   FieldDataProtectionEntry,
@@ -12,7 +12,56 @@ import type {
 } from '../domain/upgradeTypes';
 import { useI18n } from '../i18n/provider';
 import { apiFetch, apiJson, NO_TIMEOUT, readJsonResponse } from '../services/apiClient';
-import { upgrade } from '../services/endpoints';
+import { ai, upgrade } from '../services/endpoints';
+
+type UpgradeAiFinding = {
+  code: string;
+  category: string;
+  severity: string;
+  title: string;
+  detail: string;
+  affectedDocuments?: string[] | null;
+  affectedNodeTypes?: string[] | null;
+  remediation?: string | null;
+};
+
+type UpgradeAiExplainResponse = {
+  explanationId: string;
+  bundleId: string;
+  sourceMode: string;
+  targetRuntimeVersion: string;
+  catalogHash: string;
+  riskLevel: string;
+  totalDocumentsScanned: number;
+  compatibleCount: number;
+  needsMigrationCount: number;
+  blockedCount: number;
+  deprecatedNodeTypeCount: number;
+  contractBreakingChangeCount: number;
+  findings: UpgradeAiFinding[];
+  suggestedMigrationOrder: string[];
+  executiveSummary: string;
+  ruleSummary: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  generatedAt: string;
+};
+
+function riskTagColor(risk: string): string {
+  const normalized = risk.toLowerCase();
+  if (normalized === 'critical' || normalized === 'high') return 'red';
+  if (normalized === 'medium' || normalized === 'warn' || normalized === 'warning') return 'orange';
+  return 'green';
+}
+
+function findingSeverityColor(severity: string): string {
+  const normalized = severity.toLowerCase();
+  if (normalized === 'critical' || normalized === 'high' || normalized === 'error') return 'red';
+  if (normalized === 'medium' || normalized === 'warning' || normalized === 'warn') return 'orange';
+  return 'blue';
+}
 
 type Props = { open: boolean; onClose: () => void; onMigrated?: () => void };
 
@@ -25,6 +74,8 @@ export default function UpgradePreflightModal({ open, onClose, onMigrated }: Pro
   const [createRollbackPoint, setCreateRollbackPoint] = useState(true);
   const [includeArtifacts, setIncludeArtifacts] = useState(false);
   const [busy, setBusy] = useState<string>();
+  const [aiExplain, setAiExplain] = useState<UpgradeAiExplainResponse>();
+  const [aiExplainError, setAiExplainError] = useState<string>();
   const [messageApi, contextHolder] = message.useMessage();
 
   const loadHistory = useCallback(async () => {
@@ -56,10 +107,32 @@ export default function UpgradePreflightModal({ open, onClose, onMigrated }: Pro
         errorLabel: text('升级前检查生成失败', 'Pre-upgrade check failed')
       });
       setBundle(generated);
+      setAiExplain(undefined);
+      setAiExplainError(undefined);
       messageApi.success(text(`已生成升级前检查包 ${generated.bundleId}`, `Generated pre-upgrade bundle ${generated.bundleId}`));
       await loadHistory();
     } catch (e) {
       messageApi.error(e instanceof Error ? e.message : text('升级前检查失败', 'Pre-upgrade check failed'));
+    } finally {
+      setBusy(undefined);
+    }
+  };
+
+  const runAiExplain = async () => {
+    setBusy('ai-explain');
+    setAiExplainError(undefined);
+    try {
+      const result = await apiJson<UpgradeAiExplainResponse>(ai.upgradeExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ bundleId: bundle?.bundleId ?? null, useAiNarrative: true }),
+        errorLabel: text('AI 兼容性解读失败', 'AI compatibility analysis failed')
+      });
+      setAiExplain(result);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : text('AI 兼容性解读失败', 'AI compatibility analysis failed');
+      setAiExplainError(msg);
+      messageApi.error(msg);
     } finally {
       setBusy(undefined);
     }
@@ -91,7 +164,11 @@ export default function UpgradePreflightModal({ open, onClose, onMigrated }: Pro
 
   const selectHistoricalBundle = async (bundleId: string) => {
     const res = await apiFetch(upgrade.report(bundleId));
-    if (res.ok) setBundle(await readJsonResponse<UpgradePreflightBundle>(res, { errorLabel: text('报告读取失败', 'Failed to load bundle') }));
+    if (res.ok) {
+      setBundle(await readJsonResponse<UpgradePreflightBundle>(res, { errorLabel: text('报告读取失败', 'Failed to load bundle') }));
+      setAiExplain(undefined);
+      setAiExplainError(undefined);
+    }
   };
 
   const downloadBundleJson = () => {
@@ -142,6 +219,9 @@ export default function UpgradePreflightModal({ open, onClose, onMigrated }: Pro
             >
               <Button danger loading={busy === 'migrate-write'}>{text('执行契约迁移', 'Execute Contract Migration')}</Button>
             </Popconfirm>
+            <Button loading={busy === 'ai-explain'} onClick={() => void runAiExplain()}>
+              {text('AI 兼容性解读', 'AI Compatibility Explain')}
+            </Button>
             {bundle && <Button onClick={downloadBundleJson}>{text('导出报告 JSON', 'Export JSON')}</Button>}
           </Space>
           {history.length > 0 && (
@@ -165,6 +245,105 @@ export default function UpgradePreflightModal({ open, onClose, onMigrated }: Pro
             title={text(`契约迁移结果（写入=${migrationResult.written ? '是' : '否'}）`, `Contract Migration Result (written=${String(migrationResult.written)})`)}
             description={text(`扫描 ${migrationResult.workflowDocumentsScanned} 份工作流：已迁移 ${migrationResult.workflowDocumentsMigrated} 份（${migrationResult.nodesMigrated} 个节点），阻断 ${migrationResult.workflowDocumentsBlocked} 份；不可变配方/模块待重存 ${migrationResult.immutableJobAndModuleRecords.length} 项${migrationResult.rollbackBackupId ? `，回滚点 ${migrationResult.rollbackBackupId}` : ''}。`, `Scanned ${migrationResult.workflowDocumentsScanned} workflows: migrated ${migrationResult.workflowDocumentsMigrated} (${migrationResult.nodesMigrated} nodes), blocked ${migrationResult.workflowDocumentsBlocked}; immutable job/module records ${migrationResult.immutableJobAndModuleRecords.length}${migrationResult.rollbackBackupId ? `, rollback ${migrationResult.rollbackBackupId}` : ''}.`)}
           />
+        )}
+
+        {aiExplainError && (
+          <Alert
+            type="error"
+            showIcon
+            title={text('AI 兼容性解读失败', 'AI compatibility analysis failed')}
+            description={aiExplainError}
+          />
+        )}
+
+        {aiExplain && (
+          <Card
+            size="small"
+            title={(
+              <Space wrap>
+                <span>{text('AI 兼容性解读（只读）', 'AI Compatibility Analysis (Read-Only)')}</span>
+                <Tag color={riskTagColor(aiExplain.riskLevel)}>
+                  {text('风险等级', 'Risk')}: {aiExplain.riskLevel}
+                </Tag>
+                <Tag color={aiExplain.aiUsed ? 'purple' : 'default'}>
+                  {aiExplain.aiUsed ? `${aiExplain.providerId} / ${aiExplain.modelVersion}` : text('规则引擎', 'Rule Engine')}
+                </Tag>
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {aiExplain.bundleId} · {aiExplain.auditTraceId}
+                </Typography.Text>
+              </Space>
+            )}
+          >
+            <Space orientation="vertical" size={10} style={{ width: '100%' }}>
+              <div>
+                <Typography.Text strong>{text('摘要：', 'Summary: ')}</Typography.Text>
+                <Typography.Text>{aiExplain.executiveSummary}</Typography.Text>
+                {aiExplain.ruleSummary && aiExplain.ruleSummary !== aiExplain.executiveSummary && (
+                  <div style={{ marginTop: 4 }}>
+                    <Typography.Text type="secondary">{text('规则基线：', 'Rule baseline: ')}{aiExplain.ruleSummary}</Typography.Text>
+                  </div>
+                )}
+              </div>
+
+              <Space wrap size={12}>
+                <Tag>{text('弃用节点类型', 'Deprecated Node Types')}: {aiExplain.deprecatedNodeTypeCount}</Tag>
+                <Tag>{text('契约破坏项', 'Breaking Changes')}: {aiExplain.contractBreakingChangeCount}</Tag>
+                <Tag>{text('待迁移', 'Needs Migration')}: {aiExplain.needsMigrationCount}</Tag>
+                <Tag color={aiExplain.blockedCount > 0 ? 'red' : 'default'}>{text('阻断', 'Blocked')}: {aiExplain.blockedCount}</Tag>
+              </Space>
+
+              <div>
+                <Typography.Text strong>{text('关键发现', 'Findings')} ({aiExplain.findings.length})</Typography.Text>
+                {aiExplain.findings.length === 0 ? (
+                  <div style={{ marginTop: 4 }}>
+                    <Typography.Text type="secondary">{text('未发现兼容性阻断或高风险项。', 'No compatibility blockers or high-risk findings detected.')}</Typography.Text>
+                  </div>
+                ) : (
+                  <Space orientation="vertical" size={6} style={{ width: '100%', marginTop: 6 }}>
+                    {aiExplain.findings.map((f, idx) => (
+                      <Alert
+                        key={`${f.code}-${idx}`}
+                        type={findingSeverityColor(f.severity) === 'red' ? 'error' : findingSeverityColor(f.severity) === 'orange' ? 'warning' : 'info'}
+                        showIcon
+                        title={(
+                          <Space wrap size={6}>
+                            <Tag color={findingSeverityColor(f.severity)}>{f.severity}</Tag>
+                            <span>[{f.code}] {f.title}</span>
+                          </Space>
+                        )}
+                        description={(
+                          <div>
+                            <div>{f.detail}</div>
+                            {f.affectedDocuments && f.affectedDocuments.length > 0 && (
+                              <div style={{ marginTop: 4 }}>
+                                <Typography.Text type="secondary">{text('受影响文档：', 'Affected documents: ')}{f.affectedDocuments.join(', ')}</Typography.Text>
+                              </div>
+                            )}
+                            {f.remediation && (
+                              <div style={{ marginTop: 4 }}>
+                                <Typography.Text type="secondary">{text('建议：', 'Remediation: ')}{f.remediation}</Typography.Text>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      />
+                    ))}
+                  </Space>
+                )}
+              </div>
+
+              {aiExplain.suggestedMigrationOrder.length > 0 && (
+                <div>
+                  <Typography.Text strong>{text('建议迁移顺序', 'Suggested Migration Order')}</Typography.Text>
+                  <ol style={{ margin: '6px 0 0 18px', padding: 0 }}>
+                    {aiExplain.suggestedMigrationOrder.map((step, idx) => (
+                      <li key={idx}><Typography.Text>{step}</Typography.Text></li>
+                    ))}
+                  </ol>
+                </div>
+              )}
+            </Space>
+          </Card>
         )}
 
         {!bundle ? (

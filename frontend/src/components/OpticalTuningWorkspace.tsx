@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
-  Alert, Button, Card, Checkbox, Col, Divider, InputNumber, Modal, Row, Select,
+  Alert, Button, Card, Checkbox, Col, Divider, Input, InputNumber, Modal, Row, Select,
   Space, Statistic, Table, Tag, Typography, message
 } from 'antd';
 import { apiJson } from '../services/apiClient';
-import { cameras as camerasApi, lights as lightsApi, opticalTuning as opticalApi } from '../services/endpoints';
+import { ai as aiApi, cameras as camerasApi, lights as lightsApi, opticalTuning as opticalApi } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
 
 type LightChannelState = {
@@ -99,6 +99,76 @@ type OpticalDebugSessionInfo = {
   lastError?: string | null;
 };
 
+type OpticalAiCaseReference = {
+  caseId: string;
+  title: string;
+  similarityScore: number;
+  resolutionSummary: string;
+  matchedReasons: string[];
+};
+
+type OpticalAutoTuneRequest = {
+  optimizeExposure?: boolean;
+  optimizeGain?: boolean;
+  optimizeLightIntensity?: boolean;
+  optimizeLightCombination?: boolean;
+  optimizeFocus?: boolean;
+  optimizeMultiExposure?: boolean;
+  optimizePolarization?: boolean;
+  minExposureUs?: number;
+  maxExposureUs?: number;
+  minGainDb?: number;
+  maxGainDb?: number;
+  minFocusMm?: number;
+  maxFocusMm?: number;
+  focusSteps?: number;
+  weights?: {
+    defectRecallWeight?: number;
+    falsePositivePenaltyWeight?: number;
+    saturationPenaltyWeight?: number;
+    edgeSnrWeight?: number;
+    cycleTimePenaltyWeight?: number;
+    maxCycleTimeMs?: number;
+  } | null;
+};
+
+type OpticalAiRecommendResponse = {
+  recommendedConfig: OpticalCandidateConfig;
+  autoTuneRequest: OpticalAutoTuneRequest;
+  matchedCases: OpticalAiCaseReference[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+type OpticalAiBottleneck = {
+  category: string;
+  severity: string;
+  title: string;
+  detail: string;
+};
+
+type OpticalAiDiagnoseResponse = {
+  sessionId: string;
+  sessionStatus: string;
+  totalTrials: number;
+  bottlenecks: OpticalAiBottleneck[];
+  recommendedNextSteps: string[];
+  suggestedAutoTuneRequest?: OpticalAutoTuneRequest | null;
+  hardwareCommandIssued: boolean;
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
 type Props = {
   open?: boolean;
   onClose?: () => void;
@@ -132,6 +202,15 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
   const [optMultiExposure, setOptMultiExposure] = useState(false);
   const [optPolarization, setOptPolarization] = useState(true);
 
+  // Search bounds
+  const [minExposureUs, setMinExposureUs] = useState(500);
+  const [maxExposureUs, setMaxExposureUs] = useState(30000);
+  const [minGainDb, setMinGainDb] = useState(0);
+  const [maxGainDb, setMaxGainDb] = useState(18);
+  const [minFocusMm, setMinFocusMm] = useState(10);
+  const [maxFocusMm, setMaxFocusMm] = useState(40);
+  const [focusSteps, setFocusSteps] = useState(5);
+
   // Objective weights
   const [wRecall, setWRecall] = useState(0.35);
   const [wFpr, setWFpr] = useState(0.25);
@@ -139,6 +218,15 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
   const [wSnr, setWSnr] = useState(0.15);
   const [wTakt, setWTakt] = useState(0.10);
   const [maxCycleMs, setMaxCycleMs] = useState(500);
+
+  // AI initial recommendation & session diagnosis
+  const [sceneDescription, setSceneDescription] = useState('');
+  const [material, setMaterial] = useState('');
+  const [reflectionCharacteristic, setReflectionCharacteristic] = useState('');
+  const [aiMaxCycleMs, setAiMaxCycleMs] = useState<number>(500);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiRecommend, setAiRecommend] = useState<OpticalAiRecommendResponse | null>(null);
+  const [aiDiagnosis, setAiDiagnosis] = useState<OpticalAiDiagnoseResponse | null>(null);
 
   const loadHardware = useCallback(async () => {
     try {
@@ -181,6 +269,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
         }),
       });
       setSession(info);
+      setAiDiagnosis(null);
       void messageApi.success(text('已进入授权光学调试模式并保存原始配置快照', 'Entered authorized optical debug mode with baseline snapshot'));
     } catch (err) {
       void messageApi.error(err instanceof Error ? err.message : text('进入调试模式失败', 'Failed to enter debug mode'));
@@ -205,6 +294,13 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
             optimizeFocus: optFocus,
             optimizeMultiExposure: optMultiExposure,
             optimizePolarization: optPolarization,
+            minExposureUs,
+            maxExposureUs,
+            minGainDb,
+            maxGainDb,
+            minFocusMm,
+            maxFocusMm,
+            focusSteps,
             weights: {
               defectRecallWeight: wRecall,
               falsePositivePenaltyWeight: wFpr,
@@ -281,11 +377,86 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
     try {
       await apiJson(opticalApi.session(session.sessionId) + `?restoreBaseline=${restore}`, { method: 'DELETE' });
       setSession(null);
+      setAiDiagnosis(null);
       onClose?.();
     } catch (err) {
       void messageApi.error(err instanceof Error ? err.message : text('关闭调试会话失败', 'Failed to close debug session'));
     } finally {
       setBusy(false);
+    }
+  };
+
+  const requestAiRecommend = async () => {
+    if (!sceneDescription.trim()) {
+      void messageApi.warning(text('请先输入场景描述', 'Please enter a scene description'));
+      return;
+    }
+    const selectedFocus = focusList.find(f => f.id === focusId);
+    const selectedPolarizer = polarizerList.find(p => p.id === polarizerId);
+    setAiBusy(true);
+    try {
+      const res = await apiJson<OpticalAiRecommendResponse>(aiApi.opticalRecommend, {
+        method: 'POST',
+        body: JSON.stringify({
+          sceneDescription: sceneDescription.trim(),
+          material: material.trim() || null,
+          reflectionCharacteristic: reflectionCharacteristic.trim() || null,
+          maxCycleTimeMs: aiMaxCycleMs,
+          lightChannelCount: lightId ? 2 : 1,
+          hasMotorizedFocus: Boolean(selectedFocus?.motorized),
+          hasMotorizedPolarizer: Boolean(selectedPolarizer?.motorized),
+          useAiNarrative: true,
+        }),
+      });
+      setAiRecommend(res);
+      void messageApi.success(text('已生成 AI 光学初始推荐（只读建议，未下发硬件）', 'Generated AI optical recommendation (read-only)'));
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : text('获取 AI 初始推荐失败', 'Failed to get AI optical recommendation'));
+    } finally {
+      setAiBusy(false);
+    }
+  };
+
+  const applyAutoTuneBounds = (req: OpticalAutoTuneRequest) => {
+    if (req.optimizeExposure !== undefined) setOptExposure(req.optimizeExposure);
+    if (req.optimizeGain !== undefined) setOptGain(req.optimizeGain);
+    if (req.optimizeLightIntensity !== undefined) setOptLightIntensity(req.optimizeLightIntensity);
+    if (req.optimizeLightCombination !== undefined) setOptLightCombo(req.optimizeLightCombination);
+    if (req.optimizeFocus !== undefined) setOptFocus(req.optimizeFocus);
+    if (req.optimizeMultiExposure !== undefined) setOptMultiExposure(req.optimizeMultiExposure);
+    if (req.optimizePolarization !== undefined) setOptPolarization(req.optimizePolarization);
+    if (req.minExposureUs !== undefined) setMinExposureUs(req.minExposureUs);
+    if (req.maxExposureUs !== undefined) setMaxExposureUs(req.maxExposureUs);
+    if (req.minGainDb !== undefined) setMinGainDb(req.minGainDb);
+    if (req.maxGainDb !== undefined) setMaxGainDb(req.maxGainDb);
+    if (req.minFocusMm !== undefined) setMinFocusMm(req.minFocusMm);
+    if (req.maxFocusMm !== undefined) setMaxFocusMm(req.maxFocusMm);
+    if (req.focusSteps !== undefined) setFocusSteps(req.focusSteps);
+    if (req.weights) {
+      if (req.weights.defectRecallWeight !== undefined) setWRecall(req.weights.defectRecallWeight);
+      if (req.weights.falsePositivePenaltyWeight !== undefined) setWFpr(req.weights.falsePositivePenaltyWeight);
+      if (req.weights.saturationPenaltyWeight !== undefined) setWSat(req.weights.saturationPenaltyWeight);
+      if (req.weights.edgeSnrWeight !== undefined) setWSnr(req.weights.edgeSnrWeight);
+      if (req.weights.cycleTimePenaltyWeight !== undefined) setWTakt(req.weights.cycleTimePenaltyWeight);
+      if (req.weights.maxCycleTimeMs !== undefined) setMaxCycleMs(req.weights.maxCycleTimeMs);
+    }
+    void messageApi.success(text('已将推荐搜索边界填入自动调优表单（未触发硬件下发）', 'Applied recommended search bounds to auto-tuning form (no hardware command issued)'));
+  };
+
+  const runAiDiagnose = async () => {
+    if (!session) return;
+    setAiBusy(true);
+    try {
+      const res = await apiJson<OpticalAiDiagnoseResponse>(aiApi.opticalDiagnose(session.sessionId), {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      setAiDiagnosis(res);
+      void messageApi.success(text('已完成 AI 调优会话诊断', 'Completed AI optical tuning diagnosis'));
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : text('AI 调优诊断失败', 'AI optical diagnosis failed'));
+    } finally {
+      setAiBusy(false);
     }
   };
 
@@ -334,6 +505,133 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
 
       <Row gutter={12}>
         <Col xs={24} lg={10}>
+          <Card
+            size="small"
+            title={text('AI 初始推荐（只读建议）', 'AI Initial Recommendation (Read-Only)')}
+            style={{ marginBottom: 12 }}
+            data-testid="ai-recommend-card"
+          >
+            <Space orientation="vertical" style={{ width: '100%' }} size={8}>
+              <div>
+                <Typography.Text style={{ fontSize: 12 }}>{text('场景描述', 'Scene Description')}</Typography.Text>
+                <Input
+                  size="small"
+                  value={sceneDescription}
+                  onChange={(e) => setSceneDescription(e.target.value)}
+                  placeholder={text('例如：金属冲压件表面划痕与凹坑检测', 'e.g., Metal stamped part surface scratch & dent inspection')}
+                  data-testid="ai-scene-input"
+                />
+              </div>
+              <Row gutter={8}>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('材质', 'Material')}</Typography.Text>
+                  <Input
+                    size="small"
+                    value={material}
+                    onChange={(e) => setMaterial(e.target.value)}
+                    placeholder={text('铝合金/玻璃/PCB', 'Aluminum/Glass/PCB')}
+                    data-testid="ai-material-input"
+                  />
+                </Col>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('反光特征', 'Reflection')}</Typography.Text>
+                  <Input
+                    size="small"
+                    value={reflectionCharacteristic}
+                    onChange={(e) => setReflectionCharacteristic(e.target.value)}
+                    placeholder={text('高反光/镜面/漫反射', 'Specular/Matte')}
+                    data-testid="ai-reflection-input"
+                  />
+                </Col>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最大节拍 (ms)', 'Max Cycle (ms)')}</Typography.Text>
+                  <InputNumber
+                    size="small"
+                    style={{ width: '100%' }}
+                    min={20}
+                    max={10000}
+                    step={20}
+                    value={aiMaxCycleMs}
+                    onChange={(v) => setAiMaxCycleMs(v ?? 500)}
+                    data-testid="ai-max-cycle-input"
+                  />
+                </Col>
+              </Row>
+              <Button
+                size="small"
+                type="default"
+                block
+                loading={aiBusy}
+                onClick={() => void requestAiRecommend()}
+                data-testid="ai-recommend-btn"
+              >
+                {text('获取 AI 初始推荐', 'Get AI Initial Recommendation')}
+              </Button>
+
+              {aiRecommend && (
+                <div data-testid="ai-recommend-result" style={{ background: 'rgba(0,0,0,0.02)', padding: 8, borderRadius: 6 }}>
+                  <Space orientation="vertical" style={{ width: '100%' }} size={6}>
+                    <Typography.Text strong style={{ fontSize: 12 }}>
+                      {aiRecommend.summary}
+                    </Typography.Text>
+                    {aiRecommend.narrative && (
+                      <Typography.Paragraph style={{ fontSize: 12, marginBottom: 4, whiteSpace: 'pre-wrap' }}>
+                        {aiRecommend.narrative}
+                      </Typography.Paragraph>
+                    )}
+                    <Space wrap size={4}>
+                      <Tag color="blue">{text('推荐曝光', 'Rec Exp')}: {aiRecommend.recommendedConfig.exposureUs} us</Tag>
+                      <Tag color="blue">{text('推荐增益', 'Rec Gain')}: {aiRecommend.recommendedConfig.gainDb} dB</Tag>
+                      {aiRecommend.recommendedConfig.lightChannels?.map((ch) => (
+                        <Tag key={ch.channel} color={ch.enabled ? 'cyan' : 'default'}>
+                          CH{ch.channel}: {ch.enabled ? `${ch.intensity}%` : text('关', 'Off')}
+                        </Tag>
+                      ))}
+                      {aiRecommend.recommendedConfig.polarizerMode && (
+                        <Tag color="purple">
+                          {text('偏振', 'Polarizer')}: {aiRecommend.recommendedConfig.polarizerMode}
+                          {aiRecommend.recommendedConfig.polarizerAngleDeg != null ? ` (${aiRecommend.recommendedConfig.polarizerAngleDeg}°)` : ''}
+                        </Tag>
+                      )}
+                    </Space>
+                    {aiRecommend.autoTuneRequest && (
+                      <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+                        {text('建议搜索边界', 'Suggested Bounds')}: {text('曝光', 'Exp')} [{aiRecommend.autoTuneRequest.minExposureUs ?? minExposureUs} ~ {aiRecommend.autoTuneRequest.maxExposureUs ?? maxExposureUs}] us,{' '}
+                        {text('增益', 'Gain')} [{aiRecommend.autoTuneRequest.minGainDb ?? minGainDb} ~ {aiRecommend.autoTuneRequest.maxGainDb ?? maxGainDb}] dB
+                      </Typography.Text>
+                    )}
+                    {aiRecommend.matchedCases && aiRecommend.matchedCases.length > 0 && (
+                      <div data-testid="ai-matched-cases">
+                        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                          {text('相似历史案例', 'Similar Historical Cases')}:
+                        </Typography.Text>
+                        {aiRecommend.matchedCases.map((c) => (
+                          <div key={c.caseId} style={{ fontSize: 12, marginTop: 4, paddingLeft: 6, borderLeft: '2px solid #1677ff' }}>
+                            <div>
+                              <Typography.Text strong style={{ fontSize: 12 }}>{c.title}</Typography.Text>{' '}
+                              <Tag color="geekblue">{(c.similarityScore * 100).toFixed(0)}%</Tag>
+                            </div>
+                            <Typography.Text type="secondary" style={{ fontSize: 11 }}>{c.resolutionSummary}</Typography.Text>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                    <Button
+                      size="small"
+                      type="primary"
+                      ghost
+                      block
+                      onClick={() => applyAutoTuneBounds(aiRecommend.autoTuneRequest)}
+                      data-testid="ai-apply-bounds-btn"
+                    >
+                      {text('一键填充搜索边界', 'Fill Search Bounds')}
+                    </Button>
+                  </Space>
+                </div>
+              )}
+            </Space>
+          </Card>
+
           <Card size="small" title={text('1. 硬件绑定与调试通道', '1. Hardware Binding')} style={{ marginBottom: 12 }}>
             <Space orientation="vertical" style={{ width: '100%' }} size={8}>
               <div>
@@ -409,6 +707,37 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
               <Checkbox checked={optPolarization} onChange={(e) => setOptPolarization(e.target.checked)}>
                 {text('偏振配置 → 减少镜面反射', 'Polarization → Reduce Specular Reflection')}
               </Checkbox>
+              <Divider style={{ margin: '6px 0' }} />
+              <Row gutter={[8, 6]}>
+                <Col span={12}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最小曝光 (us)', 'Min Exposure (us)')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={10} max={1000000} value={minExposureUs} onChange={(v) => setMinExposureUs(v ?? 500)} data-testid="min-exposure-input" />
+                </Col>
+                <Col span={12}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最大曝光 (us)', 'Max Exposure (us)')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={10} max={1000000} value={maxExposureUs} onChange={(v) => setMaxExposureUs(v ?? 30000)} data-testid="max-exposure-input" />
+                </Col>
+                <Col span={12}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最小增益 (dB)', 'Min Gain (dB)')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={0} max={48} step={0.5} value={minGainDb} onChange={(v) => setMinGainDb(v ?? 0)} data-testid="min-gain-input" />
+                </Col>
+                <Col span={12}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最大增益 (dB)', 'Max Gain (dB)')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={0} max={48} step={0.5} value={maxGainDb} onChange={(v) => setMaxGainDb(v ?? 18)} data-testid="max-gain-input" />
+                </Col>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最小焦距 (mm)', 'Min Focus')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={0} max={500} value={minFocusMm} onChange={(v) => setMinFocusMm(v ?? 10)} data-testid="min-focus-input" />
+                </Col>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('最大焦距 (mm)', 'Max Focus')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={0} max={500} value={maxFocusMm} onChange={(v) => setMaxFocusMm(v ?? 40)} data-testid="max-focus-input" />
+                </Col>
+                <Col span={8}>
+                  <Typography.Text style={{ fontSize: 12 }}>{text('对焦步数', 'Focus Steps')}</Typography.Text>
+                  <InputNumber size="small" style={{ width: '100%' }} min={2} max={30} value={focusSteps} onChange={(v) => setFocusSteps(v ?? 5)} data-testid="focus-steps-input" />
+                </Col>
+              </Row>
             </Space>
           </Card>
 
@@ -482,7 +811,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
             )}
           </Card>
 
-          <Card size="small" title={text('调试迭代历史', 'Optimization Trial History')}>
+          <Card size="small" title={text('调试迭代历史', 'Optimization Trial History')} style={{ marginBottom: session ? 12 : 0 }}>
             <Table
               size="small"
               rowKey="trialIndex"
@@ -507,6 +836,78 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
               ]}
             />
           </Card>
+
+          {session && (
+            <Card
+              size="small"
+              title={text('AI 调优诊断（只读分析）', 'AI Tuning Diagnosis (Read-Only)')}
+              data-testid="ai-diagnose-card"
+              extra={
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  loading={aiBusy}
+                  onClick={() => void runAiDiagnose()}
+                  data-testid="ai-diagnose-btn"
+                >
+                  {text('AI 调优诊断', 'AI Tuning Diagnosis')}
+                </Button>
+              }
+            >
+              {aiDiagnosis ? (
+                <Space orientation="vertical" style={{ width: '100%' }} size={8} data-testid="ai-diagnose-result">
+                  <Typography.Text strong style={{ fontSize: 12 }}>{aiDiagnosis.summary}</Typography.Text>
+                  {aiDiagnosis.narrative && (
+                    <Typography.Paragraph style={{ fontSize: 12, marginBottom: 4, whiteSpace: 'pre-wrap' }}>
+                      {aiDiagnosis.narrative}
+                    </Typography.Paragraph>
+                  )}
+                  <div>
+                    <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                      {text('识别到的瓶颈', 'Detected Bottlenecks')}:
+                    </Typography.Text>
+                    {aiDiagnosis.bottlenecks.length === 0 ? (
+                      <div style={{ marginTop: 4 }}>
+                        <Tag color="green">{text('未检测到明显光学瓶颈', 'No significant optical bottleneck detected')}</Tag>
+                      </div>
+                    ) : (
+                      <Space orientation="vertical" style={{ width: '100%', marginTop: 4 }} size={4}>
+                        {aiDiagnosis.bottlenecks.map((b, idx) => (
+                          <div key={`${b.category}-${idx}`} style={{ padding: '4px 8px', borderRadius: 4, background: 'rgba(0,0,0,0.02)' }}>
+                            <Space size={6}>
+                              <Tag color={b.severity.toLowerCase() === 'high' || b.severity.toLowerCase() === 'critical' ? 'red' : b.severity.toLowerCase() === 'medium' ? 'orange' : 'blue'}>
+                                {b.severity}
+                              </Tag>
+                              <Tag>{b.category}</Tag>
+                              <Typography.Text strong style={{ fontSize: 12 }}>{b.title}</Typography.Text>
+                            </Space>
+                            <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.65)', marginTop: 2 }}>{b.detail}</div>
+                          </div>
+                        ))}
+                      </Space>
+                    )}
+                  </div>
+                  {aiDiagnosis.recommendedNextSteps.length > 0 && (
+                    <div>
+                      <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                        {text('下一步建议', 'Recommended Next Steps')}:
+                      </Typography.Text>
+                      <ul style={{ margin: '4px 0 0 18px', padding: 0, fontSize: 12 }}>
+                        {aiDiagnosis.recommendedNextSteps.map((step, idx) => (
+                          <li key={idx}>{step}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+                </Space>
+              ) : (
+                <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+                  {text('点击右上角「AI 调优诊断」，分析当前会话的过曝、欠曝、反光或停滞瓶颈并获取下一步建议。', 'Click "AI Tuning Diagnosis" to analyze overexposure, underexposure, glare, or stagnation bottlenecks and get next-step suggestions.')}
+                </Typography.Text>
+              )}
+            </Card>
+          )}
         </Col>
       </Row>
     </div>

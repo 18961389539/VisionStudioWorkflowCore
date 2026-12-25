@@ -265,4 +265,190 @@ describe('OpticalTuningWorkspace', () => {
     expect(await screen.findByText(/focus readback mismatch/)).toBeTruthy();
     expect(screen.queryByText(/已恢复进入调试模式前的原始硬件配置/)).toBeNull();
   });
+
+  it('requests AI initial recommendation, displays matched cases, and fills search bounds without issuing hardware commands', async () => {
+    apiJsonMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/cameras') return [{ id: 'cam-1', name: 'Cam 1' }];
+      if (url === '/api/lights') return [{ id: 'light-sim-1', name: 'Sim Light' }];
+      if (url === '/api/optical/actuators') {
+        return {
+          focus: [{ id: 'focus-sim-1', name: 'Sim Focus', motorized: true }],
+          polarizers: [{ id: 'polarizer-sim-1', name: 'Sim Polarizer', motorized: true }],
+        };
+      }
+      if (url === '/api/ai/optical/recommend' && init?.method === 'POST') {
+        return {
+          recommendedConfig: {
+            exposureUs: 1200,
+            gainDb: 1.5,
+            lightChannels: [
+              { channel: 1, enabled: true, intensity: 45, strobeDurationUs: 0, triggerSource: 'Software' },
+              { channel: 2, enabled: true, intensity: 70, strobeDurationUs: 0, triggerSource: 'Software' },
+            ],
+            polarizerMode: 'Crossed',
+            polarizerAngleDeg: 90,
+          },
+          autoTuneRequest: {
+            optimizeExposure: true,
+            optimizeGain: true,
+            optimizeLightIntensity: true,
+            optimizeLightCombination: true,
+            optimizeFocus: true,
+            optimizeMultiExposure: false,
+            optimizePolarization: true,
+            minExposureUs: 300,
+            maxExposureUs: 4500,
+            minGainDb: 0,
+            maxGainDb: 6,
+            minFocusMm: 12,
+            maxFocusMm: 36,
+            focusSteps: 7,
+            weights: {
+              defectRecallWeight: 0.4,
+              falsePositivePenaltyWeight: 0.2,
+              saturationPenaltyWeight: 0.2,
+              edgeSnrWeight: 0.1,
+              cycleTimePenaltyWeight: 0.1,
+              maxCycleTimeMs: 180,
+            },
+          },
+          matchedCases: [
+            {
+              caseId: 'case-metal-01',
+              title: '铝合金镜面划痕偏振抑反光案例',
+              similarityScore: 0.92,
+              resolutionSummary: '采用低曝光与正交偏振组合，饱和比例降至 0.8%。',
+              matchedReasons: ['金属高反光', '划痕检测'],
+            },
+          ],
+          summary: '已基于高反光金属特征生成低曝光+正交偏振初始推荐。',
+          narrative: '建议缩短曝光上限至 4500us 并启用偏振优化以抑制镜面高光。',
+          providerId: 'local-rule',
+          modelVersion: 'rule-v1',
+          aiUsed: false,
+          auditTraceId: 'ai-opt-rec-123',
+          createdAt: '2026-12-25T07:00:00Z',
+        };
+      }
+      return {};
+    });
+
+    render(
+      <I18nProvider>
+        <OpticalTuningWorkspace open embedded />
+      </I18nProvider>
+    );
+
+    fireEvent.change(await screen.findByTestId('ai-scene-input'), {
+      target: { value: '铝合金外壳表面划痕检测' },
+    });
+    fireEvent.change(screen.getByTestId('ai-material-input'), {
+      target: { value: '铝合金' },
+    });
+    fireEvent.change(screen.getByTestId('ai-reflection-input'), {
+      target: { value: '高反光' },
+    });
+    fireEvent.click(screen.getByTestId('ai-recommend-btn'));
+
+    await screen.findByTestId('ai-recommend-result');
+    expect(screen.getByText(/已基于高反光金属特征生成低曝光\+正交偏振初始推荐/)).toBeTruthy();
+    expect(screen.getByText(/铝合金镜面划痕偏振抑反光案例/)).toBeTruthy();
+    expect(screen.getByText(/1200 us/)).toBeTruthy();
+
+    fireEvent.click(screen.getByTestId('ai-apply-bounds-btn'));
+
+    await waitFor(() => {
+      const minExpInput = screen.getByTestId('min-exposure-input') as HTMLInputElement;
+      const maxExpInput = screen.getByTestId('max-exposure-input') as HTMLInputElement;
+      expect(minExpInput.value).toBe('300');
+      expect(maxExpInput.value).toBe('4500');
+    });
+
+    // Must never trigger hardware session creation or auto-optimize
+    const hardwareMutationCalls = apiJsonMock.mock.calls.filter(
+      ([url]) => url === '/api/optical-tuning/sessions' || String(url).includes('/auto-optimize')
+    );
+    expect(hardwareMutationCalls).toHaveLength(0);
+  });
+
+  it('diagnoses active optical tuning session and renders bottlenecks and next steps', async () => {
+    apiJsonMock.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (url === '/api/cameras') return [{ id: 'cam-1', name: 'Cam 1' }];
+      if (url === '/api/lights') return [{ id: 'light-sim-1', name: 'Sim Light' }];
+      if (url === '/api/optical/actuators') {
+        return {
+          focus: [{ id: 'focus-sim-1', name: 'Sim Focus', motorized: true }],
+          polarizers: [{ id: 'polarizer-sim-1', name: 'Sim Polarizer', motorized: true }],
+        };
+      }
+      if (url === '/api/optical-tuning/sessions' && init?.method === 'POST') {
+        return {
+          sessionId: 'sess-12345678',
+          actor: 'engineer',
+          authorizedDebugMode: true,
+          cameraId: 'cam-1',
+          lightControllerId: 'light-sim-1',
+          focusMotorized: true,
+          polarizerMotorized: true,
+          baseline: { cameraSettings: { exposureUs: 5000, gainDb: 0 }, lightChannels: [] },
+          current: { exposureUs: 5000, gainDb: 0, lightChannels: [] },
+          history: [],
+          baselineRestored: false,
+          status: 'Authorized',
+        };
+      }
+      if (url === '/api/ai/optical/sessions/sess-12345678/diagnose' && init?.method === 'POST') {
+        return {
+          sessionId: 'sess-12345678',
+          sessionStatus: 'Authorized',
+          totalTrials: 4,
+          bottlenecks: [
+            {
+              category: 'Glare',
+              severity: 'High',
+              title: '局部高光反光过强',
+              detail: 'glareRatio 达到 0.14，建议启用正交偏振或降低正面光亮度。',
+            },
+            {
+              category: 'Overexposure',
+              severity: 'Medium',
+              title: '存在过曝区域',
+              detail: 'saturationRatio 超出 3% 约束阈值。',
+            },
+          ],
+          recommendedNextSteps: [
+            '降低主光源通道强度并提高侧向暗场照明比例',
+            '将最大曝光上限收紧至 4000 us 后重新优化',
+          ],
+          hardwareCommandIssued: false,
+          summary: '检测到 2 项光学瓶颈（反光/过曝）。',
+          narrative: '当前试跑主要受限于镜面高光导致的过曝，建议调整偏振角并降低曝光上限。',
+          providerId: 'local-rule',
+          modelVersion: 'rule-v1',
+          aiUsed: false,
+          auditTraceId: 'ai-opt-diag-456',
+          createdAt: '2026-12-25T07:05:00Z',
+        };
+      }
+      return {};
+    });
+
+    render(
+      <I18nProvider>
+        <OpticalTuningWorkspace open embedded />
+      </I18nProvider>
+    );
+
+    // Diagnose card is only shown when a session is active
+    expect(screen.queryByTestId('ai-diagnose-btn')).toBeNull();
+
+    fireEvent.click(await screen.findByTestId('enter-debug-btn'));
+    const diagnoseBtn = await screen.findByTestId('ai-diagnose-btn');
+    fireEvent.click(diagnoseBtn);
+
+    await screen.findByTestId('ai-diagnose-result');
+    expect(screen.getByText(/局部高光反光过强/)).toBeTruthy();
+    expect(screen.getByText(/存在过曝区域/)).toBeTruthy();
+    expect(screen.getByText(/降低主光源通道强度并提高侧向暗场照明比例/)).toBeTruthy();
+  });
 });

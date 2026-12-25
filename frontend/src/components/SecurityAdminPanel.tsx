@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Alert, Button, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Typography, message
+  Alert, Button, Card, Checkbox, Form, Input, InputNumber, Modal, Popconfirm, Select, Space, Switch, Table, Tabs, Tag, Typography, message
 } from 'antd';
 import type { ContractDto } from '../domain/types';
 import { apiFetch } from '../services/apiClient';
 import { responseErrorMessage } from '../services/apiErrors';
-import { security } from '../services/endpoints';
+import { ai, security } from '../services/endpoints';
 import { localizeStatus } from '../i18n';
 import { useSecurityAccount } from '../services/security';
 import { useI18n } from '../i18n/provider';
@@ -16,6 +16,34 @@ type ServiceTokenDto = ContractDto<'ServiceTokenDto'>;
 type ServiceTokenCreated = ContractDto<'ServiceTokenCreated'>;
 type AuditEventDto = ContractDto<'AuditEventDto'>;
 type AuditChainVerification = ContractDto<'AuditChainVerification'>;
+type SecurityAuditAnomaly = {
+  anomalyType: string;
+  severity: string;
+  title: string;
+  description: string;
+  occurrenceCount: number;
+  relatedActors: string[];
+  relatedActions: string[];
+};
+type SecurityAuditExplainResponse = {
+  evaluationId: string;
+  lookbackHours: number;
+  inspectedEventCount: number;
+  failedEventCount: number;
+  chainValid: boolean;
+  chainCheckedCount: number;
+  chainFirstInvalidSeq?: number | null;
+  chainFirstInvalidReason?: string | null;
+  riskLevel: string;
+  anomalies: SecurityAuditAnomaly[];
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
 // 2026-12-18 权限细化：6 角色 + 遗留 Engineer（存量账号保留，持有全部工程域能力）。
 type UserRole = 'Operator' | 'ProcessEngineer' | 'VisionEngineer' | 'DeviceEngineer' | 'Engineer' | 'Administrator' | 'Auditor';
 
@@ -78,6 +106,9 @@ export default function SecurityAdminPanel({ open, onClose }: Props) {
   const [auditUsername, setAuditUsername] = useState('');
   const [auditAction, setAuditAction] = useState('');
   const [verification, setVerification] = useState<AuditChainVerification>();
+  const [auditAiLookbackHours, setAuditAiLookbackHours] = useState<number>(24);
+  const [auditAiResult, setAuditAiResult] = useState<SecurityAuditExplainResponse>();
+  const [auditAiError, setAuditAiError] = useState<string>();
 
   const buildAuditUrl = useCallback(() => {
     const params = new URLSearchParams({ offset: '0', limit: '100' });
@@ -141,6 +172,59 @@ export default function SecurityAdminPanel({ open, onClose }: Props) {
       messageApi.error(ex instanceof Error ? ex.message : text('审计链校验失败', 'Audit chain verification failed'));
     } finally {
       setBusyKey(undefined);
+    }
+  };
+
+  const explainAuditWithAi = async () => {
+    setBusyKey('audit-ai');
+    setAuditAiError(undefined);
+    try {
+      const res = await apiFetch(ai.securityAuditExplain, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          lookbackHours: auditAiLookbackHours,
+          maxEvents: 500,
+          useAiNarrative: true,
+        }),
+      });
+      if (!res.ok) throw new Error(await responseErrorMessage(res, text('AI 审计异常分析失败', 'AI audit anomaly analysis failed')));
+      const result = await res.json() as SecurityAuditExplainResponse;
+      setAuditAiResult(result);
+    } catch (ex) {
+      const errMsg = ex instanceof Error ? ex.message : text('AI 审计异常分析失败', 'AI audit anomaly analysis failed');
+      setAuditAiError(errMsg);
+      messageApi.error(errMsg);
+    } finally {
+      setBusyKey(undefined);
+    }
+  };
+
+  const severityColor = (level: string) => {
+    switch (level) {
+      case 'Critical':
+        return 'red';
+      case 'High':
+        return 'volcano';
+      case 'Medium':
+        return 'gold';
+      default:
+        return 'green';
+    }
+  };
+
+  const riskLevelText = (level: string) => {
+    switch (level) {
+      case 'Critical':
+        return text('严重 (Critical)', 'Critical');
+      case 'High':
+        return text('高风险 (High)', 'High');
+      case 'Medium':
+        return text('中风险 (Medium)', 'Medium');
+      case 'Low':
+        return text('低风险 (Low)', 'Low');
+      default:
+        return level;
     }
   };
 
@@ -400,7 +484,120 @@ export default function SecurityAdminPanel({ open, onClose }: Props) {
                       <Input style={{ width: 220 }} placeholder={text('按动作筛选，如 job.publish', 'Filter by action, e.g. job.publish')} value={auditAction} onChange={(e) => setAuditAction(e.target.value)} onPressEnter={() => void queryAudit()} />
                       <Button loading={busyKey === 'audit-query'} onClick={() => void queryAudit()}>{text('查询', 'Query')}</Button>
                       <Button type="primary" ghost loading={busyKey === 'audit-verify'} onClick={() => void verifyAuditChain()}>{text('校验审计链完整性', 'Verify audit chain integrity')}</Button>
+                      <Select
+                        aria-label={text('AI 分析时间窗口', 'AI analysis window')}
+                        style={{ width: 120 }}
+                        value={auditAiLookbackHours}
+                        onChange={(v) => setAuditAiLookbackHours(v)}
+                        options={[
+                          { value: 24, label: text('近 24 小时', 'Last 24h') },
+                          { value: 72, label: text('近 72 小时', 'Last 72h') },
+                          { value: 168, label: text('近 7 天', 'Last 7d') },
+                        ]}
+                      />
+                      <Button type="primary" loading={busyKey === 'audit-ai'} onClick={() => void explainAuditWithAi()}>{text('AI 审计异常分析', 'AI Audit Anomaly Analysis')}</Button>
                     </Space>
+                    {auditAiError && (
+                      <Alert
+                        type="error"
+                        showIcon
+                        closable
+                        onClose={() => setAuditAiError(undefined)}
+                        title={text('AI 审计异常分析失败', 'AI audit anomaly analysis failed')}
+                        description={auditAiError}
+                      />
+                    )}
+                    {auditAiResult && (
+                      <Card
+                        size="small"
+                        title={
+                          <Space wrap>
+                            <span>{text('AI 安全审计异常解读', 'AI Security Audit Anomaly Analysis')}</span>
+                            <Tag color={severityColor(auditAiResult.riskLevel)}>
+                              {text('风险等级：', 'Risk: ')}{riskLevelText(auditAiResult.riskLevel)}
+                            </Tag>
+                            <Tag color={auditAiResult.chainValid ? 'green' : 'red'}>
+                              {auditAiResult.chainValid
+                                ? text(`哈希链健康（已核验 ${auditAiResult.chainCheckedCount} 条）`, `Hash chain healthy (${auditAiResult.chainCheckedCount} checked)`)
+                                : text(`哈希链异常（序号 ${auditAiResult.chainFirstInvalidSeq ?? '?'}）`, `Hash chain broken (seq ${auditAiResult.chainFirstInvalidSeq ?? '?'})`)}
+                            </Tag>
+                            <Tag color="blue">{text('只读分析 · 不自动修改用户或策略', 'Read-only · No auto-changes')}</Tag>
+                          </Space>
+                        }
+                        extra={
+                          <Space size={6}>
+                            <Typography.Text type="secondary">
+                              {auditAiResult.aiUsed
+                                ? `${auditAiResult.providerId} · ${auditAiResult.modelVersion}`
+                                : text('离线规则引擎', 'Local rules')}
+                            </Typography.Text>
+                            <Button size="small" type="text" onClick={() => setAuditAiResult(undefined)}>{text('收起', 'Dismiss')}</Button>
+                          </Space>
+                        }
+                      >
+                        <Space orientation="vertical" size={8} style={{ width: '100%' }}>
+                          <Typography.Text strong>{auditAiResult.summary}</Typography.Text>
+                          <Space wrap size={12}>
+                            <Typography.Text type="secondary">
+                              {text(
+                                `时间窗口：近 ${auditAiResult.lookbackHours} 小时 · 检查事件 ${auditAiResult.inspectedEventCount} 条 · 失败 ${auditAiResult.failedEventCount} 条`,
+                                `Window: last ${auditAiResult.lookbackHours}h · Inspected ${auditAiResult.inspectedEventCount} events · Failed ${auditAiResult.failedEventCount}`
+                              )}
+                            </Typography.Text>
+                            {!auditAiResult.chainValid && auditAiResult.chainFirstInvalidReason && (
+                              <Typography.Text type="danger">
+                                {text(`断链原因：${auditAiResult.chainFirstInvalidReason}`, `Chain error: ${auditAiResult.chainFirstInvalidReason}`)}
+                              </Typography.Text>
+                            )}
+                            <Typography.Text type="secondary">
+                              {text(`追踪号：${auditAiResult.auditTraceId}`, `Trace: ${auditAiResult.auditTraceId}`)}
+                            </Typography.Text>
+                          </Space>
+                          {auditAiResult.narrative && auditAiResult.narrative !== auditAiResult.summary && (
+                            <Typography.Paragraph style={{ marginBottom: 0, whiteSpace: 'pre-wrap' }}>
+                              {auditAiResult.narrative}
+                            </Typography.Paragraph>
+                          )}
+                          {auditAiResult.anomalies.length === 0 ? (
+                            <Alert
+                              type="success"
+                              showIcon
+                              title={text('统计窗口内未检测到高频登录失败、非工作时段变更或审批拒绝聚集等异常', 'No anomalies such as login failure spikes, off-hours changes, or approval rejection clusters detected')}
+                            />
+                          ) : (
+                            <Space orientation="vertical" size={6} style={{ width: '100%' }}>
+                              {auditAiResult.anomalies.map((item, idx) => (
+                                <Card key={`${item.anomalyType}-${idx}`} size="small" type="inner">
+                                  <Space orientation="vertical" size={4} style={{ width: '100%' }}>
+                                    <Space wrap>
+                                      <Tag color={severityColor(item.severity)}>{item.severity}</Tag>
+                                      <Typography.Text strong>{item.title}</Typography.Text>
+                                      <Tag>{text(`${item.occurrenceCount} 次`, `${item.occurrenceCount}x`)}</Tag>
+                                      <Typography.Text type="secondary"><code>{item.anomalyType}</code></Typography.Text>
+                                    </Space>
+                                    <Typography.Text>{item.description}</Typography.Text>
+                                    {(item.relatedActors.length > 0 || item.relatedActions.length > 0) && (
+                                      <Space wrap size={8}>
+                                        {item.relatedActors.length > 0 && (
+                                          <Typography.Text type="secondary">
+                                            {text('涉及账号：', 'Actors: ')}{item.relatedActors.join(', ')}
+                                          </Typography.Text>
+                                        )}
+                                        {item.relatedActions.length > 0 && (
+                                          <Typography.Text type="secondary">
+                                            {text('涉及动作：', 'Actions: ')}{item.relatedActions.join(', ')}
+                                          </Typography.Text>
+                                        )}
+                                      </Space>
+                                    )}
+                                  </Space>
+                                </Card>
+                              ))}
+                            </Space>
+                          )}
+                        </Space>
+                      </Card>
+                    )}
                     {verification && (
                       <Alert
                         type={verification.valid ? 'success' : 'error'}

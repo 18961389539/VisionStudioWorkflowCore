@@ -8,6 +8,7 @@ import { normalizeWorkingProfile, pickField } from '../domain/cameraIntrinsicsIn
 import { IntrinsicsModelParamsForm } from './IntrinsicsModelParamsForm';
 import { IntrinsicsSolveStatsTable, IntrinsicsViewsTable } from './IntrinsicsViewsResultTable';
 import { useIntrinsicsWizardSession } from './useIntrinsicsWizardSession';
+import CalibrationAiDiagnosisCard from './CalibrationAiDiagnosisCard';
 
 type Props = {
   canApplyToSelectedNode: boolean;
@@ -48,6 +49,7 @@ export default function CalibrationIntrinsicsWizard({ canApplyToSelectedNode, se
         description={text('会话落盘 · 质量审核与离群处理 · JLVision 多项式针孔 / 物方远心模型、OpenCV 鱼眼模型 · SQLite 不可变内参版本、发布/回滚 · 可绑定到去畸变节点。远心倍率和像元尺寸请按镜头与相机数据表填写。',
           'Sessions saved to disk · quality review and outlier handling · JLVision polynomial pinhole / object-space telecentric models, OpenCV fisheye model · immutable intrinsic versions in SQLite with publish/rollback · bindable to undistort nodes. Take the telecentric magnification and pixel size from the lens and camera datasheets.')} />
       <Typography.Paragraph type="secondary">{s.guidance}</Typography.Paragraph>
+      <CalibrationAiDiagnosisCard sessionId={s.session?.sessionId} kind="Intrinsics" />
       {s.hints.length > 0 && (
         <Alert type="warning" showIcon style={{ marginBottom: 12 }}
           title={text('建议下一姿态（规则提示，非自动规划）', 'Suggested next pose (rule-based hint, not automatic planning)')}

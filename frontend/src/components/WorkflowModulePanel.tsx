@@ -1,12 +1,47 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { Button, Drawer, Form, Input, message, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
+import { Alert, Button, Card, Drawer, Form, Input, message, Popconfirm, Select, Space, Table, Tag, Typography } from 'antd';
 import type { PrepareWorkflowChange, PreparedWorkflowChange } from '../hooks/useWorkflowChanges';
 import type {
   ExtractWorkflowModuleResult, WorkflowModuleDescriptor, WorkflowModuleVersion, WorkflowPayload
 } from '../domain/types';
 import { apiJson, apiJsonResult } from '../services/apiClient';
-import { apiUrl, modules as moduleEndpoints } from '../services/endpoints';
+import { ai, apiUrl, modules as moduleEndpoints } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
+
+type TemplateRecommendationItem = {
+  templateId: string;
+  name: string;
+  category: string;
+  latestVersion: number;
+  matchScore: number;
+  matchedKeywords: string[];
+  parameterAdaptations: string[];
+  deviceSlotOverrides: string[];
+  reason: string;
+};
+
+type ModuleRecommendationItem = {
+  moduleId: string;
+  name: string;
+  latestVersion: number;
+  matchScore: number;
+  matchedKeywords: string[];
+  parameterAdaptations: string[];
+  inputPorts: string[];
+  outputPorts: string[];
+  reason: string;
+};
+
+type TemplateRecommendResponse = {
+  requirement: string;
+  preferredIndustry?: string | null;
+  extractedKeywords: string[];
+  templates: TemplateRecommendationItem[];
+  modules: ModuleRecommendationItem[];
+  adaptationChecklist: string[];
+  summary: string;
+  auditTraceId: string;
+};
 
 type Props = {
   open: boolean;
@@ -34,6 +69,9 @@ export default function WorkflowModulePanel(props: Props) {
   const [activeVersion, setActiveVersion] = useState<number>();
   const [editingModuleId, setEditingModuleId] = useState<string>();
   const [saving, setSaving] = useState(false);
+  const [aiRequirement, setAiRequirement] = useState('');
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiResult, setAiResult] = useState<TemplateRecommendResponse | null>(null);
   const [messageApi, contextHolder] = message.useMessage();
   const active = useRef(false);
   const operation = useRef<{ controller: AbortController; change?: PreparedWorkflowChange } | undefined>(undefined);
@@ -174,12 +212,130 @@ export default function WorkflowModulePanel(props: Props) {
     } finally { clearTimeout(timeout); finish(action); }
   };
 
+  const runAiRecommend = async () => {
+    const requirement = aiRequirement.trim();
+    if (!requirement) {
+      void messageApi.warning(text('请输入需求描述', 'Please enter a requirement'));
+      return;
+    }
+    setAiLoading(true);
+    try {
+      const res = await apiJson<TemplateRecommendResponse>(ai.templatesRecommend, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          requirement,
+          maxResults: 5,
+          useAiNarrative: false
+        }),
+        errorLabel: text('AI 推荐失败', 'AI recommendation failed')
+      });
+      if (active.current) setAiResult(res);
+    } catch (error) {
+      if (active.current) void messageApi.error(error instanceof Error ? error.message : text('AI 推荐失败', 'AI recommendation failed'));
+    } finally {
+      if (active.current) setAiLoading(false);
+    }
+  };
+
   // 版本号不再写死在标题里（此前与顶栏 V{APP_VERSION} 互相矛盾）：产品版本只有一个来源。
   return <Drawer open={props.open} onClose={props.onClose} width="min(1080px, 96vw)" title={text('可复用模块', 'Reusable modules')}>
     {contextHolder}
     <Typography.Paragraph type="secondary">
       {text('将稳定的节点组封装为带类型端口的模块。模块调用会固定到不可变的版本和哈希；修改模块不会自动升级现有配方。', 'Encapsulate stable node groups as modules with typed ports. Module calls are pinned to an immutable version and hash; modifying a module does not automatically upgrade existing recipes.')}
     </Typography.Paragraph>
+    <Card size="small" style={{ marginBottom: 12 }} title={text('AI 推荐模板 / 子流程（只读）', 'AI Recommend Templates / Sub-flows (Read-only)')}>
+      <Space direction="vertical" style={{ width: '100%' }} size="small">
+        <Space.Compact style={{ width: '100%' }}>
+          <Input
+            data-testid="ai-module-recommend-input"
+            value={aiRequirement}
+            onChange={(e) => setAiRequirement(e.target.value)}
+            onPressEnter={() => void runAiRecommend()}
+            placeholder={text('描述检测或子流程需求，例如：工件定位与轮廓提取', 'Describe inspection or sub-flow requirement, e.g. part locating & contour extraction')}
+          />
+          <Button
+            type="primary"
+            ghost
+            data-testid="ai-module-recommend-btn"
+            loading={aiLoading}
+            onClick={() => void runAiRecommend()}
+          >
+            {text('AI 推荐模板 / 子流程', 'AI Recommend Templates / Sub-flows')}
+          </Button>
+        </Space.Compact>
+
+        {aiResult && (
+          <div data-testid="ai-module-recommend-result">
+            <Alert
+              type="info"
+              showIcon
+              style={{ marginBottom: 8 }}
+              title={aiResult.summary}
+              description={
+                <Space wrap size={[4, 4]}>
+                  {aiResult.extractedKeywords.map((kw) => <Tag key={kw} color="blue">{kw}</Tag>)}
+                  <Typography.Text type="secondary">Trace: {aiResult.auditTraceId}</Typography.Text>
+                </Space>
+              }
+            />
+            {aiResult.modules.length > 0 && (
+              <div style={{ marginBottom: 8 }}>
+                <Typography.Text strong>{text('推荐可复用子流程模块', 'Recommended Reusable Modules')}</Typography.Text>
+                <Space direction="vertical" style={{ width: '100%', marginTop: 6 }} size="small">
+                  {aiResult.modules.map((mod) => (
+                    <Card key={mod.moduleId} size="small" data-testid={`ai-module-rec-${mod.moduleId}`}>
+                      <Space wrap style={{ marginBottom: 4 }}>
+                        <Typography.Text strong>{mod.name}</Typography.Text>
+                        <Tag>{mod.moduleId} · V{mod.latestVersion}</Tag>
+                        <Tag color="green">{text('匹配分', 'Score')}: {mod.matchScore}</Tag>
+                      </Space>
+                      <div><Typography.Text type="secondary">{mod.reason}</Typography.Text></div>
+                      <div style={{ marginTop: 4 }}>
+                        <Typography.Text type="secondary">{text('输入端口', 'Inputs')}: </Typography.Text>
+                        {mod.inputPorts.length > 0 ? mod.inputPorts.map((p) => <Tag key={p} color="cyan">{p}</Tag>) : '—'}
+                        <Typography.Text type="secondary" style={{ marginLeft: 8 }}>{text('输出端口', 'Outputs')}: </Typography.Text>
+                        {mod.outputPorts.length > 0 ? mod.outputPorts.map((p) => <Tag key={p} color="purple">{p}</Tag>) : '—'}
+                      </div>
+                      {mod.parameterAdaptations.length > 0 && (
+                        <div style={{ marginTop: 4 }}>
+                          <Typography.Text type="secondary">{text('参数适配建议', 'Parameter adaptations')}: </Typography.Text>
+                          {mod.parameterAdaptations.map((p) => <Tag key={p} color="orange">{p}</Tag>)}
+                        </div>
+                      )}
+                    </Card>
+                  ))}
+                </Space>
+              </div>
+            )}
+            {aiResult.templates.length > 0 && (
+              <div>
+                <Typography.Text strong>{text('关联工程模板', 'Related Engineering Templates')}</Typography.Text>
+                <Space direction="vertical" style={{ width: '100%', marginTop: 6 }} size="small">
+                  {aiResult.templates.map((tpl) => (
+                    <Card key={tpl.templateId} size="small" data-testid={`ai-module-tpl-rec-${tpl.templateId}`}>
+                      <Space wrap style={{ marginBottom: 4 }}>
+                        <Typography.Text strong>{tpl.name}</Typography.Text>
+                        <Tag>{tpl.templateId} · v{tpl.latestVersion}</Tag>
+                        <Tag color="geekblue">{tpl.category}</Tag>
+                        <Tag color="green">{text('匹配分', 'Score')}: {tpl.matchScore}</Tag>
+                      </Space>
+                      <div><Typography.Text type="secondary">{tpl.reason}</Typography.Text></div>
+                      {tpl.parameterAdaptations.length > 0 && (
+                        <div style={{ marginTop: 4 }}>
+                          <Typography.Text type="secondary">{text('参数适配建议', 'Parameter adaptations')}: </Typography.Text>
+                          {tpl.parameterAdaptations.map((p) => <Tag key={p} color="orange">{p}</Tag>)}
+                        </div>
+                      )}
+                    </Card>
+                  ))}
+                </Space>
+              </div>
+            )}
+          </div>
+        )}
+      </Space>
+    </Card>
     <div className="module-grid">
       <section className="module-card">
         <h3>{text('从当前工作流提取', 'Extract from current workflow')}</h3>
