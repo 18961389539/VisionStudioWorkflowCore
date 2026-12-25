@@ -8,6 +8,7 @@ import { useI18n } from '../i18n/provider';
 import { alarmText } from '../domain/alarmText';
 import { useCriticalAlarmSound } from '../hooks/useCriticalAlarmSound';
 import { productionDemoEnabled } from '../domain/productionDemoData';
+import { DispositionBadge } from './DispositionBadge';
 const OperatorInspectionPreview = lazy(() => import('./OperatorInspectionPreview'));
 const GUIDE_STORAGE_KEY = 'visionstudio.operator.guide.dismissed';
 
@@ -154,7 +155,12 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
             {alarmSound.enabled ? copy.soundOn : copy.soundOff}
           </Button>}
         </div>
-        {widget === 'Result' && <strong data-result={live?.lastDisposition}>{lastDisposition ?? '—'}</strong>}
+        {widget === 'Result' && (
+          <div style={{ display: 'grid', gap: 6 }}>
+            <strong data-result={live?.lastDisposition}>{lastDisposition ?? '—'}</strong>
+            <div><DispositionBadge disposition={live?.lastDisposition} /></div>
+          </div>
+        )}
         {widget === 'Counts' && <>
           <strong>{live ? live.cycleCount.toLocaleString(dateLocale) : '—'} <small>{text('周期', 'cycles')}</small></strong>
           <span>{text('合格', 'Pass')} {live?.okCount ?? '—'}　{text('不合格', 'Fail')} {live?.ngCount ?? '—'}</span>
@@ -168,7 +174,21 @@ export function OperatorDashboard({ jobId, stationId, status, statusFresh, alarm
           <OperatorInspectionPreview status={live} simulation={simulation} stationId={stationId} />
         </Suspense>}
         {widget === 'Alarms' && <>
-          <strong>{alarmActive ?? '—'} <small>{text('条活动告警', 'active alarms')}</small></strong>
+          <strong>
+            <span aria-hidden="true">
+              {alarmSeverity === 'critical' ? '⚠ [P1] ' : alarmSeverity === 'warning' ? '! [P3] ' : '✓ '}
+            </span>
+            {alarmActive ?? '—'} <small>{text('条活动告警', 'active alarms')}</small>
+          </strong>
+          {alarmActive !== undefined && (
+            <span style={{ fontSize: 12, fontWeight: 600 }}>
+              {alarmActive === 0
+                ? text('级别：正常', 'Level: Normal')
+                : alarmCritical > 0
+                  ? text('级别：严重 (P1)', 'Level: Critical (P1)')
+                  : text('级别：警告 (P3)', 'Level: Warning (P3)')}
+            </span>
+          )}
           <span>{alarmActive === undefined ? text('告警统计未确认', 'Alarm counts unconfirmed')
             : alarmActive === 0 ? text('无活动告警', 'No active alarms')
               : `${text('待确认', 'Pending')} ${alarmPending}${alarmCritical > 0 ? ` · ${text('严重', 'critical')} ${alarmCritical}` : ''}`}</span>

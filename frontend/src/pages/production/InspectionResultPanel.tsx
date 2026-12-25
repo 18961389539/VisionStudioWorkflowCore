@@ -20,7 +20,7 @@ const outcomeColor: Record<InspectionOutcome, string> = {
 const outcomeSampleDisposition: Record<InspectionOutcome, string> = {
   Pass: 'OK',
   Fail: 'NG',
-  Uncertain: 'Uncertain',
+  Uncertain: 'Review',
   Error: 'Error',
   Unknown: 'Unknown',
 };

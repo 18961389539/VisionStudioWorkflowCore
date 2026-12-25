@@ -1,6 +1,17 @@
 import { HubConnectionBuilder, HubConnectionState, LogLevel, type HubConnection } from '@microsoft/signalr';
 import { useEffect, useState } from 'react';
 import type { CameraDescriptor, ContractDto, DeviceDescriptor, ProductionRuntimeStatus, RobotDescriptor } from '../domain/types';
+import {
+  publishMonitorConnectionInfo,
+  reconnectMonitorStream,
+  setMonitorReconnectHandler,
+  useMonitorConnectionState,
+  type MonitorConnectionInfo,
+  type MonitorConnectionState,
+} from './monitorConnectionStore';
+
+export type { MonitorConnectionInfo, MonitorConnectionState };
+export { reconnectMonitorStream, useMonitorConnectionState };
 
 /**
  * 设备监视推送（2026-11-12）。
@@ -28,25 +39,17 @@ export type MonitorSnapshot = {
   runtimes?: ContractDto<'ProductionStationRuntimeStatus'>[] | null;
 };
 
-export type MonitorConnectionState = 'connected' | 'connecting' | 'reconnecting' | 'disconnected';
-export type MonitorConnectionInfo = {
-  state: MonitorConnectionState;
-  retryAttempt: number;
-  lastConnectedAt?: Date;
-};
-
 const retryDelays = [1000, 3000, 10_000, 30_000];
 let shared: HubConnection | undefined;
 let currentSnapshot: MonitorSnapshot | undefined;
 let retryTimer: ReturnType<typeof setTimeout> | undefined;
 let retryAttempt = 0;
-let connectionInfo: MonitorConnectionInfo = { state: 'disconnected', retryAttempt: 0 };
+let currentInfo: MonitorConnectionInfo = { state: 'disconnected', retryAttempt: 0 };
 const listeners = new Set<(snapshot: MonitorSnapshot | undefined) => void>();
-const connectionListeners = new Set<(info: MonitorConnectionInfo) => void>();
 
 function publishConnectionInfo(next: MonitorConnectionInfo) {
-  connectionInfo = next;
-  connectionListeners.forEach((listener) => listener(next));
+  currentInfo = next;
+  publishMonitorConnectionInfo(next);
 }
 
 function publish(snapshot: MonitorSnapshot | undefined) {
@@ -58,7 +61,7 @@ function scheduleRetry() {
   if (listeners.size === 0 || retryTimer !== undefined) return;
   const delay = retryDelays[retryAttempt];
   retryAttempt = Math.min(retryAttempt + 1, retryDelays.length - 1);
-  publishConnectionInfo({ ...connectionInfo, state: 'reconnecting', retryAttempt });
+  publishConnectionInfo({ ...currentInfo, state: 'reconnecting', retryAttempt });
   retryTimer = setTimeout(() => {
     retryTimer = undefined;
     ensureStarted();
@@ -80,7 +83,7 @@ function createConnection(): HubConnection {
   });
   connection.onreconnecting?.(() => {
     if (shared !== connection) return;
-    publishConnectionInfo({ ...connectionInfo, state: 'reconnecting', retryAttempt: Math.max(1, retryAttempt) });
+    publishConnectionInfo({ ...currentInfo, state: 'reconnecting', retryAttempt: Math.max(1, retryAttempt) });
   });
   connection.onreconnected?.(() => {
     if (shared !== connection) return;
@@ -90,7 +93,7 @@ function createConnection(): HubConnection {
   connection.onclose(() => {
     if (shared !== connection) return;
     publish(undefined);
-    publishConnectionInfo({ ...connectionInfo, state: 'disconnected', retryAttempt });
+    publishConnectionInfo({ ...currentInfo, state: 'disconnected', retryAttempt });
     scheduleRetry();
   });
   return connection;
@@ -102,7 +105,7 @@ function ensureStarted() {
     const connection = shared ??= createConnection();
     if (connection.state !== HubConnectionState.Disconnected) return;
     publishConnectionInfo({
-      ...connectionInfo,
+      ...currentInfo,
       state: retryAttempt > 0 ? 'reconnecting' : 'connecting',
       retryAttempt,
     });
@@ -118,24 +121,12 @@ function ensureStarted() {
   }
 }
 
-export function reconnectMonitorStream() {
+setMonitorReconnectHandler(() => {
   clearTimeout(retryTimer);
   retryTimer = undefined;
   retryAttempt = 0;
   ensureStarted();
-}
-
-export function useMonitorConnectionState(): MonitorConnectionInfo {
-  const [info, setInfo] = useState<MonitorConnectionInfo>(() => connectionInfo);
-  useEffect(() => {
-    connectionListeners.add(setInfo);
-    setInfo(connectionInfo);
-    return () => {
-      connectionListeners.delete(setInfo);
-    };
-  }, []);
-  return info;
-}
+});
 
 /**
  * 订阅监视快照。`enabled=false` 时不建连接（面板关闭）。

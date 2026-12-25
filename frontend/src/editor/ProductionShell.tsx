@@ -11,6 +11,7 @@ import {
 import { useI18n } from '../i18n/provider';
 import ProductionPanel from '../components/ProductionPanel';
 import ErrorBoundary from '../components/ErrorBoundary';
+import { AccessibilityToolbar } from '../components/AccessibilityToolbar';
 
 const DiagnosticsPanel = lazy(() => import('../components/DiagnosticsPanel'));
 const StoragePanel = lazy(() => import('../components/StoragePanel'));
@@ -102,6 +103,7 @@ export default function ProductionShell({ runtimeOnly, initialView, stationId, k
           {canAdmin && <Button onClick={() => setSecurityOpen(true)}>{t('production.shell.security')}</Button>}
           {canAdmin && <Button onClick={() => setStorageOpen(true)}>{t('production.shell.storage')}</Button>}
           <Button type="primary" ghost onClick={() => setDiagnosticsOpen(true)}>{t('production.shell.diagnostics')}</Button>
+          <AccessibilityToolbar compact />
           <SecurityAccountBadge />
         </> : undefined} />
     </ErrorBoundary>

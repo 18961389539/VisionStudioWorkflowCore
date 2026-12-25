@@ -63,14 +63,28 @@ const severityColor: Record<string, string> = {
   Info: 'blue',
 };
 
-const text = (zh: string, en: string) => ({ zh, en });
-
-const severityLabel: Record<string, { zh: string; en: string; icon: string; code: string }> = {
-  Critical: { zh: '严重', en: 'Critical', icon: '⚠', code: 'P1' },
-  Error: { zh: '错误', en: 'Error', icon: '✕', code: 'P2' },
-  Warning: { zh: '警告', en: 'Warning', icon: '!', code: 'P3' },
-  Info: { zh: '信息', en: 'Info', icon: 'i', code: 'P4' },
+const severityMeta: Record<string, { icon: string; code: string }> = {
+  Critical: { icon: '⚠', code: 'P1' },
+  Error: { icon: '✕', code: 'P2' },
+  Warning: { icon: '!', code: 'P3' },
+  Info: { icon: 'i', code: 'P4' },
 };
+
+function getSeverityText(severity: string, lang: string): string {
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  switch (severity) {
+    case 'Critical':
+      return text('严重', 'Critical');
+    case 'Error':
+      return text('错误', 'Error');
+    case 'Warning':
+      return text('警告', 'Warning');
+    case 'Info':
+      return text('信息', 'Info');
+    default:
+      return severity;
+  }
+}
 
 function normalizeSeverity(value: string | number | undefined): string {
   if (typeof value === 'string') return value;
@@ -121,9 +135,15 @@ function AlarmItem({ alarm, busy, onAck }: {
   const { lang, dateLocale } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const guidance = localizeAlarmGuidance(alarmGuidance(alarm.code), lang);
-  const severityMeta = severityLabel[alarm.severity];
-  const severityText = severityMeta ? severityMeta[lang] : alarm.severity;
-  const severityPrefix = severityMeta ? `${severityMeta.icon} [${severityMeta.code}] ` : '';
+  const severityLabels: Record<string, string> = {
+    Critical: text('严重', 'Critical'),
+    Error: text('错误', 'Error'),
+    Warning: text('警告', 'Warning'),
+    Info: text('信息', 'Info'),
+  };
+  const meta = severityMeta[alarm.severity];
+  const severityText = severityLabels[alarm.severity] ?? alarm.severity;
+  const severityPrefix = meta ? `${meta.icon} [${meta.code}] ` : '';
   return <li className="production-alarm-item" data-severity={alarm.severity}>
     <div className="production-alarm-head">
       <Tag color={severityColor[alarm.severity] ?? 'default'}>
@@ -314,7 +334,10 @@ export function AlarmPanel({ snapshot, onAck, onBatchAck, busyId, batchBusy }: {
                 {correlateResult.groups.map((group) => (
                   <li key={group.groupId} className="production-alarm-item" data-severity={group.maxSeverity}>
                     <div className="production-alarm-head">
-                      <Tag color={severityColor[group.maxSeverity] ?? 'default'}>{severityLabel[group.maxSeverity]?.[lang] ?? group.maxSeverity}</Tag>
+                      <Tag color={severityColor[group.maxSeverity] ?? 'default'}>
+                        {severityMeta[group.maxSeverity] ? `${severityMeta[group.maxSeverity].icon} [${severityMeta[group.maxSeverity].code}] ` : ''}
+                        {getSeverityText(group.maxSeverity, lang)}
+                      </Tag>
                       <strong>{group.primaryCode}</strong>
                       <Tag>{group.normalizedSource}</Tag>
                       <Tag color="processing">{text(`${group.rawAlarmCount} 条`, `${group.rawAlarmCount} raw`)}</Tag>
@@ -373,7 +396,8 @@ export function AlarmPanel({ snapshot, onAck, onBatchAck, busyId, batchBusy }: {
                 const sev = normalizeSeverity(notifyResult.highestSeverity);
                 return (
                   <Tag color={severityColor[sev] ?? 'default'}>
-                    {severityLabel[sev]?.[lang] ?? sev}
+                    {severityMeta[sev] ? `${severityMeta[sev].icon} [${severityMeta[sev].code}] ` : ''}
+                    {getSeverityText(sev, lang)}
                   </Tag>
                 );
               })()}

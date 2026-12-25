@@ -234,9 +234,22 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
     },
   ];
 
+  const liveCycle = snapshot?.currentCycle ?? null;
+  const liveCycleTrace = snapshot ? traceForCurrentCycle(snapshot) : null;
+  useProductionShortcuts({
+    enabled: Boolean(snapshot),
+    modalOpen: recipeOpen || historyOpen || guideOpen || shortcutsOpen,
+    onToggleFreeze: () => setFrozenFrame((prev) => (prev ? null : { trace: liveCycleTrace, cycle: liveCycle })),
+    onRefresh: () => void refresh(),
+    onOpenHistory: kiosk ? undefined : () => setHistoryOpen(true),
+    onFocusAlarms: () => alarmSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
+    onOpenHelp: () => setShortcutsOpen(true),
+  });
+
   if (!snapshot) {
     return <div className="production-page">
       {contextHolder}
+      <ConnectionStatusBanner network={network} signalr={signalrConnection} stale={false} onReconnect={reconnectMonitorStream} />
       {error
         ? <Alert type="error" showIcon title={text('生产界面数据不可用', 'Production console unavailable')}
           description={error} action={<Button onClick={() => void refresh()}>{text('重试', 'Retry')}</Button>} />
@@ -248,8 +261,6 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   }
 
   const state = status?.state ?? 'Stopped';
-  const liveCycle = snapshot.currentCycle ?? null;
-  const liveCycleTrace = traceForCurrentCycle(snapshot);
   const cycle = frozenFrame ? frozenFrame.cycle : liveCycle;
   const cycleTrace = frozenFrame ? frozenFrame.trace : liveCycleTrace;
   const currentDisposition = cycle?.disposition ?? status?.lastDisposition ?? snapshot.latestTrace?.disposition;
@@ -322,15 +333,10 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
           <Tag color={stateColor[state] ?? 'default'}>{localizeStatus(state) ?? state}</Tag>
         </div>
         <div className="production-status-item">
-          <span>{text('数据状态', 'Data')}</span>
-          <strong data-level={isStale ? 'Faulted' : 'Healthy'}>
-            {isStale ? text('已过期', 'Stale') : text('实时', 'Live')}
-          </strong>
-        </div>
-        <div className="production-status-item">
-          <span>{text('最后更新', 'Updated')}</span>
-          <Space size={6}>
-            <strong>{lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '—'}</strong>
+          <span>{text('数据状态 / 推送', 'Data / Stream')}</span>
+          <Space size={6} wrap>
+            <DataFreshnessIndicator lastUpdatedAt={lastUpdatedAt} stale={isStale} />
+            <SignalRStatusBadge connection={signalrConnection} onReconnect={reconnectMonitorStream} />
             {!kiosk && <Button size="small" type={paused ? 'primary' : 'text'}
               onClick={() => setPaused((prev) => !prev)}>
               {paused ? text('恢复刷新', 'Resume') : text('暂停', 'Pause')}
@@ -344,21 +350,47 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         </div>
       </div>
       {!kiosk && <div className="production-actions">
-        <Button type="primary" loading={busy.has('start')} disabled={startBlocked || busy.size > 0}
-          onClick={startProduction}>{text('启动', 'Start')}</Button>
+        <Popconfirm
+          title={text('确认启动生产？', 'Start production?')}
+          description={text(`将使用配方 ${jobLabel} 启动连续检测。`, `Start continuous inspection with recipe ${jobLabel}.`)}
+          okText={text('启动', 'Start')}
+          cancelText={text('取消', 'Cancel')}
+          onConfirm={startProduction}
+          disabled={startBlocked || busy.size > 0}
+        >
+          <Button type="primary" loading={busy.has('start')} disabled={startBlocked || busy.size > 0}>
+            {text('启动', 'Start')}
+          </Button>
+        </Popconfirm>
         <Popconfirm title={text('确认停止生产？', 'Stop production?')}
           description={text('停止后需重新启动才能继续生产。',
             'Production must be started again to continue.')}
           okText={text('停止', 'Stop')} cancelText={text('取消', 'Cancel')}
           okButtonProps={{ danger: true }}
-          onConfirm={stopProduction} disabled={!status?.productionLocked || busy.size > 0}>
-          <Button danger loading={busy.has('stop')} disabled={!status?.productionLocked || busy.size > 0}>
+          onConfirm={stopProduction} disabled={!network.online || !status?.productionLocked || busy.size > 0}>
+          <Button danger loading={busy.has('stop')} disabled={!network.online || !status?.productionLocked || busy.size > 0}>
             {text('停止', 'Stop')}
           </Button>
         </Popconfirm>
-        <Button loading={busy.has('recover')} disabled={state !== 'Faulted' || busy.size > 0}
-          onClick={recoverProduction}>{text('复位', 'Recover')}</Button>
-        <Button href={scopedId ? `?view=metrology&stationId=${encodeURIComponent(scopedId)}` : '?view=metrology'} target="_blank">{text('计量中心', 'Metrology')}</Button>
+        <Popconfirm
+          title={text('确认执行故障复位？', 'Confirm fault recovery?')}
+          description={text('请确认现场异常已排除，再执行复位。', 'Ensure the physical fault is cleared before recovering.')}
+          okText={text('复位', 'Recover')}
+          cancelText={text('取消', 'Cancel')}
+          onConfirm={recoverProduction}
+          disabled={!network.online || state !== 'Faulted' || busy.size > 0}
+        >
+          <Button loading={busy.has('recover')} disabled={!network.online || state !== 'Faulted' || busy.size > 0}>
+            {text('复位', 'Recover')}
+          </Button>
+        </Popconfirm>
+        <Tooltip title={isOperatorRestricted ? text('操作员权限不可进入计量中心修改参数', 'Operators cannot access Metrology configuration') : undefined}>
+          <Button disabled={isOperatorRestricted}
+            href={isOperatorRestricted ? undefined : (scopedId ? `?view=metrology&stationId=${encodeURIComponent(scopedId)}` : '?view=metrology')}
+            target={isOperatorRestricted ? undefined : '_blank'}>
+            {text('计量中心', 'Metrology')}
+          </Button>
+        </Tooltip>
         <Button onClick={() => {
           const params = new URLSearchParams();
           params.set('view', 'operator');
@@ -366,16 +398,37 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
           window.history.pushState(null, '', `${window.location.pathname}?${params.toString()}`);
           window.dispatchEvent(new PopStateEvent('popstate'));
         }}>{text('多工位 / 运维', 'Operator shell')}</Button>
-        <Button onClick={() => setRecipeOpen(true)}>{text('换型', 'Switch recipe')}</Button>
-        <Button onClick={() => setHistoryOpen(true)}>{text('历史查询', 'History')}</Button>
+        <Tooltip title={!canEngineer ? text('当前为操作员权限，换型请联系工程师', 'Operator role: contact an engineer to switch recipes') : undefined}>
+          <Button disabled={!canEngineer || !network.online} onClick={() => setRecipeOpen(true)}>
+            {text('换型', 'Switch recipe')}
+          </Button>
+        </Tooltip>
+        <Button onClick={() => setHistoryOpen(true)}>{text('历史查询 (H)', 'History (H)')}</Button>
+        <Button type="text" onClick={() => setShortcutsOpen(true)}>{text('快捷键 (?)', 'Shortcuts (?)')}</Button>
         <Button type="text" onClick={() => setGuideOpen(true)}>{text('操作指引', 'Operator guide')}</Button>
+        <AccessibilityToolbar compact />
       </div>}
     </header>
 
-    {isStale && <Alert type="error" showIcon title={text('数据已过期（网络中断或读取失败）', 'Data is stale (network interrupted or read failed)')}
-      description={text(`最后一次成功读取：${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '未知'}。${error ?? '快照可能已超过刷新时限。'}`,
-        `Last successful read: ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? 'unknown'}. ${error ?? 'The snapshot may be older than the refresh window.'}`)}
-      action={<Button size="small" onClick={() => void refresh()}>{text('刷新', 'Refresh')}</Button>} />}
+    <ConnectionStatusBanner
+      network={network}
+      signalr={signalrConnection}
+      stale={isStale}
+      lastUpdatedAt={lastUpdatedAt}
+      error={error}
+      onRefresh={() => void refresh()}
+      onReconnect={reconnectMonitorStream}
+    />
+    {isOperatorRestricted && !kiosk && (
+      <Alert
+        data-testid="operator-rbac-notice"
+        type="info"
+        showIcon
+        title={text('当前为操作员权限（只读参数模式）', 'Operator role active (restricted configuration)')}
+        description={text('允许查看监控、冻结画面、查询历史与确认告警；配方换型、参数修改请联系工程师或管理员。',
+          'Monitoring, freeze, history, and alarm ack are enabled; recipe switching and parameter edits require an Engineer or Administrator.')}
+      />
+    )}
     {actionError && <Alert type="error" showIcon title={text('操作未确认', 'Operation not confirmed')}
       description={actionError} />}
     {(snapshot.consecutiveNgStopRequested || status?.consecutiveNgStopRequested) && <Alert type="error" showIcon
@@ -419,20 +472,22 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       <aside className="production-column-side">
         <ProductionStatisticsPanel snapshot={snapshot} />
         <DeviceStatusPanel snapshot={snapshot} />
-        <AlarmPanel
-          snapshot={snapshot}
-          onAck={kiosk ? undefined : acknowledgeAlarm}
-          onBatchAck={kiosk ? undefined : (ids) => void batchAcknowledgeAlarms(ids)}
-          busyId={busy.values().next().value}
-          batchBusy={batchAckBusy}
-        />
+        <div ref={alarmSectionRef}>
+          <AlarmPanel
+            snapshot={snapshot}
+            onAck={kiosk || !network.online ? undefined : acknowledgeAlarm}
+            onBatchAck={kiosk || !network.online ? undefined : (ids) => void batchAcknowledgeAlarms(ids)}
+            busyId={busy.values().next().value}
+            batchBusy={batchAckBusy}
+          />
+        </div>
       </aside>
     </main>
 
     <footer className="production-foot">
       <span>{text('本班次累计', 'Session total')} {status?.cycleCount.toLocaleString(dateLocale)} ·
         {text('良率', 'Yield')} {yieldValue === null ? '—' : `${yieldValue.toFixed(1)}%`} ·
-        {text('当前判定', 'Current result')} {localizeStatus(currentDisposition) ?? '—'}</span>
+        {text('当前判定', 'Current result')} {formatDispositionLabel(currentDisposition, lang)}</span>
       <span>{text('生产任务由后端持续运行，关闭或刷新本页面不会停止生产。',
         'Production keeps running on the backend; closing or refreshing this page does not stop it.')}</span>
     </footer>
@@ -507,14 +562,16 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         <li>{text('检查报警区：有严重或未确认报警时先按“处理建议”处置，必要时呼叫工程师。',
           'Check alarms: handle critical or pending alarms using the suggested action, '
             + 'and call an engineer when needed.')}</li>
-        <li>{text('点击“启动”，观察实时图像与检测结果；OK / NG / 异常 / 待复检按颜色区分。',
-          'Click Start and watch the live image and result; OK / NG / Error / Review are colour-coded.')}</li>
+        <li>{text('点击“启动”，观察实时图像与检测结果；OK / NG / 异常 / 待复检同时以图标、文字、状态码和颜色区分。',
+          'Click Start and watch the live image and result; OK / NG / Error / Review are distinguished by icon, text, status code, and color.')}</li>
         <li>{text('需要换型时先停止生产，再打开“换型”，校验相机、标定与模型依赖后执行。',
           'To switch recipes, stop production first, then open Switch recipe and check dependencies.')}</li>
         <li>{text('刷新或关闭本页面不会停止生产；重新打开页面会自动恢复当前生产状态。',
           'Refreshing or closing this page does not stop production; reopening restores the current state.')}</li>
       </ol>
     </Modal>
+
+    <ProductionShortcutHelpModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
 
     {currentOutcome === 'Error' && <div className="production-sr-only" role="status">
       {text('检测结果异常', 'Inspection error')}

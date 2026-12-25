@@ -1,7 +1,7 @@
 import { Alert, Button, Space, Tag } from 'antd';
 import { useEffect, useState } from 'react';
 import { useI18n } from '../i18n/provider';
-import type { MonitorConnectionInfo } from '../hooks/useMonitorStream';
+import type { MonitorConnectionInfo } from '../hooks/monitorConnectionStore';
 import type { NetworkStatus } from '../hooks/useNetworkStatus';
 
 export function DataFreshnessIndicator({
@@ -112,10 +112,7 @@ export function ConnectionStatusBanner({
         role="alert"
         aria-live="assertive"
         title={text('⚠ 网络已断开 (OFFLINE) · 当前仅展示缓存数据', '⚠ Network offline (OFFLINE) · Showing cached data only')}
-        description={text(
-          `断网开始时间：${network.offlineSince?.toLocaleTimeString(dateLocale) ?? '未知'}。已禁用远程控制操作，恢复网络后将自动重连。`,
-          `Offline since ${network.offlineSince?.toLocaleTimeString(dateLocale) ?? 'unknown'}. Remote control actions are disabled until connectivity returns.`
-        )}
+        description={`${text('断网开始时间：', 'Offline since: ')}${network.offlineSince?.toLocaleTimeString(dateLocale) ?? text('未知', 'unknown')}${text('。已禁用远程控制操作，恢复网络后将自动重连。', '. Remote control actions are disabled until connectivity returns.')}`}
       />
     );
   }
@@ -151,10 +148,7 @@ export function ConnectionStatusBanner({
         role="alert"
         aria-live="assertive"
         title={text('⚠ 生产数据已过期 [STALE]（网络异常或读取超时）', '⚠ Production data is stale [STALE] (network issue or read timeout)')}
-        description={text(
-          `以下数值为 ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? '未知时间'} 的最后一次成功读数，并非当前实时产量。${error ?? ''}`,
-          `Values shown are from the last successful read at ${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? 'unknown'}, not live data. ${error ?? ''}`
-        )}
+        description={`${text('以下数值为 ', 'Values shown are from the last successful read at ')}${lastUpdatedAt?.toLocaleTimeString(dateLocale) ?? text('未知时间', 'unknown')}${text(' 的最后一次成功读数，并非当前实时产量。', ', not live data. ')}${error ?? ''}`}
         action={onRefresh ? <Button size="small" onClick={onRefresh}>{text('立即刷新', 'Refresh now')}</Button> : undefined}
       />
     );

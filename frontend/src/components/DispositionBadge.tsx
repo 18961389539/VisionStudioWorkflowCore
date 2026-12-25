@@ -8,60 +8,40 @@ export type DispositionMeta = {
   icon: string;
   code: string;
   tagColor: string;
-  zhLabel: string;
-  enLabel: string;
 };
 
 const DISPOSITION_META: Record<InspectionOutcome, DispositionMeta> = {
-  Pass: {
-    outcome: 'Pass',
-    icon: '✓',
-    code: 'OK-00',
-    tagColor: 'green',
-    zhLabel: '合格 (OK)',
-    enLabel: 'Pass (OK)',
-  },
-  Fail: {
-    outcome: 'Fail',
-    icon: '✕',
-    code: 'NG-01',
-    tagColor: 'red',
-    zhLabel: '不合格 (NG)',
-    enLabel: 'Fail (NG)',
-  },
-  Uncertain: {
-    outcome: 'Uncertain',
-    icon: '!',
-    code: 'REV-02',
-    tagColor: 'orange',
-    zhLabel: '待复检',
-    enLabel: 'Review',
-  },
-  Error: {
-    outcome: 'Error',
-    icon: '⚠',
-    code: 'ERR-03',
-    tagColor: 'volcano',
-    zhLabel: '异常',
-    enLabel: 'Error',
-  },
-  Unknown: {
-    outcome: 'Unknown',
-    icon: '—',
-    code: 'UNK-99',
-    tagColor: 'default',
-    zhLabel: '未知',
-    enLabel: 'Unknown',
-  },
+  Pass: { outcome: 'Pass', icon: '✓', code: 'OK-00', tagColor: 'green' },
+  Fail: { outcome: 'Fail', icon: '✕', code: 'NG-01', tagColor: 'red' },
+  Uncertain: { outcome: 'Uncertain', icon: '!', code: 'REV-02', tagColor: 'orange' },
+  Error: { outcome: 'Error', icon: '⚠', code: 'ERR-03', tagColor: 'volcano' },
+  Unknown: { outcome: 'Unknown', icon: '—', code: 'UNK-99', tagColor: 'default' },
 };
 
 export function getDispositionMeta(disposition: string | null | undefined): DispositionMeta {
   return DISPOSITION_META[outcomeFromDisposition(disposition)];
 }
 
+function getDispositionText(outcome: InspectionOutcome, lang: Lang): string {
+  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
+  switch (outcome) {
+    case 'Pass':
+      return text('合格 (OK)', 'Pass (OK)');
+    case 'Fail':
+      return text('不合格 (NG)', 'Fail (NG)');
+    case 'Uncertain':
+      return text('待复检', 'Review');
+    case 'Error':
+      return text('异常', 'Error');
+    case 'Unknown':
+    default:
+      return text('未知', 'Unknown');
+  }
+}
+
 export function formatDispositionLabel(disposition: string | null | undefined, lang: Lang): string {
   const meta = getDispositionMeta(disposition);
-  const label = lang === 'en' ? meta.enLabel : meta.zhLabel;
+  const label = getDispositionText(meta.outcome, lang);
   return `${meta.icon} ${label} [${meta.code}]`;
 }
 
@@ -79,7 +59,7 @@ export function DispositionBadge({
 }) {
   const { lang } = useI18n();
   const meta = getDispositionMeta(disposition);
-  const label = lang === 'en' ? meta.enLabel : meta.zhLabel;
+  const label = getDispositionText(meta.outcome, lang);
 
   return (
     <Tag

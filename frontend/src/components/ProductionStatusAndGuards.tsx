@@ -9,6 +9,9 @@ import type { DeviceActionPendingState, useProductionMonitor } from '../hooks/us
 import type { ProductionConfigMerge } from '../hooks/useProductionConfigDraft';
 import { ProductionConfigConflict } from './productionPanelSupport';
 import ProblemAlert from './ProblemAlert';
+import { useNetworkStatus } from '../hooks/useNetworkStatus';
+import { reconnectMonitorStream, useMonitorConnectionState } from '../hooks/monitorConnectionStore';
+import { ConnectionStatusBanner, SignalRStatusBadge } from './ConnectionStatusBanner';
 
 export type ResolveTarget =
   | { kind: 'production'; pending: DeviceActionPendingState }
@@ -113,8 +116,16 @@ export function ProductionStatusAndGuards({
   onViewPendingAlarms: () => void;
   t: (key: MessageKey, params?: Record<string, string | number>) => string;
 }) {
+  const network = useNetworkStatus();
+  const signalrConnection = useMonitorConnectionState();
   return (
     <>
+      <ConnectionStatusBanner
+        network={network}
+        signalr={signalrConnection}
+        stale={false}
+        onReconnect={reconnectMonitorStream}
+      />
       <div className="production-hero" data-testid="production-hero" data-status-fresh={statusFresh ? 'true' : 'false'}>
         <div className="production-hero-state">
           <Tag data-testid="production-hero-state" color={!status || !statusFresh ? 'default' : stateColor}>{status ? localizeStatus(state) : t('production.hero.reading')}</Tag>
@@ -131,12 +142,17 @@ export function ProductionStatusAndGuards({
           </>}
         </div>
         <span className={`production-hero-updated${!statusFresh ? ' stale' : ''}`} data-testid="production-hero-updated">
-          {!statusFresh
-            ? t('production.hero.stale', {
-              time: lastUpdatedAt?.toLocaleTimeString(locale) ?? '—',
-              error: errors.status ? ` · ${errors.status}` : ''
-            })
-            : t('production.hero.updatedAt', { time: lastUpdatedAt?.toLocaleTimeString(locale) ?? '-' })}
+          <Space size={6} wrap>
+            <SignalRStatusBadge connection={signalrConnection} onReconnect={reconnectMonitorStream} />
+            <span>
+              {!statusFresh
+                ? t('production.hero.stale', {
+                  time: lastUpdatedAt?.toLocaleTimeString(locale) ?? '—',
+                  error: errors.status ? ` · ${errors.status}` : ''
+                })
+                : t('production.hero.updatedAt', { time: lastUpdatedAt?.toLocaleTimeString(locale) ?? '-' })}
+            </span>
+          </Space>
         </span>
       </div>
 
