@@ -937,6 +937,20 @@ public static class AiEndpoints
             .Produces<NotificationSummarizeResponse>()
             .RequireResultsRead("ai.notifications.summarize", "ai");
 
+        // 将已验证有效的 AI 建议/修改计划/排查结论脱敏沉淀至 Case Memory
+        app.MapPost("/api/ai/cases/promote", async (
+                PromoteAiCaseRequest request,
+                HttpContext context,
+                AiCasePromotionService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.PromoteAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.CaseId);
+                return Results.Ok(result);
+            })
+            .Produces<PromoteAiCaseResponse>()
+            .RequireEngineer("ai.cases.promote", "ai");
+
         return app;
     }
 }

@@ -206,6 +206,7 @@ internal static class WorkflowAndPluginServiceRegistration
         services.AddSingleton<VisionStudio.Api.AI.SecurityGovernanceAiService>();
         services.AddSingleton<VisionStudio.Api.AI.TemplateModuleAiService>();
         services.AddSingleton<VisionStudio.Api.AI.NotificationAiService>();
+        services.AddSingleton<VisionStudio.Api.AI.AiCasePromotionService>();
         services.AddSingleton<DiagnosticNarrator>();
         services.AddSingleton(_ => new NodeTuningAdvisorRegistry());
         services.AddSingleton<NaturalLanguageWorkflowBuilder>();

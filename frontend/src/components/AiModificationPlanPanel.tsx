@@ -3,6 +3,8 @@ import { Alert, Button, Card, Descriptions, Input, Space, Table, Tag, Typography
 import { apiJson } from '../services/apiClient';
 import { ai } from '../services/endpoints';
 import type {
+  AiApprovalContextExplainResponse,
+  AiCaseMemoryEntry,
   AiInvocationTrace,
   AiModificationPlan,
   AiStructuredParameterChange
@@ -29,9 +31,25 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
   const [traces, setTraces] = useState<AiInvocationTrace[]>([]);
   const [selectedPlan, setSelectedPlan] = useState<AiModificationPlan | null>(null);
   const [approvalIdInput, setApprovalIdInput] = useState('');
+  const [approvalContext, setApprovalContext] = useState<AiApprovalContextExplainResponse | null>(null);
+  const [approvalContextLoading, setApprovalContextLoading] = useState(false);
+  const [caseTitle, setCaseTitle] = useState('');
+  const [caseSymptom, setCaseSymptom] = useState('');
+  const [promotingCase, setPromotingCase] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    setApprovalContext(null);
+    if (selectedPlan) {
+      setCaseTitle(selectedPlan.title);
+      setCaseSymptom(selectedPlan.summary || selectedPlan.impactScope.summary || '');
+    } else {
+      setCaseTitle('');
+      setCaseSymptom('');
+    }
+  }, [selectedPlan?.planId]);
 
   const load = useCallback(async () => {
     try {
@@ -101,6 +119,57 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
     }
   }, [load, onApplied, text]);
 
+  const loadApprovalContext = useCallback(async (approvalId: string) => {
+    const trimmed = approvalId.trim();
+    if (!trimmed) {
+      setError(text('请先输入审批单 ID。', 'Please enter an approval ID first.'));
+      return;
+    }
+    setApprovalContextLoading(true);
+    setError(null);
+    try {
+      const res = await apiJson<AiApprovalContextExplainResponse>(ai.securityApprovalContext, {
+        method: 'POST',
+        body: JSON.stringify({ approvalId: trimmed })
+      });
+      setApprovalContext(res);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setApprovalContextLoading(false);
+    }
+  }, [text]);
+
+  const promoteToCase = useCallback(async (plan: AiModificationPlan) => {
+    setPromotingCase(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await apiJson<AiCaseMemoryEntry>(ai.promoteCase, {
+        method: 'POST',
+        body: JSON.stringify({
+          planId: plan.planId,
+          suggestionId: plan.sourceId ?? undefined,
+          workflowId: plan.workflowId ?? undefined,
+          title: caseTitle.trim() || plan.title,
+          symptomSummary: caseSymptom.trim() || plan.summary || plan.impactScope.summary,
+          resolutionSummary: plan.regressionResult?.message || plan.impactScope.summary,
+          nodeTypes: Array.from(new Set(plan.changes.map((c) => c.nodeType).filter(Boolean))),
+          regressionAccuracy: plan.regressionResult?.accuracy ?? undefined
+        })
+      });
+      setNotice(text(`已成功沉淀至案例库（案例 ID：${res.caseId}）`, `Promoted to case library (Case ID: ${res.caseId})`));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setPromotingCase(false);
+    }
+  }, [caseSymptom, caseTitle, text]);
+
+  const effectiveApprovalId = approvalIdInput.trim() || selectedPlan?.approvalId?.trim() || '';
+  const hasApprovalContextTarget = Boolean(effectiveApprovalId) || selectedPlan?.status === 'PendingApproval';
+  const canPromoteCase = selectedPlan?.status === 'Executed' && selectedPlan.regressionResult?.status !== 'Failed';
+
   const relatedTrace = selectedPlan?.auditTraceId
     ? traces.find((t) => t.traceId === selectedPlan.auditTraceId)
     : undefined;
@@ -145,6 +214,11 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
         {selectedPlan.requiresApproval && <Input size="small" style={{ width: 200 }}
           placeholder={text('审批单 ID (X-VS-Approval-Id)', 'Approval ID')}
           value={approvalIdInput} onChange={(e) => setApprovalIdInput(e.target.value)} />}
+        {hasApprovalContextTarget && <Button size="small" loading={approvalContextLoading}
+          disabled={!effectiveApprovalId}
+          onClick={() => void loadApprovalContext(effectiveApprovalId)}>
+          {text('AI 审批风险上下文', 'AI Approval Risk Context')}
+        </Button>}
         <Button type="primary" size="small" loading={busy}
           disabled={selectedPlan.status === 'Executed' || selectedPlan.status === 'RolledBack'}
           onClick={() => void executePlan(selectedPlan)}>
@@ -190,6 +264,41 @@ export default function AiModificationPlanPanel({ text, onApplied, refreshKey }:
           { title: text('波及节点', 'Downstream'), render: (_: unknown, r) => r.affectedNodeIds.join(', ') || '-' }
         ]}
       />
+
+      {approvalContext && <Card size="small" style={{ marginBottom: 12 }}
+        title={text('AI 审批风险上下文（只读）', 'AI Approval Risk Context (Read-Only)')}
+        extra={<Space size={6}>
+          <Tag color={riskColor(approvalContext.riskLevel)}>{approvalContext.riskLevel}</Tag>
+          {approvalContext.autoDecisionBlocked && <Tag color="blue">{text('仅只读辅助 · 禁止自动审批', 'Read-only · No auto-decision')}</Tag>}
+        </Space>}>
+        <Descriptions size="small" column={2} bordered>
+          <Descriptions.Item label={text('风险摘要', 'Risk Summary')} span={2}>{approvalContext.summary}</Descriptions.Item>
+          <Descriptions.Item label={text('申请人', 'Requested By')}>{approvalContext.requestedBy}</Descriptions.Item>
+          <Descriptions.Item label={text('近期失败/拒绝数', 'Recent Failure/Reject Count')}>{approvalContext.recentRequesterFailureCount}</Descriptions.Item>
+          <Descriptions.Item label={text('申请人近期上下文', 'Recent Requester Actions')} span={2}>
+            {approvalContext.recentRequesterActions.length > 0 ? approvalContext.recentRequesterActions.join('；') : '-'}
+          </Descriptions.Item>
+          <Descriptions.Item label={text('风险提示', 'Risk Prompts')} span={2}>
+            {approvalContext.riskPrompts.length > 0 ? approvalContext.riskPrompts.join('；') : '-'}
+          </Descriptions.Item>
+          <Descriptions.Item label={text('人工核查要点', 'Verification Checklist')} span={2}>
+            {approvalContext.verificationChecklist.length > 0 ? approvalContext.verificationChecklist.join('；') : '-'}
+          </Descriptions.Item>
+        </Descriptions>
+      </Card>}
+
+      {canPromoteCase && <Card size="small" style={{ marginBottom: 12 }}
+        title={text('案例沉淀（已验证通过）', 'Case Promotion (Verified)')}
+        extra={<Button type="primary" size="small" loading={promotingCase} onClick={() => void promoteToCase(selectedPlan)}>
+          {text('沉淀到案例库', 'Promote to Case Library')}
+        </Button>}>
+        <Space direction="vertical" style={{ width: '100%' }} size={8}>
+          <Input size="small" value={caseTitle} onChange={(e) => setCaseTitle(e.target.value)}
+            placeholder={text('案例标题', 'Case title')} aria-label={text('案例标题', 'Case title')} />
+          <Input size="small" value={caseSymptom} onChange={(e) => setCaseSymptom(e.target.value)}
+            placeholder={text('症状摘要', 'Symptom summary')} aria-label={text('症状摘要', 'Symptom summary')} />
+        </Space>
+      </Card>}
 
       {relatedTrace && <Descriptions size="small" column={2} bordered title={text('AI 调用审计追溯', 'AI Invocation Audit Trace')}>
         <Descriptions.Item label={text('模型版本', 'Model Version')}>{relatedTrace.providerId} / {relatedTrace.modelVersion}</Descriptions.Item>

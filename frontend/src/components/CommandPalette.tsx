@@ -38,9 +38,22 @@ type Props = {
   onLocateNode?: (nodeId: string) => void;
   /** 画布节点参数：选中后定位节点并聚焦到该参数。 */
   onLocateParameter?: (nodeId: string, parameter: string) => void;
+  /** 可选：从命令面板直接向只读排查 Agent 提问时的回调。 */
+  onAskAiAgent?: (question: string) => void;
 };
 
-type Row = { key: string; title: string; hint?: string; group: string; type?: string; nodeId?: string; parameter?: string; errorCode?: string };
+type Row = {
+  key: string;
+  title: string;
+  hint?: string;
+  group: string;
+  type?: string;
+  nodeId?: string;
+  parameter?: string;
+  errorCode?: string;
+  commandKey?: string;
+  aiQuestion?: string;
+};
 
 const MAX_PER_GROUP = 8;
 const GROUP_COMMAND = 'command';
@@ -49,7 +62,120 @@ const GROUP_PARAMETER = 'parameter';
 const GROUP_ERROR_CODE = 'errorCode';
 const GROUP_CANVAS_NODE = 'canvasNode';
 const GROUP_ADD_NODE = 'addNode';
-const GROUP_ORDER = [GROUP_COMMAND, GROUP_PANEL, GROUP_PARAMETER, GROUP_ERROR_CODE, GROUP_CANVAS_NODE, GROUP_ADD_NODE];
+const GROUP_AI_ROUTE = 'aiRoute';
+const GROUP_ORDER = [GROUP_COMMAND, GROUP_PANEL, GROUP_PARAMETER, GROUP_ERROR_CODE, GROUP_CANVAS_NODE, GROUP_ADD_NODE, GROUP_AI_ROUTE];
+
+type AiRouteRule = {
+  id: string;
+  keywords: string[];
+  preferredKeys: string[];
+  titleZh: string;
+  titleEn: string;
+  hintZh: string;
+  hintEn: string;
+};
+
+const AI_SMART_ROUTES: AiRouteRule[] = [
+  {
+    id: 'optical',
+    keywords: ['光学', '过曝', '欠曝', '反光', '光源', '曝光', '对焦', '偏振', 'optical', 'exposure', 'glare', 'overexposure', 'underexposure'],
+    preferredKeys: ['panel:optical-tuning'],
+    titleZh: 'AI 路由：打开多光源自动调试',
+    titleEn: 'AI Route: Open Optical Tuning',
+    hintZh: '光学调优',
+    hintEn: 'Optical'
+  },
+  {
+    id: 'script',
+    keywords: ['脚本', '编译', 'c#', 'csharp', 'script', 'compile'],
+    preferredKeys: ['panel:script-editor', 'panel:algorithm-governance'],
+    titleZh: 'AI 路由：打开脚本与算法治理',
+    titleEn: 'AI Route: Open Script & Algorithm',
+    hintZh: '脚本/编译',
+    hintEn: 'Script'
+  },
+  {
+    id: 'spc',
+    keywords: ['spc', '趋势', 'cpk', '控制图', '过程能力', 'trend', 'control chart'],
+    preferredKeys: ['panel:spc'],
+    titleZh: 'AI 路由：打开 SPC 看板',
+    titleEn: 'AI Route: Open SPC Dashboard',
+    hintZh: 'SPC/趋势',
+    hintEn: 'SPC'
+  },
+  {
+    id: 'calibration',
+    keywords: ['标定', '内参', '手眼', '外参', 'calibration', 'intrinsics', 'handeye'],
+    preferredKeys: ['panel:calibration'],
+    titleZh: 'AI 路由：打开标定工作区',
+    titleEn: 'AI Route: Open Calibration',
+    hintZh: '标定/手眼',
+    hintEn: 'Calibration'
+  },
+  {
+    id: 'metrology',
+    keywords: ['计量', 'grr', 'gage', 'metrology', '重复性', '再现性'],
+    preferredKeys: ['panel:metrology', 'panel:spc', 'panel:validation'],
+    titleZh: 'AI 路由：打开计量分析 (GRR)',
+    titleEn: 'AI Route: Open Metrology (GRR)',
+    hintZh: '计量/GRR',
+    hintEn: 'Metrology'
+  },
+  {
+    id: 'production',
+    keywords: ['告警', '交接', '推送', '通知', '产线', '停机', 'alarm', 'handoff', 'notification', 'production'],
+    preferredKeys: ['panel:production'],
+    titleZh: 'AI 路由：打开生产监控与告警',
+    titleEn: 'AI Route: Open Production Monitor',
+    hintZh: '告警/交接',
+    hintEn: 'Production'
+  },
+  {
+    id: 'security',
+    keywords: ['安全', '审计', '审批', '权限', '令牌', 'security', 'audit', 'approval', 'rbac'],
+    preferredKeys: ['panel:security'],
+    titleZh: 'AI 路由：打开安全与运维管理',
+    titleEn: 'AI Route: Open Security & Admin',
+    hintZh: '安全/审计',
+    hintEn: 'Security'
+  },
+  {
+    id: 'modules',
+    keywords: ['模板', '模块', 'template', 'module', 'reusable'],
+    preferredKeys: ['panel:modules', 'panel:templates'],
+    titleZh: 'AI 路由：打开工程模板与可复用模块',
+    titleEn: 'AI Route: Open Templates & Modules',
+    hintZh: '模板/模块',
+    hintEn: 'Modules'
+  },
+  {
+    id: 'replay',
+    keywords: ['回放', '影子', '离线', 'replay', 'shadow'],
+    preferredKeys: ['panel:traces', 'panel:algorithm-governance'],
+    titleZh: 'AI 路由：打开离线回放与运行追溯',
+    titleEn: 'AI Route: Open Replay & Traces',
+    hintZh: '回放/影子',
+    hintEn: 'Replay'
+  },
+  {
+    id: 'diagnosis',
+    keywords: ['失败', '误检', '漏检', '排查', '诊断', '为什么', '怎么', '如何', 'why', 'how', 'diagnose', 'fail', 'miss', 'false'],
+    preferredKeys: ['panel:failure-analysis', 'panel:ai'],
+    titleZh: 'AI 路由：打开失败分析与排查',
+    titleEn: 'AI Route: Open Failure Analysis',
+    hintZh: '失败排查',
+    hintEn: 'Diagnosis'
+  }
+];
+
+function resolveSmartRouteTarget(preferredKeys: string[], targets: PaletteCommand[]): string {
+  const available = new Set(targets.map((item) => item.key));
+  for (const candidate of preferredKeys) {
+    if (available.has(candidate)) return candidate;
+  }
+  if (available.has('panel:ai')) return 'panel:ai';
+  return 'open-ai';
+}
 
 const text = (lang: string, zh: string, en: string) => (lang === 'en' ? en : zh);
 
@@ -61,10 +187,11 @@ const groupLabel = (group: string, lang: string) => {
   if (group === GROUP_ERROR_CODE) return text(lang, '错误码', 'Error codes');
   if (group === GROUP_CANVAS_NODE) return text(lang, '画布节点', 'Canvas nodes');
   if (group === GROUP_ADD_NODE) return text(lang, '添加节点', 'Add nodes');
+  if (group === GROUP_AI_ROUTE) return text(lang, 'AI 智能路由', 'AI Smart Routing');
   return group;
 };
 
-export default function CommandPalette({ open, onClose, catalog, nodes = [], targets, onRunCommand, onAddNode, onLocateNode, onLocateParameter }: Props) {
+export default function CommandPalette({ open, onClose, catalog, nodes = [], targets, onRunCommand, onAddNode, onLocateNode, onLocateParameter, onAskAiAgent }: Props) {
   const { lang } = useI18n();
   const [query, setQuery] = useState('');
   const [active, setActive] = useState(0);
@@ -128,8 +255,33 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
       group: GROUP_ADD_NODE,
       type: item.type
     }));
+    const aiRouteRows: Row[] = [];
+    if (keyword) {
+      const matchedRoutes = AI_SMART_ROUTES.filter((rule) =>
+        rule.keywords.some((kw) => keyword.includes(kw))
+      );
+      for (const rule of matchedRoutes) {
+        aiRouteRows.push({
+          key: `ai-route:${rule.id}`,
+          title: text(lang, rule.titleZh, rule.titleEn),
+          hint: text(lang, rule.hintZh, rule.hintEn),
+          group: GROUP_AI_ROUTE,
+          commandKey: resolveSmartRouteTarget(rule.preferredKeys, targets)
+        });
+      }
+      if (matchedRoutes.length > 0 || keyword.length >= 2) {
+        aiRouteRows.push({
+          key: 'ai-route:ask-agent',
+          title: text(lang, `向只读排查 Agent 提问：“${query.trim()}”`, `Ask Read-Only Agent: "${query.trim()}"`),
+          hint: text(lang, '只读排查', 'Read-only AI'),
+          group: GROUP_AI_ROUTE,
+          commandKey: resolveSmartRouteTarget(['panel:ai'], targets),
+          aiQuestion: query.trim()
+        });
+      }
+    }
     const byGroup = new Map<string, Row[]>();
-    for (const row of [...commandRows, ...parameterRows, ...errorCodeRows, ...canvasNodeRows, ...nodeRows]) {
+    for (const row of [...commandRows, ...parameterRows, ...errorCodeRows, ...canvasNodeRows, ...nodeRows, ...aiRouteRows]) {
       const bucket = byGroup.get(row.group) ?? [];
       if (bucket.length < MAX_PER_GROUP) bucket.push(row);
       byGroup.set(row.group, bucket);
@@ -161,7 +313,10 @@ export default function CommandPalette({ open, onClose, catalog, nodes = [], tar
     } else if (row.nodeId && row.parameter) onLocateParameter?.(row.nodeId, row.parameter);
     else if (row.nodeId) onLocateNode?.(row.nodeId);
     else if (row.type) onAddNode(row.type);
-    else onRunCommand(row.key);
+    else {
+      if (row.aiQuestion) onAskAiAgent?.(row.aiQuestion);
+      onRunCommand(row.commandKey ?? row.key);
+    }
     onClose();
   };
 

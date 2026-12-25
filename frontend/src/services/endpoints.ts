@@ -544,7 +544,8 @@ export const ai = {
   securityAuditExplain: apiUrl('ai/security/audit-explain'),
   securityApprovalContext: apiUrl('ai/security/approval-context'),
   templatesRecommend: apiUrl('ai/templates/recommend'),
-  notificationsSummarize: apiUrl('ai/notifications/summarize')
+  notificationsSummarize: apiUrl('ai/notifications/summarize'),
+  promoteCase: apiUrl('ai/cases/promote')
 } as const;
 
 // ── diagnostics ───────────────────────────────────────────────────────────────

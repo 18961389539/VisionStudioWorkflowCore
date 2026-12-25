@@ -571,6 +571,33 @@ export type AiCaseMatchResult = {
   matchedReasons: string[];
 };
 
+export type AiApprovalContextExplainResponse = {
+  evaluationId: string;
+  approvalId: string;
+  actionId: string;
+  actionDescription?: string | null;
+  requiredCapability: string;
+  target: string;
+  payloadSha256: string;
+  status: string;
+  requestedBy: string;
+  requestedAt: string;
+  isExpired: boolean;
+  riskLevel: string;
+  autoDecisionBlocked: boolean;
+  riskPrompts: string[];
+  verificationChecklist: string[];
+  recentRequesterActions: string[];
+  recentRequesterFailureCount: number;
+  summary: string;
+  narrative: string;
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
 export type AiWorkflowRefactorResult = {
   suggestionId: string;
   candidateWorkflow: WorkflowPayload;
