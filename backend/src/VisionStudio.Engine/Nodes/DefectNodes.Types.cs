@@ -69,24 +69,7 @@ internal static class DefectNodeHelpers
 
     public static void AttachByteStats(Dictionary<string, VisionValue> outputs, Dictionary<string, object?> summary, Mat mat, string nodeType, params (string Key, object? Value)[] extra)
     {
-        if (mat.Empty()) throw new InvalidOperationException($"{nodeType} produced an empty image.");
-        using var grayOwned = mat.Channels() == 1 ? null : new Mat();
-        var gray = grayOwned ?? mat;
-        if (grayOwned is not null)
-        {
-            var code = mat.Channels() switch
-            {
-                3 => ColorConversionCodes.BGR2GRAY,
-                4 => ColorConversionCodes.BGRA2GRAY,
-                _ => throw new InvalidOperationException($"{nodeType} expects 1, 3 or 4 channel output; received {mat.Channels()}.")
-            };
-            Cv2.CvtColor(mat, grayOwned, code);
-        }
-        Cv2.MinMaxLoc(gray, out double minIntensity, out double maxIntensity);
-        Cv2.MeanStdDev(gray, out var meanScalar, out var stdScalar);
-        var meanIntensity = meanScalar.Val0;
-        var stdIntensity = stdScalar.Val0;
-        var nonZeroCount = Cv2.CountNonZero(gray);
+        var (meanIntensity, stdIntensity, minIntensity, maxIntensity, nonZeroCount) = DefectNodeAlgorithms.ComputeGrayStats(mat, nodeType);
         outputs["meanIntensity"] = VisionValue.Double(meanIntensity);
         outputs["minIntensity"] = VisionValue.Double(minIntensity);
         outputs["maxIntensity"] = VisionValue.Double(maxIntensity);

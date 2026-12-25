@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { HubConnectionBuilder, HubConnectionState, LogLevel } from '@microsoft/signalr';
-import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Space, Statistic, Table, Tag, Typography } from 'antd';
-import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DiagnosticsSummary, NodeSpanRecord, NodeSpanSnapshot, RunCounterPersistenceStatus } from '../domain/types';
+import { Alert, Button, Checkbox, Input, InputNumber, Modal, Segmented, Select, Space, Statistic, Table, Tag, Typography } from 'antd';
+import type { AssetEventEnvelope, AssetHealthLevel, AssetHealthSnapshot, AssetKind, DeploymentCheckItem, DeploymentCheckStatus, DeploymentPreflightReport, DiagnosticsSummary, FieldObservabilityReport, LogLevelConfiguration, LogLevelName, NodeSpanRecord, NodeSpanSnapshot, RollingLogFormat, RunCounterPersistenceStatus } from '../domain/types';
 import { localizeStatus } from '../i18n';
 import { useI18n } from '../i18n/provider';
 import { apiFetch, NO_TIMEOUT } from '../services/apiClient';
@@ -11,11 +11,16 @@ import { useSecurityAccount } from '../services/security';
 
 type Props = { open: boolean; onClose: () => void };
 type Filter = 'All' | AssetKind;
+type PanelTab = 'runtime' | 'preflight';
+type PreflightStatusFilter = 'All' | DeploymentCheckStatus;
 
 const levelColor: Record<AssetHealthLevel, string> = {
   Unknown: 'default', Healthy: 'green', Degraded: 'orange', Faulted: 'red', Offline: 'default'
 };
 const severityColor: Record<string, string> = { Info: 'blue', Warning: 'orange', Error: 'red', Critical: 'magenta' };
+const preflightStatusColor: Record<DeploymentCheckStatus, string> = {
+  Pass: 'green', Warn: 'orange', Fail: 'red', Skip: 'default'
+};
 
 /**
  * 节点 span 快照的形状校验。
@@ -60,20 +65,33 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
   const [fieldRedact, setFieldRedact] = useState(true);
   const [fieldNote, setFieldNote] = useState('');
   const [error, setError] = useState<string>();
+  const [activeTab, setActiveTab] = useState<PanelTab>('runtime');
+  const [preflight, setPreflight] = useState<DeploymentPreflightReport>();
+  const [preflightBusy, setPreflightBusy] = useState(false);
+  const [preflightError, setPreflightError] = useState<string>();
+  const [preflightFilter, setPreflightFilter] = useState<PreflightStatusFilter>('All');
+  const [reproBusy, setReproBusy] = useState(false);
+  const [logConfig, setLogConfig] = useState<LogLevelConfiguration>();
+  const [logConfigBusy, setLogConfigBusy] = useState(false);
+  const [fieldObs, setFieldObs] = useState<FieldObservabilityReport>();
 
   const refresh = useCallback(async () => {
     try {
-      const [a, e, s, c, n] = await Promise.all([
+      const [a, e, s, c, n, ll, fo] = await Promise.all([
         apiFetch(apiUrl('diagnostics/assets')), apiFetch(apiUrl('diagnostics/events?take=250')), apiFetch(apiUrl('diagnostics/summary')),
         // 计数器落盘状态是附加信息：单独兜住失败，不让它把整个诊断面板判成"不可用"。
         apiFetch(apiUrl('diagnostics/run-counters')).catch(() => undefined),
         // 单次执行快照同理：老版本宿主没有这个端点，面板其余部分必须照常可用。
-        apiFetch(apiUrl('diagnostics/node-spans?recent=64')).catch(() => undefined)
+        apiFetch(apiUrl('diagnostics/node-spans?recent=64')).catch(() => undefined),
+        apiFetch(diagnostics.logLevel).catch(() => undefined),
+        apiFetch(diagnostics.fieldObservability(20)).catch(() => undefined)
       ]);
       if (!a.ok || !e.ok || !s.ok) throw new Error('Diagnostics API unavailable');
       setAssets(await a.json()); setEvents(await e.json()); setSummary(await s.json()); setError(undefined);
       setCounters(c && c.ok ? await c.json() : undefined);
       setSpans(n && n.ok ? normalizeNodeSpans(await n.json()) : undefined);
+      setLogConfig(ll && ll.ok ? await ll.json() : undefined);
+      setFieldObs(fo && fo.ok ? await fo.json() : undefined);
     } catch (ex) { setError(ex instanceof Error ? ex.message : 'Diagnostics API unavailable'); }
   }, []);
 
@@ -169,7 +187,173 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
     }
   };
 
-  return <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title={text('诊断中心 · 资产健康 / 实时事件', 'Diagnostics · Asset health / live events')} destroyOnHidden>
+  const downloadReproPackage = async () => {
+    setReproBusy(true);
+    setBundleError(undefined);
+    try {
+      const response = await apiFetch(diagnostics.reproPackage, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ includeLogs: true, redact: fieldRedact }),
+        timeoutMs: NO_TIMEOUT
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `问题复现包导出失败（HTTP ${response.status}）`));
+      await saveZip(response, `VisionStudio-Repro-${new Date().toISOString().replace(/[:.]/g, '-')}.zip`);
+    } catch (ex) {
+      setBundleError(ex instanceof Error ? ex.message : '问题复现包导出失败');
+    } finally {
+      setReproBusy(false);
+    }
+  };
+
+  const updateLogConfig = async (patch: { defaultLevel?: LogLevelName; format?: RollingLogFormat }) => {
+    setLogConfigBusy(true);
+    try {
+      const response = await apiFetch(diagnostics.logLevel, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `日志配置更新失败（HTTP ${response.status}）`));
+      setLogConfig(await response.json());
+    } catch (ex) {
+      setBundleError(ex instanceof Error ? ex.message : '日志配置更新失败');
+    } finally {
+      setLogConfigBusy(false);
+    }
+  };
+
+  const runPreflight = useCallback(async () => {
+    setPreflightBusy(true);
+    setPreflightError(undefined);
+    try {
+      const response = await apiFetch(diagnostics.deploymentPreflight(true));
+      if (!response.ok) throw new Error(await responseErrorMessage(response, `部署前置检查失败（HTTP ${response.status}）`));
+      setPreflight(await response.json());
+    } catch (ex) {
+      setPreflightError(ex instanceof Error ? ex.message : '部署前置检查接口不可用');
+    } finally {
+      setPreflightBusy(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (open && activeTab === 'preflight' && !preflight && !preflightBusy) {
+      void runPreflight();
+    }
+  }, [open, activeTab, preflight, preflightBusy, runPreflight]);
+
+  const filteredPreflightChecks = useMemo(() => {
+    if (!preflight) return [];
+    return preflight.checks.filter(item => preflightFilter === 'All' || item.status === preflightFilter);
+  }, [preflight, preflightFilter]);
+
+  const downloadPreflightJson = () => {
+    if (!preflight) return;
+    const blob = new Blob([JSON.stringify(preflight, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `visionstudio-deployment-preflight-${new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-')}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  return <Modal open={open} onCancel={onClose} footer={null} width="min(1280px, calc(100vw - 32px))" title={text('诊断中心 · 资产健康 / 部署前置检查', 'Diagnostics · Asset health / Deployment preflight')} destroyOnHidden>
+    <div style={{ marginBottom: 12 }}>
+      <Segmented<PanelTab>
+        value={activeTab}
+        onChange={setActiveTab}
+        options={[
+          { label: text('资产健康与实时事件', 'Asset health & live events'), value: 'runtime' },
+          { label: text('部署前置检查 (12 项)', 'Deployment preflight (12 checks)'), value: 'preflight' }
+        ]}
+      />
+    </div>
+    {activeTab === 'preflight' ? (
+      <div>
+        <Space wrap className="diagnostics-toolbar" style={{ marginBottom: 12 }}>
+          <Segmented<PreflightStatusFilter>
+            value={preflightFilter}
+            onChange={setPreflightFilter}
+            options={[
+              { label: text('全部', 'All'), value: 'All' },
+              { label: text('通过', 'Pass'), value: 'Pass' },
+              { label: text('警告', 'Warn'), value: 'Warn' },
+              { label: text('失败', 'Fail'), value: 'Fail' },
+              { label: text('跳过', 'Skip'), value: 'Skip' }
+            ]}
+          />
+          <Button type="primary" loading={preflightBusy} onClick={() => void runPreflight()}>
+            {text('重新检测', 'Re-run checks')}
+          </Button>
+          {preflight && (
+            <Button onClick={downloadPreflightJson}>
+              {text('导出 JSON 报告', 'Export JSON')}
+            </Button>
+          )}
+          {preflight && (
+            <Tag color={preflightStatusColor[preflight.overallStatus]}>
+              {preflight.ready ? text('可部署 / 就绪', 'Ready') : text('存在阻断项', 'Blocked')} · {preflight.osDescription}
+            </Tag>
+          )}
+        </Space>
+        {preflightError && <Alert type="error" showIcon title={text('部署前置检查失败', 'Deployment preflight failed')} description={preflightError} style={{ marginBottom: 12 }} />}
+        {preflight && (
+          <>
+            <div className="diagnostics-summary" style={{ marginBottom: 12 }}>
+              <Statistic title={text('检查总项', 'Total')} value={preflight.summary.total} />
+              <Statistic title={text('通过', 'Passed')} value={preflight.summary.passed} />
+              <Statistic title={text('警告', 'Warned')} value={preflight.summary.warned} />
+              <Statistic title={text('失败', 'Failed')} value={preflight.summary.failed} />
+              <Statistic title={text('跳过', 'Skipped')} value={preflight.summary.skipped} />
+            </div>
+            <Table<DeploymentCheckItem>
+              size="small"
+              pagination={false}
+              rowKey="id"
+              loading={preflightBusy}
+              dataSource={filteredPreflightChecks}
+              columns={[
+                { title: text('分类', 'Category'), dataIndex: 'category', width: 96 },
+                {
+                  title: text('检查项', 'Check'),
+                  width: 190,
+                  render: (_, item) => (
+                    <>
+                      <b>{item.name}</b>
+                      {item.blocking && <Tag color="volcano" style={{ marginLeft: 6 }}>{text('阻断项', 'Blocking')}</Tag>}
+                      <div className="muted-code">{item.id}</div>
+                    </>
+                  )
+                },
+                {
+                  title: text('状态', 'Status'),
+                  dataIndex: 'status',
+                  width: 84,
+                  render: (v: DeploymentCheckStatus) => <Tag color={preflightStatusColor[v]}>{v}</Tag>
+                },
+                {
+                  title: text('结果与建议', 'Summary & Remediation'),
+                  render: (_, item) => (
+                    <div>
+                      <div>{item.summary}</div>
+                      {item.detail && <div className="muted-code" style={{ marginTop: 2 }}>{item.detail}</div>}
+                      {item.remediation && (
+                        <Typography.Text type="warning" style={{ display: 'block', marginTop: 4 }}>
+                          {text('建议：', 'Fix: ')}{item.remediation}
+                        </Typography.Text>
+                      )}
+                    </div>
+                  )
+                }
+              ]}
+            />
+          </>
+        )}
+      </div>
+    ) : (
+    <>
     <Space wrap className="diagnostics-toolbar">
       <Segmented<Filter> value={filter} onChange={setFilter} options={[{ label: '全部', value: 'All' }, { label: '相机', value: 'Camera' }, { label: '设备', value: 'Device' }, { label: '机器人', value: 'Robot' }]} />
       <Tag color={live === 'connected' ? 'green' : live === 'reconnecting' || live === 'connecting' ? 'orange' : 'red'}>
@@ -177,7 +361,29 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
       </Tag>
       <Button onClick={() => void refresh()}>{text('刷新状态', 'Refresh')}</Button>
       {canDownloadBundle && <Button ghost onClick={() => setFieldOpen(true)}>{text('一键现场诊断包…', 'Field diagnostic package…')}</Button>}
+      {canDownloadBundle && <Button ghost loading={reproBusy} onClick={() => void downloadReproPackage()}>{text('导出问题复现包', 'Export repro package')}</Button>}
       {canDownloadBundle && <Button type="primary" ghost loading={bundleBusy} onClick={() => void downloadBundle()}>{text('下载诊断包', 'Download bundle')}</Button>}
+      {logConfig && (
+        <Space size={6} align="center">
+          <Typography.Text type="secondary">{text('日志等级', 'Log level')}:</Typography.Text>
+          <Select<LogLevelName>
+            size="small"
+            value={logConfig.defaultLevel}
+            disabled={!canDownloadBundle || logConfigBusy}
+            style={{ width: 120 }}
+            onChange={defaultLevel => void updateLogConfig({ defaultLevel })}
+            options={['Trace', 'Debug', 'Information', 'Warning', 'Error', 'Critical'].map(v => ({ label: v, value: v as LogLevelName }))}
+          />
+          <Select<RollingLogFormat>
+            size="small"
+            value={logConfig.format}
+            disabled={!canDownloadBundle || logConfigBusy}
+            style={{ width: 88 }}
+            onChange={format => void updateLogConfig({ format })}
+            options={[{ label: 'Text', value: 'Text' }, { label: 'Json', value: 'Json' }]}
+          />
+        </Space>
+      )}
       <Typography.Text type="secondary">{text('仅当状态、健康度或错误发生变化时才会发送事件，不会在每次轮询时重复发送。', 'Events are emitted only when state, health or errors change, not on every poll.')}</Typography.Text>
     </Space>
     {bundleError && <Alert type="error" showIcon title={text('诊断包导出失败', 'Diagnostic bundle export failed')} description={bundleError} style={{ marginBottom: 12 }} />}
@@ -206,6 +412,16 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
       <Statistic title="降级" value={summary?.degraded ?? assets.filter(x => x.level === 'Degraded').length} />
       <Statistic title="故障" value={summary?.faulted ?? assets.filter(x => x.level === 'Faulted').length} />
       <Statistic title="离线" value={summary?.offline ?? assets.filter(x => x.level === 'Offline').length} />
+      {fieldObs && (
+        <>
+          <Statistic title={text('CPU 使用率', 'CPU %')} value={`${(fieldObs.resources.cpuUsagePercent ?? 0).toFixed(1)}%`} />
+          <Statistic title={text('内存 (MB)', 'Memory (MB)')} value={Math.round(fieldObs.resources.memoryBytes / (1024 * 1024))} />
+          <Statistic title={text('误检 / 漏检', 'FP / FN')} value={`${fieldObs.quality.falsePositivesSinceStart} / ${fieldObs.quality.falseNegativesSinceStart ?? 0}`} />
+          <Statistic title={text('设备超时', 'Device Timeouts')} value={Object.values(fieldObs.signals.deviceTimeouts ?? {}).reduce((a, b) => a + b, 0)} />
+          <Statistic title={text('追溯失败', 'Trace Failures')} value={Object.values(fieldObs.signals.traceWriteFailures ?? {}).reduce((a, b) => a + b, 0)} />
+          <Statistic title={text('AI 操作', 'AI Ops')} value={Object.values(fieldObs.signals.aiOperations ?? {}).reduce((a, b) => a + b, 0)} />
+        </>
+      )}
     </div>
 
     <div className="diagnostics-grid">
@@ -302,5 +518,7 @@ export default function DiagnosticsPanel({ open, onClose }: Props) {
           onChange={event => setFieldNote(event.target.value)} placeholder={text('现场现象（可选），例如：换型后连续 NG，PLC 未收到结果', 'Field symptom (optional), e.g. consecutive NG after changeover, PLC received no result')} />
       </Space>
     </Modal>
+    </>
+    )}
   </Modal>;
 }

@@ -454,7 +454,7 @@ internal sealed partial class InspectionRun
             }
         }
         using var result = new Mat();
-        Cv2.Remap(source, result, mx, my, InterpolationFlags.Linear);
+        VisionStudio.Algorithms.ImageTransformNodeAlgorithms.RemapLinear(source, result, mx, my);
         PublishSolved(report, points, mx, my, result, sourceWidth, sourceHeight, "bilinear");
     }
 
@@ -464,7 +464,7 @@ internal sealed partial class InspectionRun
             throw new InvalidOperationException("Grid map size does not match the rectified image.");
         var errors = GridRectificationAnalysis.NodeErrors(sourceX, sourceY, points, report.Rows, report.Columns, report.Spacing);
         using var mask = GridRectificationAnalysis.ValidMask(sourceX, sourceY, sourceWidth, sourceHeight, token);
-        var valid = Cv2.CountNonZero(mask);
+        var valid = (int)VisionStudio.Algorithms.OpenCvNodeAlgorithms.CountNonZero(mask);
         Image(corrected);
         output["validMask"] = VisionValue.Image(VisionImage.Own(mask.Clone()));
         Publish(report, points, errors, valid, mask.Rows * mask.Cols, mapBackend);

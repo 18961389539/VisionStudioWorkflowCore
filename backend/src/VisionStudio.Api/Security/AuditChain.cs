@@ -59,4 +59,40 @@ public static class AuditChain
         });
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
     }
+
+    public static string ComputeHashV2(
+        string previousHash,
+        AuditChainEntry entry,
+        string? deviceId,
+        string? deviceName,
+        string? serviceTokenId,
+        string? apiVersion,
+        string? idempotencyKey)
+    {
+        var canonical = JsonSerializer.Serialize(new object?[]
+        {
+            "v2",
+            previousHash,
+            entry.Seq,
+            entry.At,
+            entry.UserId,
+            entry.Username,
+            entry.Role,
+            entry.Action,
+            entry.Resource,
+            entry.Method,
+            entry.Path,
+            entry.StatusCode,
+            entry.Success ? 1 : 0,
+            entry.Target,
+            entry.CorrelationId,
+            entry.ClientIp,
+            deviceId,
+            deviceName,
+            serviceTokenId,
+            apiVersion,
+            idempotencyKey
+        });
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical))).ToLowerInvariant();
+    }
 }

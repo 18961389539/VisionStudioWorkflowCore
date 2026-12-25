@@ -49,7 +49,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
         + "\n"
         + ctx.read_safe("backend/src/VisionStudio.Api/Plugin/PluginPackageModels.cs")
     )
-    node_dispatcher = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionNodeDispatcher.cs")
+    node_dispatcher = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/*.cs")
     if "<PackageReference" in abstractions_csproj:
         ctx.fail("VisionStudio.Abstractions must not have third-party package references")
     if "VisionStudio.Abstractions" not in engine_csproj:
@@ -306,7 +306,7 @@ def audit_host_and_api_contracts(ctx: AuditContext, catalog_ctx: dict) -> dict:
     # 2026-12-01：docs/ 已移除，原先对 service-tokens.md / audit-integrity.md 的存在性断言随之退役。
     ctx.ok("P3 scoped hashed service tokens + tamper-evident audit hash chain present")
 
-    trace_store_dependency = ctx.read_family("backend/src/VisionStudio.Api/Trace/TraceabilityStore*.cs")
+    trace_store_dependency = ctx.read_family("backend/src/VisionStudio.Api/Trace/Trace*.cs")
     dependency_source = ctx.read_family("backend/src/VisionStudio.Api/RuntimeDependencies*.cs")
     job_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/JobEndpoints.cs")
     trace_endpoints = ctx.read_safe("backend/src/VisionStudio.Api/Endpoints/TraceEndpoints.cs")

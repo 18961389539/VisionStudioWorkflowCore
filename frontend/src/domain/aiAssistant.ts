@@ -450,6 +450,173 @@ export function isAiSuggestionUndoResult(value: unknown): value is AiSuggestionU
     && Array.isArray(candidate.compileWarnings);
 }
 
+export type AiStructuredParameterChange = {
+  changeId: string;
+  nodeId: string;
+  nodeType: string;
+  nodeLabel?: string | null;
+  parameter: string;
+  beforeValue?: unknown;
+  afterValue?: unknown;
+  changeType: string;
+  riskLevel: string;
+  safetyDomain: string;
+  reason: string;
+  affectedNodeIds: string[];
+};
+
+export type AiPlanImpactScope = {
+  affectedNodeIds: string[];
+  downstreamNodeIds: string[];
+  affectedDomains: string[];
+  affectedWorkflowId?: string | null;
+  affectedJobId?: string | null;
+  highestRiskLevel: string;
+  touchesProduction: boolean;
+  touchesCalibration: boolean;
+  touchesDataDeletion: boolean;
+  touchesJudgmentThresholds: boolean;
+  requiresApproval: boolean;
+  requiredCriticalActionId?: string | null;
+  requiredCapability?: string | null;
+  summary: string;
+};
+
+export type AiRegressionResult = {
+  status: string;
+  compilePassed: boolean;
+  compileErrors: string[];
+  compileWarnings: string[];
+  datasetId?: string | null;
+  validationRunId?: string | null;
+  totalSamples: number;
+  passedSamples: number;
+  accuracy?: number | null;
+  falseOkRate?: number | null;
+  falseNgRate?: number | null;
+  p99DurationMs?: number | null;
+  message: string;
+  executedAt: string;
+};
+
+export type AiModificationPlan = {
+  planId: string;
+  sourceKind: string;
+  sourceId?: string | null;
+  title: string;
+  summary: string;
+  status: string;
+  workflowId?: string | null;
+  jobId?: string | null;
+  datasetId?: string | null;
+  changes: AiStructuredParameterChange[];
+  impactScope: AiPlanImpactScope;
+  requiresApproval: boolean;
+  requiredCriticalActionId?: string | null;
+  approvalId?: string | null;
+  preExecutionVersionId?: string | null;
+  preExecutionRevision?: string | null;
+  postExecutionRevision?: string | null;
+  regressionResult?: AiRegressionResult | null;
+  auditTraceId?: string | null;
+  createdBy?: string | null;
+  createdAt: string;
+  executedBy?: string | null;
+  executedAt?: string | null;
+  rolledBackBy?: string | null;
+  rolledBackAt?: string | null;
+  error?: string | null;
+};
+
+export type AiInvestigationEvidence = {
+  category: string;
+  title: string;
+  detail: string;
+  severity: string;
+};
+
+export type AiInvestigationReport = {
+  investigationId: string;
+  question: string;
+  summary: string;
+  narrative: string;
+  evidences: AiInvestigationEvidence[];
+  toolCalls: AiToolCallRecord[];
+  recommendedNextSteps: string[];
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+  createdAt: string;
+};
+
+export type AiCaseMemoryEntry = {
+  caseId: string;
+  title: string;
+  symptomSummary: string;
+  nodeTypes: string[];
+  workflowId?: string | null;
+  planId?: string | null;
+  changes: AiStructuredParameterChange[];
+  regressionAccuracy?: number | null;
+  tags: string[];
+  resolutionSummary: string;
+  createdBy?: string | null;
+  createdAt: string;
+};
+
+export type AiCaseMatchResult = {
+  case: AiCaseMemoryEntry;
+  similarityScore: number;
+  matchedReasons: string[];
+};
+
+export type AiWorkflowRefactorResult = {
+  suggestionId: string;
+  candidateWorkflow: WorkflowPayload;
+  validation: {
+    passed: boolean;
+    errors: string[];
+    warnings: string[];
+    topologicalOrder: string[];
+  };
+  appliedOperations: string[];
+  providerId: string;
+  modelVersion: string;
+  aiUsed: boolean;
+  auditTraceId: string;
+};
+
+export type AiToolCallRecord = {
+  toolName: string;
+  argumentsSummary?: string | null;
+  status: string;
+  durationMs: number;
+  outputSummary?: string | null;
+};
+
+export type AiInvocationTrace = {
+  traceId: string;
+  purpose: string;
+  planId?: string | null;
+  suggestionId?: string | null;
+  actor?: string | null;
+  role?: string | null;
+  systemPrompt?: string | null;
+  userPrompt?: string | null;
+  providerId: string;
+  modelVersion: string;
+  isLocalProvider: boolean;
+  toolCalls: AiToolCallRecord[];
+  finalStatus: string;
+  finalResultSummary?: string | null;
+  approvalId?: string | null;
+  preExecutionVersionId?: string | null;
+  regressionStatus?: string | null;
+  createdAt: string;
+  completedAt?: string | null;
+};
+
 export function isCircleDiagnosticResponse(value: unknown): value is CircleDiagnosticResponse {
   if (!value || typeof value !== 'object') return false;
   const candidate = value as Partial<CircleDiagnosticResponse>;

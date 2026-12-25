@@ -42,58 +42,16 @@ internal sealed partial class InspectionRun
         }
         else
         {
-            using var mask = new Mat();
-            using var labels = new Mat();
-            Cv2.Threshold(gray, mask, p["threshold"] - 1, 255, ThresholdTypes.Binary);
-            components = Cv2.ConnectedComponents(mask, labels) - 1;
-            mask.CopyTo(beadMask);
-            Cv2.XImgProc.Thinning(mask, skeleton);
-            ends = branches = 0;
-            Point[] ring = [new(-1,-1), new(0,-1), new(1,-1), new(1,0), new(1,1), new(0,1), new(-1,1), new(-1,0)];
-            int cols = gray.Cols, rows = gray.Rows;
-            bool On(int x, int y) => (uint)x < cols && (uint)y < rows && skeleton.At<byte>(y, x) != 0;
-            for (int y = 0; y < rows; y++)
-            {
-                token.ThrowIfCancellationRequested();
-                for (int x = 0; x < cols; x++)
-                {
-                    if (!On(x, y)) continue;
-                    int runs = 0;
-                    var last = On(x - 1, y);
-                    foreach (var d in ring)
-                    {
-                        var current = On(x + d.X, y + d.Y);
-                        if (current && !last) runs++;
-                        last = current;
-                    }
-                    if (runs == 1) ends++;
-                    if (runs > 2) branches++;
-                }
-            }
+            (components, ends, branches) = InspectionNodeAlgorithms.BuildGlueBeadSkeletonAndTopology(
+                gray, p["threshold"], beadMask, skeleton, token);
         }
 
         // 路径长度：骨架像素数近似（4-连通步数）。
-        var skeletonPixels = Cv2.CountNonZero(skeleton);
+        var skeletonPixels = InspectionNodeAlgorithms.CountNonZero(skeleton);
         var pathLength = skeletonPixels;
 
         // 宽度统计：对每个骨架像素取局部 bead 宽度（距离变换 × 2）。
-        using var dist = new Mat();
-        Cv2.DistanceTransform(beadMask, dist, DistanceTypes.L2, DistanceTransformMasks.Precise);
-        double widthSum = 0, widthMin = double.MaxValue, widthMax = 0;
-        var widthCount = 0;
-        for (int y = 0; y < skeleton.Rows; y++)
-        for (int x = 0; x < skeleton.Cols; x++)
-        {
-            if (skeleton.At<byte>(y, x) == 0) continue;
-            var w = dist.At<float>(y, x) * 2;
-            if (w <= 0) continue;
-            widthSum += w;
-            if (w < widthMin) widthMin = w;
-            if (w > widthMax) widthMax = w;
-            widthCount++;
-        }
-        var widthMean = widthCount > 0 ? widthSum / widthCount : 0;
-        if (widthCount == 0) widthMin = 0;
+        var (widthMean, widthMin, widthMax) = InspectionNodeAlgorithms.MeasureGlueBeadWidth(beadMask, skeleton);
 
         // 端点位置
         var endpointList = new List<object>();
@@ -116,8 +74,7 @@ internal sealed partial class InspectionRun
         }
 
         // 多段胶路编号：连通域标签
-        using var labels2 = new Mat();
-        var segmentCount = Cv2.ConnectedComponents(beadMask, labels2) - 1;
+        var segmentCount = InspectionNodeAlgorithms.CountConnectedComponents(beadMask);
 
         // 参考路径：referencePathJson = [{x,y},...] 与实际骨架的覆盖比
         var referencePathJson = node.GetString("referencePathJson", "") ?? "";
@@ -454,41 +411,11 @@ internal sealed partial class InspectionRun
         return mask;
     }
 
-    private static Mat ToGray8(Mat mat)
-    {
-        var gray = new Mat();
-        try
-        {
-            if (mat.Channels() == 1)
-            {
-                if (mat.Depth() == MatType.CV_8U) mat.CopyTo(gray);
-                else mat.ConvertTo(gray, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
-            }
-            else if (mat.Channels() == 3)
-            {
-                using var bgr = mat.Depth() == MatType.CV_8U ? mat.Clone() : new Mat();
-                if (mat.Depth() != MatType.CV_8U) mat.ConvertTo(bgr, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
-                Cv2.CvtColor(bgr, gray, ColorConversionCodes.BGR2GRAY);
-            }
-            else if (mat.Channels() == 4)
-            {
-                using var bgra = mat.Depth() == MatType.CV_8U ? mat.Clone() : new Mat();
-                if (mat.Depth() != MatType.CV_8U) mat.ConvertTo(bgra, MatType.CV_8U, mat.Depth() == MatType.CV_16U ? 1.0 / 257.0 : 255.0);
-                Cv2.CvtColor(bgra, gray, ColorConversionCodes.BGRA2GRAY);
-            }
-            else
-            {
-                throw new InvalidOperationException("referenceImage must have 1, 3, or 4 channels.");
-            }
-            return gray;
-        }
-        catch { gray.Dispose(); throw; }
-    }
+    private static Mat ToGray8(Mat mat) => InspectionNodeAlgorithms.ToGray8(mat);
 
     private static Mat BuildScratchOverlay(Mat gray, IReadOnlyList<ScratchDetection.Measurement> accepted)
     {
-        var overlay = new Mat();
-        Cv2.CvtColor(gray, overlay, ColorConversionCodes.GRAY2BGR);
+        var overlay = InspectionNodeAlgorithms.GrayToBgr(gray);
         foreach (var item in accepted)
         {
             var color = item.Severity switch
@@ -514,7 +441,7 @@ internal sealed partial class InspectionRun
                 var arrowLength = Math.Min(15.0, Math.Max(5.0, item.Length * 0.25));
                 var arrowStart = new Point((int)Math.Round(center.X - tx * arrowLength / 2), (int)Math.Round(center.Y - ty * arrowLength / 2));
                 var arrowEnd = new Point((int)Math.Round(center.X + tx * arrowLength / 2), (int)Math.Round(center.Y + ty * arrowLength / 2));
-                Cv2.ArrowedLine(overlay, arrowStart, arrowEnd, color, 1, LineTypes.AntiAlias, 0, 0.25);
+                InspectionNodeAlgorithms.DrawArrowedLine(overlay, arrowStart, arrowEnd, color, 1, LineTypes.AntiAlias, 0, 0.25);
                 Cv2.PutText(overlay, $"{item.ScratchId}:{item.Severity[0]}",
                     new Point(Math.Max(0, (int)Math.Round(item.StartPoint.X) + 2), Math.Max(8, (int)Math.Round(item.StartPoint.Y) - 2)),
                     HersheyFonts.HersheySimplex, 0.35, color, 1, LineTypes.AntiAlias);

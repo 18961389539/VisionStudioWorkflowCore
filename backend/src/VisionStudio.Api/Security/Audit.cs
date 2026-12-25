@@ -70,7 +70,34 @@ public sealed partial class AuditEventStore
             NormalizeNullable(RequestCorrelation.Get(context)),
             NormalizeNullable(context.Connection.RemoteIpAddress?.ToString()));
 
-        await EnqueueAsync(entry, ct);
+        var extended = ResolveExtendedContext(context);
+        await EnqueueAsync(entry, extended, ct);
+    }
+
+    private static AuditExtendedContext ResolveExtendedContext(HttpContext context)
+    {
+        var deviceId = NormalizeDeviceValue(
+            context.Request.Headers["X-Device-Id"].FirstOrDefault()
+            ?? context.Request.Headers["X-Station-Id"].FirstOrDefault()
+            ?? context.Request.Headers["X-Client-Device"].FirstOrDefault(),
+            128);
+        var deviceName = NormalizeDeviceValue(
+            context.Request.Headers["X-Device-Name"].FirstOrDefault()
+            ?? context.Request.Headers.UserAgent.FirstOrDefault(),
+            200);
+        var serviceTokenId = NormalizeNullable(context.User.FindFirstValue(SecurityClaims.ServiceTokenId));
+        var apiVersion = NormalizeNullable(ApiVersionConstants.Get(context));
+        var idempotencyKey = NormalizeNullable(IdempotencyContext.Get(context)
+            ?? context.Request.Headers[IdempotencyContext.HeaderName].FirstOrDefault());
+
+        return new AuditExtendedContext(deviceId, deviceName, serviceTokenId, apiVersion, idempotencyKey);
+    }
+
+    private static string? NormalizeDeviceValue(string? value, int maxLen)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLen ? trimmed : trimmed[..maxLen];
     }
 
     public Task RecordSystemEventAsync(
@@ -115,7 +142,15 @@ public sealed partial class AuditEventStore
         foreach (var item in batch)
         {
             var entry = item.Entry with { Seq = nextSeq++ };
-            var hash = AuditChain.ComputeHash(previous, entry);
+            var ext = item.Extended;
+            var hash = AuditChain.ComputeHashV2(
+                previous,
+                entry,
+                ext?.DeviceId,
+                ext?.DeviceName,
+                ext?.ServiceTokenId,
+                ext?.ApiVersion,
+                ext?.IdempotencyKey);
             db.AuditEvents.Add(new AuditEventEntity
             {
                 Seq = entry.Seq,
@@ -132,6 +167,12 @@ public sealed partial class AuditEventStore
                 Target = entry.Target,
                 CorrelationId = entry.CorrelationId,
                 ClientIp = entry.ClientIp,
+                DeviceId = ext?.DeviceId,
+                DeviceName = ext?.DeviceName,
+                ServiceTokenId = ext?.ServiceTokenId,
+                ApiVersion = ext?.ApiVersion,
+                IdempotencyKey = ext?.IdempotencyKey,
+                HashVersion = 2,
                 PrevHash = previous,
                 Hash = hash
             });
@@ -191,10 +232,23 @@ public sealed partial class AuditEventStore
                     firstInvalidSeq = entry.Seq;
                     firstInvalidReason = "link-mismatch";
                 }
-                else if (!string.Equals(AuditChain.ComputeHash(storedPrev, entry), storedHash, StringComparison.OrdinalIgnoreCase))
+                else
                 {
-                    firstInvalidSeq = entry.Seq;
-                    firstInvalidReason = "hash-mismatch";
+                    var expectedHash = row.HashVersion == 2
+                        ? AuditChain.ComputeHashV2(
+                            storedPrev,
+                            entry,
+                            row.DeviceId,
+                            row.DeviceName,
+                            row.ServiceTokenId,
+                            row.ApiVersion,
+                            row.IdempotencyKey)
+                        : AuditChain.ComputeHash(storedPrev, entry);
+                    if (!string.Equals(expectedHash, storedHash, StringComparison.OrdinalIgnoreCase))
+                    {
+                        firstInvalidSeq = entry.Seq;
+                        firstInvalidReason = "hash-mismatch";
+                    }
                 }
             }
             previous = storedHash;
@@ -224,7 +278,8 @@ public sealed partial class AuditEventStore
             .ToListAsync(ct);
         return entities.Select(e => new AuditEventDto(
             e.Seq, e.At, e.UserId, e.Username, e.Role, e.Action, e.Resource,
-            e.Method, e.Path, e.StatusCode, e.Success, e.Target, e.CorrelationId, e.ClientIp)).ToList();
+            e.Method, e.Path, e.StatusCode, e.Success, e.Target, e.CorrelationId, e.ClientIp,
+            e.DeviceId, e.DeviceName, e.ServiceTokenId, e.ApiVersion, e.IdempotencyKey)).ToList();
     }
 
     private static string? NormalizeNullable(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;

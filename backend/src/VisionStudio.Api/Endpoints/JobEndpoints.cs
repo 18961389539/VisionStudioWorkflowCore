@@ -64,7 +64,8 @@ public static class JobEndpoints
         }).Produces<JobDescriptor>()
           .Produces<NodeMaturityGate.AcknowledgementRequired>(StatusCodes.Status409Conflict)
           .RequireProcessEdit("job.publish", "job")
-          .WithCriticalAction(CriticalActionCatalog.RecipePublish);
+          .WithCriticalAction(CriticalActionCatalog.RecipePublish)
+          .WithIdempotency();
 
         app.MapPost("/api/jobs/{id}/rollback/{version:int}", async (
             string id,
@@ -82,7 +83,8 @@ public static class JobEndpoints
             var manifest = await dependencies.CaptureAsync(snapshot.Workflow, ct);
             return Results.Ok(await jobs.PublishAsync(id, version, "Rollback", manifest, ct, expectedUpdatedAt));
         }).Produces<JobDescriptor>().RequireProcessEdit("job.rollback", "job")
-          .WithCriticalAction(CriticalActionCatalog.RecipePublish);
+          .WithCriticalAction(CriticalActionCatalog.RecipePublish)
+          .WithIdempotency();
 
         app.MapGet("/api/jobs/{id}/dependencies", async (string id, JobStore jobs, CancellationToken ct) =>
         {
@@ -158,11 +160,25 @@ public static class JobEndpoints
             ?? throw new ApiNotFoundException($"Version {version} does not exist for job '{id}'.");
         await ValidateWorkflowAsync(snapshot.Workflow, compiler, modules, ct);
 
-        // 发布门禁（2026-11-12）：含未成熟节点必须显式确认。此前成熟度只是 UI 徽标，
-        // 点"发布"没有任何阻力，发布之后这条信息也消失了（配方管理只显示"已发布"）。
+        // 发布门禁（2026-11-12，2026-12 升级）：
+        // 1. Experimental 未批准节点禁止直接发布到生产工程，除非管理员显式开启 AllowUnapprovedNodesInProduction。
+        // 2. Preview（及已开启管理员豁免的 Experimental）节点必须显式确认并写入审计。
         var findings = NodeMaturityGate.Scan(snapshot.Workflow);
         if (findings.Count > 0)
         {
+            var production = http.RequestServices.GetService<ProductionRuntimeService>();
+            var allowUnapproved = production is not null && (await production.GetConfigAsync(ct)).AllowUnapprovedNodesInProduction;
+
+            if (NodeMaturityGate.HasUnapprovedExperimental(findings) && !allowUnapproved)
+            {
+                return Results.Json(
+                    new NodeMaturityGate.AcknowledgementRequired(
+                        NodeMaturityGate.AcknowledgementRequired.AdminOverrideRequiredCode,
+                        $"该版本包含未批准的 Experimental 节点，生产工程禁止直接使用，除非管理员显式开启允许开关（AllowUnapprovedNodesInProduction）。",
+                        findings),
+                    statusCode: StatusCodes.Status409Conflict);
+            }
+
             if (acknowledgeMaturityNodes != true)
             {
                 return Results.Json(

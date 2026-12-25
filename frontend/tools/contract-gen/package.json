@@ -4,7 +4,7 @@
   "description": "Pinned OpenAPI → TypeScript generator environment (TypeScript 5.9 peer for openapi-typescript; the app itself uses TypeScript 7).",
   "type": "module",
   "scripts": {
-    "generate": "openapi-typescript ../../src/generated/openapi.json -o ../../src/generated/api-types.ts"
+    "generate": "node ./generate.mjs"
   },
   "devDependencies": {
     "openapi-typescript": "7.13.0",

@@ -29,7 +29,8 @@ public sealed class AiAssistantService(
     NaturalLanguageWorkflowBuilder workflowBuilder,
     VisionWorkflowCompiler compiler,
     WorkflowStore workflowStore,
-    ILogger<AiAssistantService> logger)
+    ILogger<AiAssistantService> logger,
+    IAiInvocationAuditor? auditor = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
 
@@ -88,6 +89,8 @@ public sealed class AiAssistantService(
             EvidenceJson: JsonSerializer.Serialize(analysis.Evidence, JsonOptions),
             Actor: actor);
         await suggestions.RecordAsync(record, cancellationToken).ConfigureAwait(false);
+        VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordAiOperation(
+            "diagnose-circle", narrative.Source, 0, success: true, detail: $"node={request.Input.NodeId};severity={analysis.Severity}");
         logger.LogInformation(
             "AI circle diagnosis recorded {SuggestionId} for node {NodeId}; provider {Provider}; severity {Severity}.",
             suggestionId, request.Input.NodeId, narrative.Source, analysis.Severity);
@@ -131,6 +134,8 @@ public sealed class AiAssistantService(
             EvidenceJson: JsonSerializer.Serialize(result, JsonOptions),
             Actor: actor);
         await suggestions.RecordAsync(record, cancellationToken).ConfigureAwait(false);
+        VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordAiOperation(
+            "diagnose-node", narrative.Source, 0, success: true, detail: $"node={request.Context.NodeId};type={request.Context.NodeType}");
         logger.LogInformation(
             "AI node diagnosis recorded {SuggestionId} for {NodeType} node {NodeId}; advisor {Advisor}; severity {Severity}.",
             suggestionId, request.Context.NodeType, request.Context.NodeId, result.AdvisorId, result.Severity);
@@ -182,9 +187,38 @@ public sealed class AiAssistantService(
             Actor: actor,
             History: null);
         await suggestions.RecordAsync(record, cancellationToken).ConfigureAwait(false);
+        if (auditor is not null)
+        {
+            await auditor.RecordAsync(new AiInvocationTrace(
+                TraceId: $"ai-trace-{Guid.NewGuid():N}"[..22],
+                Purpose: "workflow-draft",
+                PlanId: null,
+                SuggestionId: draft.DraftId,
+                Actor: actor,
+                Role: null,
+                SystemPrompt: "NaturalLanguageWorkflowBuilder",
+                UserPrompt: request.Requirement,
+                ProviderId: "local-template",
+                ModelVersion: "workflow-builder-v1",
+                IsLocalProvider: true,
+                ToolCalls:
+                [
+                    new AiToolCallRecord("NaturalLanguageWorkflowBuilder.Build", $"camera={request.CameraId}", "Success", 0, $"nodes={draft.Workflow.Nodes.Count}"),
+                    new AiToolCallRecord("VisionWorkflowCompiler.Compile", $"workflow={draft.WorkflowId}", validation.Status, 0)
+                ],
+                FinalStatus: "Planned",
+                FinalResultSummary: $"生成 {draft.Workflow.Nodes.Count} 个节点，编译校验：{validation.Status}。",
+                ApprovalId: null,
+                PreExecutionVersionId: null,
+                RegressionStatus: null,
+                CreatedAt: DateTimeOffset.UtcNow,
+                CompletedAt: DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
+        }
         logger.LogInformation(
             "AI workflow draft recorded {SuggestionId} ({WorkflowId}); compile status {Status}.",
             draft.DraftId, draft.WorkflowId, validation.Status);
+        VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordAiOperation(
+            "draft-workflow", "local-template", 0, success: validation.Status == "Passed", detail: $"workflow={draft.WorkflowId}");
         return draft;
     }
 

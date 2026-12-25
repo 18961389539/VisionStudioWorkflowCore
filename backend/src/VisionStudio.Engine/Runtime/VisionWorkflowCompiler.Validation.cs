@@ -136,6 +136,6 @@ public sealed partial class VisionWorkflowCompiler
     private static void ValidateNodeParameters(NodeDefinition node, NodeCatalogItem catalog, IReadOnlySet<string> connectedInputPorts)
     {
         // 统一委托给 NodeParameterValidator：类型/范围/选项 + 缺失必填参数 + 未声明参数诊断。
-        NodeParameterValidator.ThrowIfInvalid(node, catalog, connectedInputPorts);
+        global::VisionStudio.Engine.NodeParameterValidator.ThrowIfInvalid(node, catalog, connectedInputPorts);
     }
 }

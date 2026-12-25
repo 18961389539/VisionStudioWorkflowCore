@@ -177,7 +177,7 @@ public sealed class ContourExtractNode : IVisionNodeExecutor
                     isHole = (depth & 1) == 1;
                 }
                 if (mode is "holes" or "hole" && !isHole) continue;
-                if (Cv2.ContourArea(contours[i], false) < minArea) continue;
+                if (ContourNodeAlgorithms.ContourArea(contours[i], false) < minArea) continue;
                 candidates.Add((i, parent, isHole, contours[i]));
             }
 

@@ -10,6 +10,9 @@ public sealed record OperatorCallRequest(string? Message = null, string? Station
 /// <summary>新增一条工位交接班备注；写入人由服务端从登录身份取得。</summary>
 public sealed record HandoffNoteRequest(string? StationId = null, string? Note = null, string? Shift = null);
 
+/// <summary>管理员显式开启或关闭生产工程使用未批准节点的策略。</summary>
+public sealed record ProductionMaturityPolicyRequest(bool AllowUnapprovedNodesInProduction, string? StationId = null);
+
 public static class ProductionEndpoints
 {
     public static IEndpointRouteBuilder MapProductionEndpoints(this IEndpointRouteBuilder app)
@@ -44,22 +47,53 @@ public static class ProductionEndpoints
         {
             if (string.IsNullOrWhiteSpace(expectedRevision))
                 return Results.Problem(statusCode: StatusCodes.Status428PreconditionRequired, detail: "Read the production configuration and send its ETag in If-Match.");
+            var existing = await production.GetConfigAsync(ct);
+            if (request.AllowUnapprovedNodesInProduction != existing.AllowUnapprovedNodesInProduction
+                && !http.User.IsInRole(SecurityRoles.Administrator))
+            {
+                return Results.Forbid();
+            }
             var saved = await production.UpdateConfigAsync(request, ct, expectedRevision);
             http.Response.Headers.ETag = ProductionRuntimeConfigStore.RevisionOf(saved);
             return Results.Ok(saved);
         }).Produces<ProductionRuntimeConfig>().ProducesProblem(StatusCodes.Status428PreconditionRequired).ProducesProblem(StatusCodes.Status409Conflict)
             .RequireEngineer("production.config.update", "production");
 
-        app.MapPost("/api/production/start", async (ProductionStartRequest request, ProductionRuntimeService production, CancellationToken ct) =>
-            Results.Ok(await production.StartAsync(request.JobId, ct)))
-            .Produces<ProductionRuntimeStatus>().RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.start", "production");
+        app.MapPost("/api/production/maturity-policy", async (ProductionMaturityPolicyRequest request,
+            ProductionRuntimeService production, HttpContext http, CancellationToken ct) =>
+        {
+            var current = string.IsNullOrWhiteSpace(request.StationId)
+                ? await production.GetConfigAsync(ct)
+                : await production.GetConfigAsync(request.StationId, ct);
+            var etag = ProductionRuntimeConfigStore.RevisionOf(current);
+            var updated = current with { AllowUnapprovedNodesInProduction = request.AllowUnapprovedNodesInProduction };
+            var saved = string.IsNullOrWhiteSpace(request.StationId)
+                ? await production.UpdateConfigAsync(updated, ct, etag)
+                : await production.UpdateConfigAsync(request.StationId, updated, ct, etag);
+            AuditContext.SetTarget(http, $"{request.StationId ?? "default"}:allowUnapproved={saved.AllowUnapprovedNodesInProduction}");
+            return Results.Ok(saved);
+        }).Produces<ProductionRuntimeConfig>()
+            .RequireAdministrator("production.maturity-policy.update", "production");
 
-        app.MapPost("/api/production/stop", async (ProductionRuntimeService production, CancellationToken ct) =>
-            Results.Ok(await production.StopAsync(ct))).Produces<ProductionRuntimeStatus>()
-            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.stop", "production");
+        app.MapPost("/api/production/start", async (ProductionStartRequest request, HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
+            Results.Ok(await tasks.TrackAsync("production.start", http, request.JobId, () => production.StartAsync(request.JobId, ct), ct)))
+            .Produces<ProductionRuntimeStatus>()
+            .RequireAuthorization(SecurityPolicies.StationControl)
+            .WithAudit("production.start", "production")
+            .WithIdempotency();
+
+        app.MapPost("/api/production/stop", async (HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
+            Results.Ok(await tasks.TrackAsync("production.stop", http, null, () => production.StopAsync(ct), ct)))
+            .Produces<ProductionRuntimeStatus>()
+            .RequireAuthorization(SecurityPolicies.StationControl)
+            .WithAudit("production.stop", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/recover", async (ProductionRuntimeService production, CancellationToken ct) =>
-            Results.Ok(await production.RecoverAsync(ct))).Produces<ProductionRuntimeStatus>().RequireOperator("production.recover", "production");
+            Results.Ok(await production.RecoverAsync(ct)))
+            .Produces<ProductionRuntimeStatus>()
+            .RequireOperator("production.recover", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/ng-streak/reset", async (
             ResetNgStreakRequest? request, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
@@ -217,6 +251,12 @@ public static class ProductionEndpoints
         {
             if (string.IsNullOrWhiteSpace(expectedRevision))
                 return Results.Problem(statusCode: StatusCodes.Status428PreconditionRequired, detail: "Read the production configuration and send its ETag in If-Match.");
+            var existing = await production.GetConfigAsync(stationId, ct);
+            if (request.AllowUnapprovedNodesInProduction != existing.AllowUnapprovedNodesInProduction
+                && !http.User.IsInRole(SecurityRoles.Administrator))
+            {
+                return Results.Forbid();
+            }
             AuditContext.SetTarget(http, stationId);
             var saved = await production.UpdateConfigAsync(stationId, request, ct, expectedRevision);
             http.Response.Headers.ETag = ProductionRuntimeConfigStore.RevisionOf(saved);
@@ -224,25 +264,28 @@ public static class ProductionEndpoints
         }).Produces<ProductionRuntimeConfig>().ProducesProblem(StatusCodes.Status428PreconditionRequired).ProducesProblem(StatusCodes.Status409Conflict)
             .RequireEngineer("production.config.update", "production");
 
-        app.MapPost("/api/production/runtimes/{stationId}/start", async (string stationId, ProductionStartRequest request, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
+        app.MapPost("/api/production/runtimes/{stationId}/start", async (string stationId, ProductionStartRequest request, HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, stationId);
-            return Results.Ok(await production.StartAsync(stationId, request.JobId, ct));
+            return Results.Ok(await tasks.TrackAsync("production.start", http, $"{stationId}:{request.JobId}", () => production.StartAsync(stationId, request.JobId, ct), ct));
         })
             .Produces<ProductionStationRuntimeStatus>()
-            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.start", "production");
+            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.start", "production")
+            .WithIdempotency();
 
-        app.MapPost("/api/production/runtimes/{stationId}/stop", async (string stationId, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
+        app.MapPost("/api/production/runtimes/{stationId}/stop", async (string stationId, HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, stationId);
-            return Results.Ok(await production.StopAsync(stationId, ct));
+            return Results.Ok(await tasks.TrackAsync("production.stop", http, stationId, () => production.StopAsync(stationId, ct), ct));
         })
             .Produces<ProductionStationRuntimeStatus>()
-            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.stop", "production");
+            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.stop", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/runtimes/{stationId}/recover", async (string stationId, ProductionRuntimeService production, CancellationToken ct) =>
             Results.Ok(await production.RecoverAsync(stationId, ct)))
-            .Produces<ProductionStationRuntimeStatus>().RequireOperator("production.recover", "production");
+            .Produces<ProductionStationRuntimeStatus>().RequireOperator("production.recover", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/runtimes/{stationId}/ng-streak/reset", async (
             string stationId, ResetNgStreakRequest? request, HttpContext http, ProductionRuntimeService production, CancellationToken ct) =>
@@ -287,15 +330,17 @@ public static class ProductionEndpoints
         }).Produces(StatusCodes.Status204NoContent).ProducesProblem(StatusCodes.Status409Conflict)
             .RequireEngineer("production.config.update", "production");
 
-        app.MapPost("/api/production/runtimes/start-all", async (ProductionRuntimeService production, CancellationToken ct) =>
-            Results.Ok(await production.StartAllAsync(ct)))
+        app.MapPost("/api/production/runtimes/start-all", async (HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
+            Results.Ok(await tasks.TrackAsync("production.start-all", http, "all", () => production.StartAllAsync(ct), ct)))
             .Produces<IReadOnlyList<ProductionStationRuntimeStatus>>()
-            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.start", "production");
+            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.start", "production")
+            .WithIdempotency();
 
-        app.MapPost("/api/production/runtimes/stop-all", async (ProductionRuntimeService production, CancellationToken ct) =>
-            Results.Ok(await production.StopAllAsync(ct)))
+        app.MapPost("/api/production/runtimes/stop-all", async (HttpContext http, TaskStatusService tasks, ProductionRuntimeService production, CancellationToken ct) =>
+            Results.Ok(await tasks.TrackAsync("production.stop-all", http, "all", () => production.StopAllAsync(ct), ct)))
             .Produces<IReadOnlyList<ProductionStationRuntimeStatus>>()
-            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.stop", "production");
+            .RequireAuthorization(SecurityPolicies.StationControl).WithAudit("production.stop", "production")
+            .WithIdempotency();
 
         app.MapGet("/api/production/runtimes/{stationId}/device-actions/pending", (string stationId, ProductionRuntimeService production) =>
         {

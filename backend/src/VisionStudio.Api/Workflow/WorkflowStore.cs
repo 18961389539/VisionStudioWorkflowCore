@@ -276,9 +276,148 @@ public sealed class WorkflowStore
 
     public sealed record StoredWorkflowRead(string Id, WorkflowDefinition? Workflow, string? Revision, string? Error);
 
+    public sealed record WorkflowVersionSnapshot(
+        string VersionId,
+        string WorkflowId,
+        string RevisionSha256,
+        string Trigger,
+        string? PlanId,
+        string? CreatedBy,
+        DateTimeOffset CreatedAt,
+        WorkflowDefinition Workflow);
+
+    public sealed record WorkflowVersionSummary(
+        string VersionId,
+        string WorkflowId,
+        string RevisionSha256,
+        string Trigger,
+        string? PlanId,
+        string? CreatedBy,
+        DateTimeOffset CreatedAt);
+
     public sealed record SaveOutcome(string Revision)
     {
         // 旧资产提取响应仍包含此字段。
         public bool RevisionRecordDeferred => false;
+    }
+
+    /// <summary>
+    /// 执行前自动创建不可变工作流版本快照，保存在 _versions/{workflowId}/{versionId}.json。
+    /// 若存储中已有最新文档，优先以传入的 baselineWorkflow（或磁盘当前文档）生成快照并记录 SHA-256。
+    /// </summary>
+    public async Task<WorkflowVersionSnapshot> CreateVersionSnapshotAsync(
+        string id,
+        WorkflowDefinition? baselineWorkflow,
+        string trigger,
+        string? planId,
+        string? createdBy,
+        CancellationToken cancellationToken)
+    {
+        var safeId = ValidateId(id);
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var path = Path.Combine(_root, safeId + ".json");
+            WorkflowDefinition? source = null;
+            string revision;
+            if (File.Exists(path))
+            {
+                var diskBytes = await File.ReadAllBytesAsync(path, cancellationToken);
+                source = JsonSerializer.Deserialize<WorkflowDefinition>(diskBytes, _json);
+                revision = Convert.ToHexString(SHA256.HashData(diskBytes)).ToLowerInvariant();
+            }
+            else if (baselineWorkflow is not null)
+            {
+                source = baselineWorkflow with { Id = id, SchemaVersion = WorkflowDocumentSchema.CurrentVersion };
+                var payload = JsonSerializer.SerializeToUtf8Bytes(source, _json);
+                revision = Convert.ToHexString(SHA256.HashData(payload)).ToLowerInvariant();
+            }
+            else
+            {
+                throw new ApiNotFoundException($"工作流 '{safeId}' 不存在且未提供基线文档，无法创建版本快照。");
+            }
+
+            if (source is null)
+                throw new ApiConflictException($"工作流 '{safeId}' 文档内容损坏，无法创建版本快照。");
+
+            var versionDir = Path.Combine(_root, "_versions", safeId);
+            Directory.CreateDirectory(versionDir);
+            var now = DateTimeOffset.UtcNow;
+            var versionId = $"wfv-{now:yyyyMMddHHmmssfff}-{Guid.NewGuid():N}"[..32];
+            var snapshot = new WorkflowVersionSnapshot(
+                versionId,
+                safeId,
+                revision,
+                string.IsNullOrWhiteSpace(trigger) ? "manual" : trigger.Trim(),
+                string.IsNullOrWhiteSpace(planId) ? null : planId.Trim(),
+                string.IsNullOrWhiteSpace(createdBy) ? null : createdBy.Trim(),
+                now,
+                source);
+            var versionPath = Path.Combine(versionDir, versionId + ".json");
+            var tempPath = Path.Combine(versionDir, $".{versionId}.{Guid.NewGuid():N}.tmp");
+            try
+            {
+                var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot, _json);
+                await File.WriteAllBytesAsync(tempPath, bytes, cancellationToken);
+                File.Move(tempPath, versionPath, overwrite: true);
+            }
+            finally
+            {
+                try { if (File.Exists(tempPath)) File.Delete(tempPath); } catch { }
+            }
+            return snapshot;
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<IReadOnlyList<WorkflowVersionSummary>> ListVersionsAsync(string id, CancellationToken cancellationToken)
+    {
+        var safeId = ValidateId(id);
+        var versionDir = Path.Combine(_root, "_versions", safeId);
+        if (!Directory.Exists(versionDir)) return [];
+        await _gate.WaitAsync(cancellationToken);
+        try
+        {
+            var list = new List<WorkflowVersionSummary>();
+            foreach (var file in Directory.EnumerateFiles(versionDir, "wfv-*.json", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    await using var stream = File.OpenRead(file);
+                    var snapshot = await JsonSerializer.DeserializeAsync<WorkflowVersionSnapshot>(stream, _json, cancellationToken);
+                    if (snapshot is not null)
+                    {
+                        list.Add(new WorkflowVersionSummary(
+                            snapshot.VersionId,
+                            snapshot.WorkflowId,
+                            snapshot.RevisionSha256,
+                            snapshot.Trigger,
+                            snapshot.PlanId,
+                            snapshot.CreatedBy,
+                            snapshot.CreatedAt));
+                    }
+                }
+                catch (Exception ex) when (ex is JsonException or IOException) { }
+            }
+            return list.OrderByDescending(v => v.CreatedAt).ToArray();
+        }
+        finally { _gate.Release(); }
+    }
+
+    public async Task<WorkflowVersionSnapshot?> GetVersionAsync(string id, string versionId, CancellationToken cancellationToken)
+    {
+        var safeId = ValidateId(id);
+        var safeVersionId = ValidateId(versionId);
+        var versionPath = Path.Combine(_root, "_versions", safeId, safeVersionId + ".json");
+        if (!File.Exists(versionPath)) return null;
+        await using var stream = File.OpenRead(versionPath);
+        return await JsonSerializer.DeserializeAsync<WorkflowVersionSnapshot>(stream, _json, cancellationToken);
+    }
+
+    public async Task<SaveOutcome> RestoreVersionAsync(string id, string versionId, CancellationToken cancellationToken)
+    {
+        var snapshot = await GetVersionAsync(id, versionId, cancellationToken)
+            ?? throw new ApiNotFoundException($"工作流 '{id}' 的版本快照 '{versionId}' 不存在。");
+        return await SaveAsync(id, snapshot.Workflow, cancellationToken, expectedRevision: null);
     }
 }

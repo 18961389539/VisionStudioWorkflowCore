@@ -45,6 +45,10 @@ public static class CriticalActionCatalog
     public const string BackupRestore = "backup.restore";
     public const string ProductionRecipeSwitch = "production.recipe.switch";
     public const string SecurityConfig = "security.config";
+    public const string AiPlanExecuteProduction = "ai.plan.execute.production";
+    public const string AiPlanExecuteCalibration = "ai.plan.execute.calibration";
+    public const string AiPlanExecuteDelete = "ai.plan.execute.delete";
+    public const string AiPlanExecuteThresholds = "ai.plan.execute.thresholds";
 
     public static readonly IReadOnlyList<CriticalActionDefinition> All =
     [
@@ -75,6 +79,18 @@ public static class CriticalActionCatalog
         // 修改安全配置：账号/令牌/权限变更，二人审批（另一名管理员）。
         new(SecurityConfig, CriticalActionMode.Approve, SecurityCapabilities.Administration,
             "Modify security configuration: users, roles, tokens", "route:id"),
+        // AI 修改计划涉及生产运行/配方切换/发布：二人审批（工艺域能力者批准）。
+        new(AiPlanExecuteProduction, CriticalActionMode.Approve, SecurityCapabilities.ProcessEdit,
+            "Execute an AI modification plan affecting production run or recipes", "route:id"),
+        // AI 修改计划涉及标定：二人审批（视觉域能力者批准）。
+        new(AiPlanExecuteCalibration, CriticalActionMode.Approve, SecurityCapabilities.VisionEdit,
+            "Execute an AI modification plan affecting calibration", "route:id"),
+        // AI 修改计划涉及数据删除：二人审批（管理员域批准）。
+        new(AiPlanExecuteDelete, CriticalActionMode.Approve, SecurityCapabilities.Administration,
+            "Execute an AI modification plan involving data deletion", "route:id"),
+        // AI 修改计划涉及判定阈值：二人审批（工艺域能力者批准）。
+        new(AiPlanExecuteThresholds, CriticalActionMode.Approve, SecurityCapabilities.ProcessEdit,
+            "Execute an AI modification plan modifying judgment thresholds", "route:id"),
     ];
 
     private static readonly Dictionary<string, CriticalActionDefinition> Index =

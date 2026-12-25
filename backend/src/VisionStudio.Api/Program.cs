@@ -37,12 +37,41 @@ app.LogVisionStudioStartup();
 app.UseForwardedHeaders();
 // 安全响应头（CSP/HSTS/XFO 等）必须覆盖静态文件、API 与错误响应：放在压缩与静态文件之前。
 app.UseMiddleware<SecurityHeadersMiddleware>();
+// 统一关联 ID：尽早固定 X-Correlation-ID，确保所有响应与异常均携带同一标识。
+app.UseMiddleware<CorrelationMiddleware>();
 
 // 压缩必须早于静态文件与端点：越晚包住响应，能压到的正文越少。
 app.UseResponseCompression();
 // 异常处理只覆盖注册在它之后的中间件（2026-12-01）：此前位于 AuditMiddleware 之后，
 // 前面几层（CORS/审计/限流）抛出的异常会漏成裸 500——没有 problem+json、没有 correlation id。
 app.UseExceptionHandler();
+// 统一状态码错误结构：对 /api 路径下未写入正文的 4xx/5xx（如 bare Results.NotFound() / 401 / 403）补齐规范 ProblemDetails。
+app.UseStatusCodePages(async statusCodeContext =>
+{
+    var httpContext = statusCodeContext.HttpContext;
+    if (!httpContext.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase))
+        return;
+    if (httpContext.Response.HasStarted || httpContext.Response.ContentLength > 0)
+        return;
+
+    var problemDetailsService = httpContext.RequestServices.GetService<IProblemDetailsService>();
+    if (problemDetailsService is null)
+        return;
+
+    var status = httpContext.Response.StatusCode;
+    await problemDetailsService.TryWriteAsync(new ProblemDetailsContext
+    {
+        HttpContext = httpContext,
+        ProblemDetails = new Microsoft.AspNetCore.Mvc.ProblemDetails
+        {
+            Status = status,
+            Title = Microsoft.AspNetCore.WebUtilities.ReasonPhrases.GetReasonPhrase(status),
+            Instance = httpContext.Request.Path
+        }
+    });
+});
+// API 版本协商与兼容响应头（必须在 UseExceptionHandler 之后、AuditMiddleware 之前）。
+app.UseMiddleware<ApiVersionMiddleware>();
 // 静态资源：.webmanifest / .svg 要显式 MIME（默认表缺 .webmanifest，会按 octet-stream 发出，
 // 浏览器 DevTools 的 Manifest 面板因此报解析失败），映射表见 Hosting/StaticAssets.cs。
 app.UseDefaultFiles();

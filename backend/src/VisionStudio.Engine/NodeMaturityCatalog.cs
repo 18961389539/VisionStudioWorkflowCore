@@ -27,13 +27,149 @@ namespace VisionStudio.Engine;
 /// </summary>
 public static class NodeMaturityCatalog
 {
-    /// <summary>一条成熟度声明：级别 + 为什么（写给下一个维护者看，不进 API）。</summary>
-    public sealed record Declaration(NodeMaturity Maturity, string Reason);
+    /// <summary>一条成熟度声明：级别 + 为什么 + 可选的数据驱动基线与推荐范围元数据。</summary>
+    public sealed record Declaration(
+        NodeMaturity Maturity,
+        string Reason,
+        NodeMaturityMetadata? Metadata = null);
 
-    /// <summary>非 Stable 节点的声明表；未列出的节点一律 Stable。</summary>
+    /// <summary>非 Stable 节点的声明表（包含 Experimental、Preview 与 ProductionRecommended）；未列出的节点一律 Stable。</summary>
     public static IReadOnlyDictionary<string, Declaration> Declarations { get; } =
         new Dictionary<string, Declaration>(StringComparer.OrdinalIgnoreCase)
         {
+            // ---------------------------------------------------------- ProductionRecommended
+            // 判据：具备标准数据集（正常/边界/误检样本）、跨平台行为基线、性能与内存预算且无未关闭风险。
+
+            ["measure.caliper"] = new(NodeMaturity.ProductionRecommended,
+                "卡尺边缘定位已通过 caliper/v1 标准化数据集全量验收（位置误差 <= 0.35px，重复性 <= 0.05px，零漏检/零误检）。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线一维亚像素边缘与间距测量（金属/PCB/塑胶高对比边界）；不适用于无清晰梯度的透明反光表面。",
+                    DatasetId: "caliper/v1",
+                    ParameterRanges: [new("contrastThreshold", "5..80", "低对比场景建议 10..25"), new("sigma", "0.8..3.0", "噪声较大时适当增大"), new("polarity", "any|positive|negative")],
+                    AccuracyMetric: "positionError <= 0.35px, missRate = 0, falseDetectionRate = 0",
+                    StabilityMetric: "repeatability <= 0.05px",
+                    MaxRuntimeMs: 15,
+                    MaxMemoryDeltaMb: 8,
+                    DiagnosticHint: "若未检出边缘，检查 ROI 方向是否垂直于边缘、contrastThreshold 是否过高或 sigma 过小导致噪声干扰。",
+                    VersionChangelog: ["v1.0: 初始亚像素高斯一阶导边缘定位", "v1.1: 接入 caliper/v1 数据集固定基准与重复性回归"])),
+
+            ["measure.caliperWidth"] = new(NodeMaturity.ProductionRecommended,
+                "双边卡尺宽度测量已通过 caliper/v1 数据集验证，适合产线关键尺寸在线测量。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线槽宽、线宽、引脚间距等成对平行边缘测量；要求左右边缘均落在同一 ROI 扫描带内。",
+                    DatasetId: "caliper/v1",
+                    ParameterRanges: [new("contrastThreshold", "5..80"), new("sigma", "0.8..3.0")],
+                    AccuracyMetric: "positionError <= 0.35px, missRate = 0, falseDetectionRate = 0",
+                    StabilityMetric: "repeatability <= 0.05px",
+                    MaxRuntimeMs: 18,
+                    MaxMemoryDeltaMb: 8,
+                    DiagnosticHint: "若宽度波动偏大，核查边缘极性配对（polarity）及 ROI 投影长度（projectionLength）。",
+                    VersionChangelog: ["v1.0: 初始双边卡尺", "v1.1: 接入 caliper/v1 宽度精度与重复性回归"])),
+
+            ["feature.circle"] = new(NodeMaturity.ProductionRecommended,
+                "圆拟合已在 fitting/v1 数据集验证几何误差与离群点鲁棒性。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线孔径、圆盘、定位销圆心与半径精密拟合；建议配合 ROI 过滤背景杂点。",
+                    DatasetId: "fitting/v1",
+                    ParameterRanges: [new("ransacIterations", "50..1000"), new("inlierThreshold", "0.5..5.0")],
+                    AccuracyMetric: "geometryError <= 0.5px, fitFailureRate = 0",
+                    StabilityMetric: "outlierRatio <= 0.15",
+                    MaxRuntimeMs: 25,
+                    MaxMemoryDeltaMb: 12,
+                    DiagnosticHint: "拟合失败或半径偏差大时，检查输入轮廓是否包含非圆弧段或适当收紧 inlierThreshold。",
+                    VersionChangelog: ["v1.0: 最小二乘/RANSAC 圆拟合", "v1.1: 接入 fitting/v1 几何回归基线"])),
+
+            ["feature.line"] = new(NodeMaturity.ProductionRecommended,
+                "直线拟合已在 fitting/v1 数据集验证角度与截距精度，满足产线基准边提取。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线直边定位、基准线建立与角度测量；支持抗离群点稳健拟合。",
+                    DatasetId: "fitting/v1",
+                    ParameterRanges: [new("inlierThreshold", "0.5..5.0")],
+                    AccuracyMetric: "geometryError <= 0.5px, fitFailureRate = 0",
+                    StabilityMetric: "outlierRatio <= 0.15",
+                    MaxRuntimeMs: 20,
+                    MaxMemoryDeltaMb: 10,
+                    DiagnosticHint: "直线角度异常时，排查输入点集是否跨角点或存在多条平行干扰边。",
+                    VersionChangelog: ["v1.0: 稳健直线拟合", "v1.1: 接入 fitting/v1 回归基线"])),
+
+            ["match.shape"] = new(NodeMaturity.ProductionRecommended,
+                "形状模板匹配已通过产线主路径验证，支持旋转、缩放及遮挡鲁棒定位。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线工件精定位、引导抓取与多目标匹配；适合边缘轮廓清晰的目标。",
+                    DatasetId: "fitting/v1",
+                    ParameterRanges: [new("minScore", "0.4..0.95", "常规产线建议 0.65..0.8"), new("angleRange", "-180..180")],
+                    AccuracyMetric: "positionError <= 0.5px",
+                    StabilityMetric: "repeatability <= 0.1px",
+                    MaxRuntimeMs: 45,
+                    MaxMemoryDeltaMb: 24,
+                    DiagnosticHint: "匹配分数偏低时，检查模板对比度、金字塔层级及光照变化下的边缘极性。",
+                    VersionChangelog: ["v1.0: 多尺度金字塔形状匹配", "v1.1: 增加多目标与遮挡鲁棒性校验"])),
+
+            ["measure.blobs"] = new(NodeMaturity.ProductionRecommended,
+                "连通域分析为产线 P0 核心算子，具备完备的面积、周长、圆度等几何度量与行为基线。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线异物、颗粒、孔洞与区域面积/数量筛选；需配合二值化或区域分割使用。",
+                    DatasetId: "defect/v1",
+                    ParameterRanges: [new("minArea", "1..1000000"), new("maxArea", "1..10000000")],
+                    AccuracyMetric: "precision >= 0.95, recall >= 0.95",
+                    StabilityMetric: "deterministic = true",
+                    MaxRuntimeMs: 20,
+                    MaxMemoryDeltaMb: 16,
+                    DiagnosticHint: "结果数量过多或遗漏时，优先检查上游阈值分割掩码的连通性与 minArea/maxArea 过滤范围。",
+                    VersionChangelog: ["v1.0: 连通域几何统计", "v1.1: 统一像素预算与溢出保护"])),
+
+            ["image.threshold"] = new(NodeMaturity.ProductionRecommended,
+                "图像二值化为产线 P0 基础算子，覆盖固定/Otsu/自适应阈值且具备确定性行为基线。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线前景/背景分离预处理；光照不均场景建议选用自适应阈值模式。",
+                    DatasetId: "defect/v1",
+                    ParameterRanges: [new("threshold", "0..255"), new("blockSize", "3..101 (odd)")],
+                    AccuracyMetric: "deterministic pixel-exact",
+                    StabilityMetric: "deterministic = true",
+                    MaxRuntimeMs: 8,
+                    MaxMemoryDeltaMb: 8,
+                    DiagnosticHint: "分割过曝或欠分割时，确认输入图像位深（8-bit/16-bit）与极性方向。",
+                    VersionChangelog: ["v1.0: 多模式二值化", "v1.1: 统一 8-bit/16-bit 边界契约"])),
+
+            ["image.filter"] = new(NodeMaturity.ProductionRecommended,
+                "图像滤波为产线 P0 基础算子，支持高斯、中值与双边滤波，具备完整跨平台数值基线。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线图像降噪与边缘平滑预处理；脉冲噪声优先中值滤波，保边降噪优先双边滤波。",
+                    DatasetId: "defect/v1",
+                    ParameterRanges: [new("kernelSize", "3..31 (odd)")],
+                    AccuracyMetric: "deterministic pixel-exact",
+                    StabilityMetric: "deterministic = true",
+                    MaxRuntimeMs: 15,
+                    MaxMemoryDeltaMb: 12,
+                    DiagnosticHint: "若边缘模糊过度导致下游卡尺漏检，请减小 kernelSize 或改用双边滤波。",
+                    VersionChangelog: ["v1.0: 标准图像滤波算子"])),
+
+            ["image.morphology"] = new(NodeMaturity.ProductionRecommended,
+                "形态学处理为产线 P0 基础算子，支持腐蚀/膨胀/开/闭/顶帽/黑帽运算及确定性验证。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线掩码去噪、孔洞修补与缺陷增强（顶帽/黑帽）；核尺寸应小于目标最小特征。",
+                    DatasetId: "defect/v1",
+                    ParameterRanges: [new("kernelSize", "3..51 (odd)"), new("iterations", "1..20")],
+                    AccuracyMetric: "deterministic pixel-exact",
+                    StabilityMetric: "deterministic = true",
+                    MaxRuntimeMs: 15,
+                    MaxMemoryDeltaMb: 12,
+                    DiagnosticHint: "小缺陷被误消除时，检查开运算 kernelSize 是否大于缺陷最小宽度。",
+                    VersionChangelog: ["v1.0: 标准形态学运算"])),
+
+            ["calibration.detectBoard"] = new(NodeMaturity.ProductionRecommended,
+                "标定板角点/圆点检测已通过 calibration/v1 数据集验证重投影误差与尺度误差基线。",
+                new NodeMaturityMetadata(
+                    RecommendedScope: "产线九点标定、棋盘格/圆点阵畸变校正前序角点提取；要求标定板完整入镜且无严重运动模糊。",
+                    DatasetId: "calibration/v1",
+                    ParameterRanges: [new("rows", "3..30"), new("cols", "3..30"), new("squareSizeMm", "0.1..500")],
+                    AccuracyMetric: "reprojectionError <= 0.35px, scaleErrorRatio <= 0.01",
+                    StabilityMetric: "holdoutError <= 0.4px",
+                    MaxRuntimeMs: 60,
+                    MaxMemoryDeltaMb: 20,
+                    DiagnosticHint: "角点检测失败时，核对棋盘格内角点行列数（rows/cols）与实际标定板是否一致，并检查反光过曝区域。",
+                    VersionChangelog: ["v1.0: 棋盘格与圆点标定板检测", "v1.1: 接入 calibration/v1 跨平台重投影回归"])),
+
             ["feature.centerline"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["contour.merge"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
             ["image.inpaint"] = new(NodeMaturity.Experimental, "需要用现场样本验证原生及跨平台算法的精度和参数范围。"),
@@ -122,5 +258,15 @@ public static class NodeMaturityCatalog
 
     /// <summary>把声明覆盖到目录条目上（Stable 保持默认值，不写入 JSON）。</summary>
     public static NodeCatalogItem Apply(NodeCatalogItem item)
-        => Find(item.Type) is { } declaration ? item with { Maturity = declaration.Maturity } : item;
+    {
+        if (Find(item.Type) is not { } declaration)
+            return item;
+
+        var metadata = declaration.Metadata ?? new NodeMaturityMetadata(RecommendedScope: declaration.Reason);
+        return item with
+        {
+            Maturity = declaration.Maturity,
+            MaturityMetadata = metadata
+        };
+    }
 }

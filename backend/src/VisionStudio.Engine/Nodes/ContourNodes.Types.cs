@@ -124,11 +124,11 @@ internal static class ContourNodesHelper
         CancellationToken cancellationToken = default)
     {
         var sampled = refinedPoints ?? Subsample(points, maxPoints);
-        var area = Cv2.ContourArea(points, false);
-        var perimeter = Cv2.ArcLength(points, true);
+        var area = ContourNodeAlgorithms.ContourArea(points, false);
+        var perimeter = ContourNodeAlgorithms.ArcLength(points, true);
         var circularity = perimeter > 1e-9 ? Math.Min(1.0, 4 * Math.PI * area / (perimeter * perimeter)) : 0;
-        Cv2.MinEnclosingCircle(points, out var center, out var radius);
-        var rect = Cv2.BoundingRect(points);
+        ContourNodeAlgorithms.MinEnclosingCircle(points, out var center, out var radius);
+        var rect = ContourNodeAlgorithms.BoundingRect(points);
         var raw = new VisionContour(
             index,
             sampled,
@@ -205,7 +205,7 @@ internal static class ContourNodesHelper
             if (VisionAlgorithmRuntime.SupportsJLVision)
                 FindContoursLegacy(analysis, retrieval, approxMode, out contours, out hierarchy);
             else
-                Cv2.FindContours(analysis, out contours, out hierarchy, retrieval, approxMode);
+                ContourNodeAlgorithms.FindContours(analysis, out contours, out hierarchy, retrieval, approxMode);
             return;
         }
 
@@ -243,7 +243,7 @@ internal static class ContourNodesHelper
             if (VisionAlgorithmRuntime.SupportsJLVision)
                 FindContoursLegacy(compMask, retrieval, approxMode, out compContours, out compHierarchy);
             else
-                Cv2.FindContours(compMask, out compContours, out compHierarchy, retrieval, approxMode);
+                ContourNodeAlgorithms.FindContours(compMask, out compContours, out compHierarchy, retrieval, approxMode);
             var baseOffset = allContours.Count;
             for (var i = 0; i < compContours.Length; i++)
             {

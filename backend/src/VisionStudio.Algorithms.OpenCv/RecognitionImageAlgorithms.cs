@@ -48,4 +48,24 @@ internal static class RecognitionImageAlgorithms
             throw;
         }
     }
+
+    public static void BitwiseNot(Mat source, Mat destination) => Cv2.BitwiseNot(source, destination);
+
+    public static void ThresholdOtsu(Mat source, Mat destination)
+        => Cv2.Threshold(source, destination, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu);
+
+    public static void AdaptiveThreshold(
+        Mat source,
+        Mat destination,
+        double maxValue,
+        AdaptiveThresholdTypes adaptiveMethod,
+        ThresholdTypes thresholdType,
+        int blockSize,
+        double c)
+        => Cv2.AdaptiveThreshold(source, destination, maxValue, adaptiveMethod, thresholdType, blockSize, c);
+
+    public static int CountNonZero(Mat source) => Cv2.CountNonZero(source);
+
+    public static void ResizeCubic(Mat source, Mat destination, Size dsize)
+        => Cv2.Resize(source, destination, dsize, 0, 0, InterpolationFlags.Cubic);
 }

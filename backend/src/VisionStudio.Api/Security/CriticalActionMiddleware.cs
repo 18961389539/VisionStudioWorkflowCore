@@ -264,14 +264,28 @@ public sealed class CriticalActionMiddleware(
     private static Task WriteProblemAsync(HttpContext context, int statusCode, string type, string detail,
         CriticalActionApprovalRequired? payload = null)
     {
+        var correlationId = VisionStudio.Api.Infrastructure.RequestCorrelation.Get(context);
+        var code = type switch
+        {
+            "critical-action-confirmation-required" => VisionStudio.Api.Infrastructure.ApiErrorCodes.CriticalActionConfirmRequired,
+            "critical-action-approval-required" => VisionStudio.Api.Infrastructure.ApiErrorCodes.CriticalActionApprovalRequired,
+            "critical-action-human-only" or "critical-action-approval-denied" => VisionStudio.Api.Infrastructure.ApiErrorCodes.CriticalActionDenied,
+            _ => VisionStudio.Api.Infrastructure.ApiErrorCodes.FromStatusCode(statusCode)
+        };
         context.Response.StatusCode = statusCode;
         context.Response.ContentType = "application/problem+json";
+        context.Response.Headers[VisionStudio.Api.Infrastructure.RequestCorrelation.HeaderName] = correlationId;
         return context.Response.WriteAsJsonAsync(new
         {
             type,
             title = "Critical action gate",
             status = statusCode,
             detail,
+            instance = context.Request.Path.Value,
+            code,
+            correlationId,
+            retryable = false,
+            timestamp = DateTimeOffset.UtcNow,
             criticalAction = payload,
         });
     }

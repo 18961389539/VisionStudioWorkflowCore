@@ -1,7 +1,8 @@
 /**
  * 编译期契约对账：后端 OpenAPI 生成的类型必须能喂给前端手写类型。
+ * 来源：frontend/src/generated/api-types.ts（由 openapi.json 生成）与 frontend/src/domain/types.ts。
  * 只关心**响应方向**（后端 DTO → 前端消费类型），所以断言 Backend extends Frontend。
- * 后端删字段/改类型时这里报错，提醒同步 src/types.ts 或后端 Produces<T>。
+ * 后端删字段/改类型时这里报错，提醒同步 src/domain/types.ts 或后端 Produces<T>（同步命令：pwsh scripts/sync-api-contracts.ps1）。
  * 该文件没有运行时导出，仅参与 `tsc -b` 类型检查。
  */
 import type { components } from './api-types';

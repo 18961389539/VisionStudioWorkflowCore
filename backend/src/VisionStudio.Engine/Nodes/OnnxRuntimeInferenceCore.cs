@@ -161,67 +161,15 @@ internal static class OnnxInferenceHelpers
         if (!double.IsFinite(scale) || means.Any(x => !double.IsFinite(x))) throw new InvalidOperationException("ONNX normalization scale and mean values must be finite.");
         if (!double.IsFinite(pad) || pad < 0 || pad > 255)
             throw DetectionReasons.Error(DetectionReasons.InvalidParameters, "ONNX padValue must be a finite number within [0,255].");
-        using var bgr = new Mat();
-        if (source.Channels() == 3) source.CopyTo(bgr);
-        else Cv2.CvtColor(source, bgr, source.Channels() switch
-        {
-            1 => ColorConversionCodes.GRAY2BGR,
-            4 => ColorConversionCodes.BGRA2BGR,
-            _ => throw DetectionReasons.Error(DetectionReasons.InvalidImage, "ONNX inference supports 1, 3, or 4 channel images.")
-        });
-        using var resized = new Mat();
+        if (source.Channels() is not (1 or 3 or 4))
+            throw DetectionReasons.Error(DetectionReasons.InvalidImage, "ONNX inference supports 1, 3, or 4 channel images.");
+        var useCrop = node.GetBool("crop", false);
         var useLetterbox = letterbox ?? node.GetBool("letterbox", false);
-        if (node.GetBool("crop", false))
-        {
-            if (useLetterbox)
-                throw new InvalidOperationException("ONNX preprocessing cannot enable crop and letterbox together.");
-            var factor = Math.Max((double)width / bgr.Width, (double)height / bgr.Height);
-            using var scaled = new Mat();
-            Cv2.Resize(bgr, scaled, new Size(Math.Max(width, (int)Math.Round(bgr.Width * factor)), Math.Max(height, (int)Math.Round(bgr.Height * factor))));
-            using var cropped = new Mat(scaled, new Rect((scaled.Width - width) / 2, (scaled.Height - height) / 2, width, height));
-            cropped.CopyTo(resized);
-        }
-        else if (useLetterbox)
-        {
-            // Ultralytics-style letterbox: preserve aspect, pad with the configured fill value (default 114 gray), centered.
-            var factor = Math.Min((double)width / bgr.Width, (double)height / bgr.Height);
-            var newW = Math.Max(1, (int)Math.Round(bgr.Width * factor));
-            var newH = Math.Max(1, (int)Math.Round(bgr.Height * factor));
-            using var scaled = new Mat();
-            Cv2.Resize(bgr, scaled, new Size(newW, newH));
-            resized.Create(height, width, MatType.CV_8UC3);
-            resized.SetTo(new Scalar(pad, pad, pad));
-            var padX = (width - newW) / 2;
-            var padY = (height - newH) / 2;
-            using var roi = new Mat(resized, new Rect(padX, padY, newW, newH));
-            scaled.CopyTo(roi);
-        }
-        else Cv2.Resize(bgr, resized, new Size(width, height));
-        var pixels = checked(width * height);
+        if (useCrop && useLetterbox)
+            throw new InvalidOperationException("ONNX preprocessing cannot enable crop and letterbox together.");
         var swap = swapRB ?? node.GetBool("swapRB", false);
-        // Split once and normalize each plane natively; per-pixel At<Vec3b> costs one managed/native
-        // transition per pixel (~1.2M at 640x640) for the same arithmetic.
-        Cv2.Split(resized, out var planes);
-        try
-        {
-            for (var channel = 0; channel < 3; channel++)
-            {
-                var plane = planes[swap ? 2 - channel : channel];
-                using var normalized = new Mat();
-                plane.ConvertTo(normalized, MatType.CV_32FC1, scale, -means[channel] * scale);
-                normalized.GetArray(out float[] channelValues);
-                for (var index = 0; index < pixels; index++)
-                {
-                    var value = channelValues[index];
-                    if (!float.IsFinite(value)) throw new InvalidOperationException("ONNX normalized input contains a non-finite value.");
-                    values[channelsLast ? offset + index * 3 + channel : offset + channel * pixels + index] = value;
-                }
-            }
-        }
-        finally
-        {
-            foreach (var plane in planes) plane.Dispose();
-        }
+        InferenceImageAlgorithms.NormalizeBgrTensorInto(
+            values, offset, source, width, height, scale, means, pad, useCrop, useLetterbox, swap, channelsLast);
     }
 
     public static OnnxOutputTensor Forward(OnnxModelSession net, string outputName, string modelPath, CancellationToken cancellationToken = default)

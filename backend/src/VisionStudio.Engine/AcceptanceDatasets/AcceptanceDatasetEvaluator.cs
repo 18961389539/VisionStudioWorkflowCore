@@ -55,7 +55,11 @@ public static class AcceptanceDatasetEvaluator
         var metrics = ComputeCategoryMetrics(category, dataset.Expected.Samples, samples, peakDeltaMb);
         var failures = new List<string>();
         foreach (var s in samples.Where(x => !x.Passed))
-            failures.Add($"Sample '{s.SampleId}' ({s.Condition}): {s.FailureReason}");
+        {
+            var hint = NodeMaturityCatalog.Find(s.NodeType)?.Metadata?.DiagnosticHint;
+            var hintSuffix = string.IsNullOrWhiteSpace(hint) ? string.Empty : $" | DiagnosticHint: {hint}";
+            failures.Add($"Sample '{s.SampleId}' ({s.Condition}, node={s.NodeType}): {s.FailureReason}{hintSuffix}");
+        }
 
         ValidateBudgetsAndThresholds(dataset, metrics, p50, p95, maxMs, peakDeltaMb, failures);
 
@@ -75,6 +79,57 @@ public static class AcceptanceDatasetEvaluator
             Metrics: metrics,
             FailureReasons: failures,
             Samples: samples);
+    }
+
+    /// <summary>
+    /// 校验指定节点是否满足晋级到 Stable / ProductionRecommended 的数据与基线要求：
+    /// 必须关联标准数据集，且数据集包含正常（good）、边界（boundary）、误检/缺陷（defect 或 false_positive）样本、
+    /// 运行时间/内存上限以及 Windows/Linux 基线。
+    /// </summary>
+    public static IReadOnlyList<string> ValidatePromotionReadiness(
+        string nodeType,
+        IReadOnlyList<LoadedAcceptanceDataset> datasets)
+    {
+        var errors = new List<string>();
+        var declaration = NodeMaturityCatalog.Find(nodeType);
+        if (declaration?.Metadata is not { } meta)
+        {
+            errors.Add($"Node '{nodeType}' is missing MaturityMetadata.");
+            return errors;
+        }
+
+        if (string.IsNullOrWhiteSpace(meta.RecommendedScope))
+            errors.Add($"Node '{nodeType}' is missing RecommendedScope.");
+        if (string.IsNullOrWhiteSpace(meta.DatasetId))
+        {
+            errors.Add($"Node '{nodeType}' is missing DatasetId.");
+            return errors;
+        }
+
+        var dataset = datasets.FirstOrDefault(d =>
+            string.Equals($"{d.Metadata.Category}/{d.Metadata.Version}", meta.DatasetId, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(d.Metadata.DatasetId, meta.DatasetId, StringComparison.OrdinalIgnoreCase));
+        if (dataset is null)
+        {
+            errors.Add($"Node '{nodeType}' references missing dataset '{meta.DatasetId}'.");
+            return errors;
+        }
+
+        var conditions = dataset.Expected.Samples.Select(s => s.Condition).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (!conditions.Contains("good"))
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' is missing 'good' (normal) samples.");
+        if (!conditions.Contains("boundary"))
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' is missing 'boundary' samples.");
+        if (!conditions.Contains("defect") && !conditions.Contains("false_positive"))
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' is missing 'defect' or 'false_positive' samples.");
+        if (dataset.Expected.RuntimeRangeMs.MaxP95Ms <= 0)
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' must declare MaxP95Ms > 0.");
+        if (dataset.Expected.MemoryLimitMb.MaxDeltaMb <= 0)
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' must declare MaxDeltaMb > 0.");
+        if (dataset.Expected.WindowsResult.ValueKind != JsonValueKind.Object || dataset.Expected.LinuxResult.ValueKind != JsonValueKind.Object)
+            errors.Add($"Dataset '{meta.DatasetId}' for '{nodeType}' must declare WindowsResult and LinuxResult baselines.");
+
+        return errors;
     }
 
     private static async Task<AcceptanceSampleResult> EvaluateSampleAsync(

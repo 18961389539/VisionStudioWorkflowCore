@@ -106,7 +106,7 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
     executor_types = sorted(executor_type_names)
 
     executor_registry = ctx.read_safe("backend/src/VisionStudio.Api/Hosting/BuiltInNodeExecutors.cs")
-    host_registration = ctx.read_safe("backend/src/VisionStudio.Api/Hosting/VisionStudioServiceRegistration.cs")
+    host_registration = ctx.read_family("backend/src/VisionStudio.Api/Hosting/*.cs")
     if "AddBuiltInNodeExecutors()" not in host_registration:
         ctx.fail("Built-in executors are never registered: services.AddBuiltInNodeExecutors() is missing")
     if "typeof(IVisionNodeExecutor).IsAssignableFrom" not in executor_registry:
@@ -424,19 +424,14 @@ def audit_executor_and_catalog_contracts(ctx: AuditContext) -> dict:
 
 
 def audit_opencv_node_calls(ctx: AuditContext) -> None:
-    # 判定标准（2026-11-25）：扫描"节点执行器"，而不是"Nodes 目录下的每个文件"。
-    # 起因：契约/图像/算法拆出引擎程序集后，算法实现细节与节点执行器被先后放进同一目录，
-    # 按目录判定会让门禁覆盖范围随文件移动而改变——要么漏检（历史盲区），要么把既有实现
-    # 突击登记进 baseline（等于追认）。按"文件里是否存在 IVisionNodeExecutor 实现"判定，
-    # 让门禁与语义一致，并对子目录（Nodes/Matching 等）递归生效。
+    # 判定标准（2026-12-25）：扫描 Nodes/ 目录下所有 .cs 文件（含节点执行器与节点辅助/分部类），
+    # 确保除 ALLOWED_CV_NODE_CALLS（IO 与预览叠加层绘制原语）外，节点层不再直接调用 Cv2.* 算法。
     node_root = ctx.root / "backend/src/VisionStudio.Engine/Nodes"
     total_direct_calls = 0
     for source in sorted(node_root.rglob("*.cs")):
         body = source.read_text(encoding="utf-8-sig")
         scan_body = re.sub(r"/\*.*?\*/", "", body, flags=re.S)
         scan_body = re.sub(r"//[^\n]*", "", scan_body)
-        if not re.search(r"\bIVisionNodeExecutor\b|\bVisionToolBase\b", scan_body):
-            continue
         for match in re.finditer(r"\bCv2\.(\w+)", scan_body):
             call = match.group(1)
             total_direct_calls += 1

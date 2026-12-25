@@ -111,6 +111,11 @@ public sealed record ProductionRuntimeConfig(
 
     /// <summary>旧配置升级时未显式指定恢复策略，提示工程师确认。</summary>
     public bool RequiresRecoveryPolicyConfirmation { get; init; } = false;
+
+    /// <summary>
+    /// 是否允许生产工程使用未批准的 Experimental 节点（默认 false，仅管理员可显式开启）。
+    /// </summary>
+    public bool AllowUnapprovedNodesInProduction { get; init; } = false;
 }
 
 public sealed record ProductionRuntimeStatus(

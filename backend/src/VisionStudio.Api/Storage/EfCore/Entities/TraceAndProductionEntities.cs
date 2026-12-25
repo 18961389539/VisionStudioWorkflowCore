@@ -39,6 +39,11 @@ public sealed class RunTraceEntity
     public string? ReviewedBy { get; set; }
     public string? ReviewNote { get; set; }
     public string ReviewHistoryJson { get; set; } = "[]";
+    public string? StationId { get; set; }
+    public string? ProductCode { get; set; }
+    public string StorageTier { get; set; } = "Hot";
+    public DateTimeOffset? ArchivedAt { get; set; }
+    public string? ArchiveLocation { get; set; }
 }
 
 public sealed class RunNodeObservationEntity

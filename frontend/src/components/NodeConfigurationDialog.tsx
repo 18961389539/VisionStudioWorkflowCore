@@ -362,7 +362,7 @@ export default function NodeConfigurationDialog(props: Props) {
         {props.onRequestRename && <Button type="text" size="small" aria-label={text('重命名节点', 'Rename node')} title={text('重命名节点（F2）', 'Rename node (F2)')}
           onClick={() => props.onRequestRename?.(node.id)}>✎</Button>}
         {catalogMaturity !== 'stable' && <span className={`maturity-badge maturity-${catalogMaturity}`}
-          data-maturity={catalogMaturity} title={maturityTitle(catalogMaturity, lang)}>{maturityLabel(catalogMaturity, lang)}</span>}
+          data-maturity={catalogMaturity} title={maturityTitle(catalogMaturity, lang, catalogItem)}>{maturityLabel(catalogMaturity, lang)}</span>}
         {isMultiOperatorEntry(catalogItem.type) && <span className="maturity-badge entry-advanced"
           title={text('万能算子入口：下拉里标注"推荐 X"的算子与标准节点 X 重复。单步操作请优先用标准节点（自带 ROI、像素预算与质量诊断）；本节点用于需要原生算子全集的场景。',
             'Multi-operator entry: options marked "prefer X" duplicate standard node X. Prefer the standard node for single-step workflows (ROI, pixel budgets, quality diagnostics); use this node when you need the full native operator catalogue.')}>{text('高级', 'Advanced')}</span>}

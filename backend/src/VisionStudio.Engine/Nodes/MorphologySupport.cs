@@ -83,7 +83,7 @@ internal static class MorphologySupport
         if (mask is null)
             return (full, full, new Rect(0, 0, output.Width, output.Height), false);
 
-        var maskCount = (long)Cv2.CountNonZero(mask);
+        var maskCount = OpenCvNodeAlgorithms.CountNonZero(mask);
         var bounds = maskCount > 0 ? VisionRoiOpenCvExtensions.BoundsOf(mask) : new Rect(0, 0, 0, 0);
         if (maskCount == 0)
             return (full, new MorphologyIntensityStats(0, 0, 0, 0, 0, 0, 0), bounds, true);

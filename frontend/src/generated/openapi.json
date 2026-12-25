@@ -6,7 +6,7 @@
   },
   "servers": [
     {
-      "url": "http://127.0.0.1:49401/"
+      "url": "http://127.0.0.1/"
     }
   ],
   "paths": {
@@ -35422,6 +35422,7 @@
           "replayable",
           "blockReason",
           "hasReplayInput",
+          "hasReplayFrameSet",
           "replaySourceNodeId",
           "orderedNodeIds",
           "executionModel"
@@ -35447,6 +35448,9 @@
             ]
           },
           "hasReplayInput": {
+            "type": "boolean"
+          },
+          "hasReplayFrameSet": {
             "type": "boolean"
           },
           "replaySourceNodeId": {
@@ -44736,6 +44740,124 @@
           }
         }
       },
+      "ReplayFrameSetArtifact": {
+        "required": [
+          "sourceNodeId",
+          "groupId",
+          "timestampBasis",
+          "triggerSkewUs",
+          "withinTolerance",
+          "cameraOrder",
+          "frames"
+        ],
+        "type": "object",
+        "properties": {
+          "sourceNodeId": {
+            "type": "string"
+          },
+          "groupId": {
+            "type": "string"
+          },
+          "timestampBasis": {
+            "type": "string"
+          },
+          "triggerSkewUs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)(?:\\.\\d+)?(?:[eE][+-]?\\d+)?$",
+            "type": [
+              "number",
+              "string"
+            ],
+            "format": "double"
+          },
+          "withinTolerance": {
+            "type": "boolean"
+          },
+          "cameraOrder": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "frames": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ReplayFrameSetFrameArtifact"
+            }
+          }
+        }
+      },
+      "ReplayFrameSetFrameArtifact": {
+        "required": [
+          "png",
+          "cameraId",
+          "sequence",
+          "hostTimestamp",
+          "deviceTimestampNs",
+          "triggerId",
+          "pixelFormat",
+          "width",
+          "height"
+        ],
+        "type": "object",
+        "properties": {
+          "png": {
+            "type": "string",
+            "format": "byte"
+          },
+          "cameraId": {
+            "type": "string"
+          },
+          "sequence": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "hostTimestamp": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "deviceTimestampNs": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "triggerId": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "null",
+              "integer",
+              "string"
+            ],
+            "format": "int64"
+          },
+          "pixelFormat": {
+            "type": "string"
+          },
+          "width": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          },
+          "height": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32"
+          }
+        }
+      },
       "ReplayInputArtifact": {
         "required": [
           "png",
@@ -47225,7 +47347,8 @@
           "replaySourceNodeId",
           "error",
           "note",
-          "nodeReports"
+          "nodeReports",
+          "hasReplayFrameSet"
         ],
         "type": "object",
         "properties": {
@@ -47314,15 +47437,6 @@
               "string"
             ]
           },
-          "hasReplayFrameSet": {
-            "type": "boolean"
-          },
-          "replayFrameSetSourceNodeId": {
-            "type": [
-              "null",
-              "string"
-            ]
-          },
           "error": {
             "type": [
               "null",
@@ -47386,6 +47500,16 @@
             "items": {
               "$ref": "#/components/schemas/TraceReviewEntry"
             }
+          },
+          "hasReplayFrameSet": {
+            "type": "boolean",
+            "default": false
+          },
+          "replayFrameSetSourceNodeId": {
+            "type": [
+              "null",
+              "string"
+            ]
           }
         }
       },
@@ -52327,7 +52451,8 @@
           "artifactBytes",
           "retention",
           "snapshotSkippedPreviews",
-          "snapshotSkippedReplays"
+          "snapshotSkippedReplays",
+          "replayFrameSetCount"
         ],
         "type": "object",
         "properties": {
@@ -52413,6 +52538,15 @@
               "string"
             ],
             "format": "int64",
+            "default": 0
+          },
+          "replayFrameSetCount": {
+            "pattern": "^-?(?:0|[1-9]\\d*)$",
+            "type": [
+              "integer",
+              "string"
+            ],
+            "format": "int32",
             "default": 0
           }
         }
@@ -55910,6 +56044,16 @@
               },
               {
                 "$ref": "#/components/schemas/ReplayInputArtifact"
+              }
+            ]
+          },
+          "replayFrameSet": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ReplayFrameSetArtifact"
               }
             ]
           },

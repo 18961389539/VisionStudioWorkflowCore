@@ -191,8 +191,8 @@ var width = node.GetInt("width", 1280);
             X: lineStart.X, Y: lineStart.Y, X2: lineEnd.X, Y2: lineEnd.Y, Stroke: "#9254de", StrokeWidth: 1.5));
 
         var synthMat = image.Mat;
-        Cv2.MinMaxLoc(synthMat, out double synthMin, out double synthMax);
-        var synthMean = Cv2.Mean(synthMat).Val0;
+        OpenCvNodeAlgorithms.MinMaxLoc(synthMat, out double synthMin, out double synthMax);
+        var synthMean = OpenCvNodeAlgorithms.MeanVal0(synthMat);
         var synthDiag = CoordinateValidation.Diagnostics(Type, ("width", width), ("height", height), ("channels", synthMat.Channels()),
             ("placementMode", placementMode), ("sampleIndex", sampleIndex), ("randomSeed", effectiveRandomSeed),
             ("offsetX", offsetX), ("offsetY", offsetY), ("angleDeg", angleDeg),
@@ -378,7 +378,7 @@ public sealed class ThresholdNode : IVisionNodeExecutor
         {
             using var domain = ThresholdStatisticsDomain.Create(gray, roi, cancellationToken);
             var thresholded = ImageTransformOutput.Create(target =>
-                Cv2.Threshold(gray, target, threshold, maxValue, invert ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary));
+                OpenCvNodeAlgorithms.ThresholdBinary(gray, target, threshold, maxValue, invert));
             output = PreprocessImageHelpers.ApplyMask(thresholded, domain.Mask, cancellationToken);
             var outputs = new Dictionary<string, VisionValue>
             {

@@ -18,6 +18,8 @@ public sealed class StorageCapacityHostedService(
     // 每次访问取当前值（2026-12-01）：现场改监控周期或自动清理开关后，下一轮即生效，不必重启。
     private StorageMaintenanceOptions Options => options.CurrentValue;
     private StorageCapacityLevel? _lastLevel;
+    private bool _lastForecastWarning;
+    private int _loopCount;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -36,12 +38,22 @@ public sealed class StorageCapacityHostedService(
                             await PublishAlarmTransitionAsync(status, stoppingToken);
                             _lastLevel = status.Level;
                         }
+                        var forecastWarning = status.Forecast?.EarlyWarningActive == true && status.Level == StorageCapacityLevel.Normal;
+                        if (forecastWarning != _lastForecastWarning)
+                        {
+                            await PublishForecastAlarmAsync(status, forecastWarning, stoppingToken);
+                            _lastForecastWarning = forecastWarning;
+                        }
                         if (status.Level == StorageCapacityLevel.Critical && Options.AutoCleanupOnCritical)
                         {
                             var changed = await traces.CleanupAsync(stoppingToken);
                             if (changed > 0)
                                 logger.LogWarning("Low-space cleanup changed {TraceChanges} trace records/artifacts.", changed);
                             await capacity.RefreshAsync(stoppingToken);
+                        }
+                        if (++_loopCount % 20 == 0)
+                        {
+                            await capacity.MaintainDatabaseAsync(stoppingToken);
                         }
                     }
                 }
@@ -75,6 +87,21 @@ public sealed class StorageCapacityHostedService(
         {
             await alarms.RecoverAsync("STORAGE-DISK-WARNING", source, ct);
             await alarms.RecoverAsync("STORAGE-DISK-CRITICAL", source, ct);
+        }
+    }
+
+    private async Task PublishForecastAlarmAsync(StorageCapacityStatus status, bool active, CancellationToken ct)
+    {
+        const string source = "StorageCapacity";
+        if (active && status.Forecast is { } forecast)
+        {
+            await alarms.RaiseAsync("STORAGE-FORECAST-WARNING", AlarmSeverity.Warning, source,
+                $"Storage forecast warning: burn rate {forecast.BurnRateBytesPerHour / 1024 / 1024:F1} MiB/h; " +
+                $"estimated {forecast.EstimatedHoursToWarning:F1}h to warning threshold.", null, ct);
+        }
+        else
+        {
+            await alarms.RecoverAsync("STORAGE-FORECAST-WARNING", source, ct);
         }
     }
 }

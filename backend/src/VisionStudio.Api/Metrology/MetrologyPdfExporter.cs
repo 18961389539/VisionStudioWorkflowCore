@@ -15,33 +15,7 @@ public static class MetrologyPdfExporter
 {
     private static readonly TimeSpan PrintTimeout = TimeSpan.FromSeconds(30);
 
-    public static string? FindBrowser()
-    {
-        var configured = Environment.GetEnvironmentVariable("VISIONSTUDIO_PDF_BROWSER");
-        if (!string.IsNullOrWhiteSpace(configured) && File.Exists(configured)) return configured;
-
-        var candidates = new List<string>();
-        if (OperatingSystem.IsWindows())
-        {
-            var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-            var programFilesX86 = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86);
-            var localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
-            candidates.Add(Path.Combine(programFilesX86, "Microsoft", "Edge", "Application", "msedge.exe"));
-            candidates.Add(Path.Combine(programFiles, "Microsoft", "Edge", "Application", "msedge.exe"));
-            candidates.Add(Path.Combine(localAppData, "Microsoft", "Edge", "Application", "msedge.exe"));
-            candidates.Add(Path.Combine(programFiles, "Google", "Chrome", "Application", "chrome.exe"));
-            candidates.Add(Path.Combine(programFilesX86, "Google", "Chrome", "Application", "chrome.exe"));
-        }
-        else
-        {
-            candidates.Add("/usr/bin/microsoft-edge");
-            candidates.Add("/usr/bin/google-chrome");
-            candidates.Add("/usr/bin/chromium");
-            candidates.Add("/usr/bin/chromium-browser");
-            candidates.Add("/snap/bin/chromium");
-        }
-        return candidates.FirstOrDefault(File.Exists);
-    }
+    public static string? FindBrowser() => VisionStudio.Abstractions.DeploymentEnvironmentProbes.FindPdfBrowser();
 
     public static async Task<byte[]> BuildAsync(MetrologyStudy study, CancellationToken ct = default)
     {

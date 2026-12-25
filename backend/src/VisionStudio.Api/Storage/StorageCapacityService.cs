@@ -15,6 +15,7 @@ public sealed class StorageCapacityService
     private readonly string _backupRoot;
     private readonly SqliteMetadataDatabase _database;
     private readonly IOptionsMonitor<StorageMaintenanceOptions> _optionsSource;
+    private readonly StorageCapacityForecaster _forecaster = new();
     /// <summary>每次访问都取当前值（2026-12-01）：现场调容量阈值后无需重启即可生效。</summary>
     private StorageMaintenanceOptions _options => _optionsSource.CurrentValue;
     private StorageCapacityStatus? _last;
@@ -63,20 +64,70 @@ public sealed class StorageCapacityService
         var databaseBytes = FileBytes(_database.DatabasePath) + FileBytes(_database.DatabasePath + "-wal") + FileBytes(_database.DatabasePath + "-shm");
         var artifactQuota = _options.MaxArtifactBytes > 0 && artifactBytes >= _options.MaxArtifactBytes;
         var backupQuota = _options.MaxBackupBytes > 0 && backupBytes >= _options.MaxBackupBytes;
+        var now = DateTimeOffset.UtcNow;
+        _forecaster.RecordSample(now, available, databaseBytes + artifactBytes + backupBytes,
+            TimeSpan.FromHours(Math.Max(1, _options.ForecastWindowHours)));
+        var forecast = _forecaster.ComputeForecast(
+            available, _options.WarningFreeBytes, _options.CriticalFreeBytes, _options.ForecastWarningHours, now);
+
         var level = available <= _options.CriticalFreeBytes || artifactQuota
             ? StorageCapacityLevel.Critical
             : available <= _options.WarningFreeBytes || backupQuota
                 ? StorageCapacityLevel.Warning
                 : StorageCapacityLevel.Normal;
+        var decision = EvaluateBackpressure(level, forecast, isCriticalArtifact: false);
+        var productionAllowed = _options.BackpressurePolicy == StorageBackpressurePolicy.FailClosed
+            ? level == StorageCapacityLevel.Normal
+            : level != StorageCapacityLevel.Critical;
         var status = new StorageCapacityStatus(
             level, available, drive.TotalSize, databaseBytes, artifactBytes, backupBytes,
             artifactQuota, backupQuota,
-            level != StorageCapacityLevel.Critical,
+            productionAllowed,
             available > _options.CriticalFreeBytes && !artifactQuota,
-            DateTimeOffset.UtcNow);
+            now,
+            forecast,
+            decision);
         Volatile.Write(ref _last, status);
         return Task.FromResult(status);
     }
+
+    public StorageBackpressureDecision EvaluateBackpressure(bool isCriticalArtifact = false)
+    {
+        var current = LastStatus;
+        if (current is null) return StorageBackpressureDecision.Allow;
+        return EvaluateBackpressure(current.Level, current.Forecast, isCriticalArtifact);
+    }
+
+    private StorageBackpressureDecision EvaluateBackpressure(
+        StorageCapacityLevel level,
+        StorageCapacityForecast? forecast,
+        bool isCriticalArtifact)
+    {
+        return _options.BackpressurePolicy switch
+        {
+            StorageBackpressurePolicy.FailClosed => level == StorageCapacityLevel.Normal
+                ? StorageBackpressureDecision.Allow
+                : StorageBackpressureDecision.Block,
+            StorageBackpressurePolicy.ThrottleCycle => level == StorageCapacityLevel.Critical
+                ? StorageBackpressureDecision.Block
+                : level == StorageCapacityLevel.Warning || forecast?.EarlyWarningActive == true
+                    ? StorageBackpressureDecision.Throttle
+                    : StorageBackpressureDecision.Allow,
+            _ => level == StorageCapacityLevel.Critical
+                ? (isCriticalArtifact ? StorageBackpressureDecision.Block : StorageBackpressureDecision.DropNonCriticalArtifacts)
+                : (level == StorageCapacityLevel.Warning || forecast?.EarlyWarningActive == true) && !isCriticalArtifact
+                    ? StorageBackpressureDecision.DropNonCriticalArtifacts
+                    : StorageBackpressureDecision.Allow
+        };
+    }
+
+    public void RecordForecastSample(DateTimeOffset timestamp, long availableFreeBytes, long trackedUsedBytes)
+        => _forecaster.RecordSample(timestamp, availableFreeBytes, trackedUsedBytes,
+            TimeSpan.FromHours(Math.Max(1, _options.ForecastWindowHours)));
+
+    public StorageCapacityForecast GetForecast(long availableFreeBytes)
+        => _forecaster.ComputeForecast(
+            availableFreeBytes, _options.WarningFreeBytes, _options.CriticalFreeBytes, _options.ForecastWarningHours, DateTimeOffset.UtcNow);
 
     public async Task EnsureProductionStartAllowedAsync(CancellationToken ct = default)
     {
@@ -85,10 +136,13 @@ public sealed class StorageCapacityService
             throw new ApiUnavailableException($"Storage capacity is critical: {status.AvailableFreeBytes / 1024 / 1024} MiB free, artifacts {status.ArtifactBytes / 1024 / 1024} MiB.");
     }
 
-    public bool CanPersistArtifact(long incomingBytes)
+    public bool CanPersistArtifact(long incomingBytes, bool isCriticalArtifact = false)
     {
         var current = LastStatus;
         if (current is null) return true;
+        var decision = EvaluateBackpressure(current.Level, current.Forecast, isCriticalArtifact);
+        if (decision is StorageBackpressureDecision.Block or StorageBackpressureDecision.DropNonCriticalArtifacts)
+            return false;
         if (!current.ArtifactWritesAllowed) return false;
         var reserved = Interlocked.Read(ref _artifactReservations);
         if (_options.MaxArtifactBytes > 0 && current.ArtifactBytes + reserved + incomingBytes > _options.MaxArtifactBytes) return false;
@@ -116,6 +170,21 @@ public sealed class StorageCapacityService
             throw new ApiUnavailableException("Not enough free disk space to create a safe backup while preserving the critical free-space reserve.");
         if (_options.MaxBackupBytes > 0 && status.BackupBytes + Math.Max(estimatedBytes, 0) > _options.MaxBackupBytes)
             throw new ApiConflictException("Backup quota would be exceeded. Delete older backups before creating another backup.");
+    }
+
+    public async Task MaintainDatabaseAsync(CancellationToken ct = default)
+    {
+        try
+        {
+            await using var conn = await _database.OpenConnectionAsync(ct);
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandText = "PRAGMA wal_checkpoint(TRUNCATE); PRAGMA optimize;";
+            await cmd.ExecuteNonQueryAsync(ct);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // Best-effort periodic WAL checkpoint & query planner optimization
+        }
     }
 
     private static long DirectoryBytes(string root)

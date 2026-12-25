@@ -126,11 +126,18 @@ public static class TraceEndpoints
         app.MapGet("/api/storage/capacity", async (StorageCapacityService capacity, CancellationToken ct) =>
             Results.Ok(await capacity.RefreshAsync(ct))).Produces<StorageCapacityStatus>();
 
-        app.MapPost("/api/storage/cleanup", async (TraceabilityStore traces, StorageCapacityService capacity, CancellationToken ct) =>
+        app.MapPost("/api/storage/cleanup", async (HttpContext http, TaskStatusService tasks, TraceabilityStore traces, StorageCapacityService capacity, CancellationToken ct) =>
         {
-            var changed = await traces.CleanupAsync(ct);
-            return Results.Ok(new StorageCleanupResponse(changed, await capacity.RefreshAsync(ct)));
-        }).RequireAdministrator("storage.cleanup", "storage").WithCriticalAction(CriticalActionCatalog.ResultsDelete).Produces<StorageCleanupResponse>();
+            var response = await tasks.TrackAsync("storage.cleanup", http, "traces", async () =>
+            {
+                var changed = await traces.CleanupAsync(ct);
+                return new StorageCleanupResponse(changed, await capacity.RefreshAsync(ct));
+            }, ct);
+            return Results.Ok(response);
+        }).RequireAdministrator("storage.cleanup", "storage")
+          .WithCriticalAction(CriticalActionCatalog.ResultsDelete)
+          .WithIdempotency()
+          .Produces<StorageCleanupResponse>();
 
         app.MapGet("/api/storage/backups", async (StorageBackupService backups, CancellationToken ct) =>
             Results.Ok(await backups.ListAsync(ct))).RequireAuthorization(SecurityPolicies.Administrator)
@@ -145,13 +152,53 @@ public static class TraceEndpoints
             AuditContext.SetTarget(http, backupId);
             await backups.DeleteAsync(backupId, ct);
             return Results.NoContent();
-        }).RequireAdministrator("storage.backup.delete", "storage").WithCriticalAction(CriticalActionCatalog.ResultsDelete);
+        }).RequireAdministrator("storage.backup.delete", "storage").WithCriticalAction(CriticalActionCatalog.ResultsDelete).WithIdempotency();
 
-        app.MapPost("/api/storage/restore", async (StorageRestoreRequest request, HttpContext http, StorageBackupService backups, CancellationToken ct) =>
+        app.MapPost("/api/storage/restore", async (StorageRestoreRequest request, HttpContext http, TaskStatusService tasks, StorageBackupService backups, CancellationToken ct) =>
         {
             AuditContext.SetTarget(http, request.BackupId);
-            return Results.Ok(await backups.RestoreAsync(request, ct));
-        }).RequireAdministrator("storage.restore", "storage").WithCriticalAction(CriticalActionCatalog.BackupRestore).Produces<StorageRestoreResult>();
+            return Results.Ok(await tasks.TrackAsync("storage.restore", http, request.BackupId, () => backups.RestoreAsync(request, ct), ct));
+        }).RequireAdministrator("storage.restore", "storage").WithCriticalAction(CriticalActionCatalog.BackupRestore).WithIdempotency().Produces<StorageRestoreResult>();
+
+        app.MapPost("/api/storage/backups/{backupId}/drill", async (string backupId, HttpContext http, StorageBackupService backups, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, backupId);
+            return Results.Ok(await backups.RunRestoreDrillAsync(backupId, ct));
+        }).RequireAdministrator("storage.backup.drill", "storage").Produces<BackupRestoreDrillReport>();
+
+        app.MapGet("/api/storage/retention/policies", (Microsoft.Extensions.Options.IOptionsMonitor<TraceRetentionOptions> retention, string? jobId, string? stationId, string? productCode) =>
+        {
+            var opts = retention.CurrentValue;
+            return Results.Ok(new
+            {
+                global = opts,
+                effective = opts.Resolve(jobId, stationId, productCode)
+            });
+        }).RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/storage/tiering/run", async (ArtifactTieringService tiering, CancellationToken ct) =>
+            Results.Ok(await tiering.MigrateAsync(ct)))
+            .RequireAdministrator("storage.tiering.run", "storage").Produces<TieringMigrationSummary>();
+
+        app.MapPost("/api/traces/export", async (TraceExportRequest request, TraceArchiveService archives, CancellationToken ct) =>
+            Results.Ok(await archives.ExportOrArchiveAsync(request with { MarkAsArchived = false, PurgeLocalArtifactsAfterArchive = false }, ct)))
+            .RequireAuthorization(SecurityPolicies.Engineer).Produces<TraceArchiveDescriptor>();
+
+        app.MapPost("/api/traces/archive", async (TraceExportRequest request, HttpContext http, TraceArchiveService archives, CancellationToken ct) =>
+        {
+            AuditContext.SetTarget(http, "trace-archive");
+            return Results.Ok(await archives.ExportOrArchiveAsync(request with { MarkAsArchived = true }, ct));
+        }).RequireAdministrator("trace.archive", "trace").Produces<TraceArchiveDescriptor>();
+
+        app.MapGet("/api/traces/archives", async (TraceArchiveService archives, CancellationToken ct) =>
+            Results.Ok(await archives.ListArchivesAsync(ct)))
+            .RequireAuthorization(SecurityPolicies.Engineer).Produces<IReadOnlyList<TraceArchiveDescriptor>>();
+
+        app.MapGet("/api/traces/archives/{archiveId}/download", (string archiveId, TraceArchiveService archives) =>
+        {
+            var path = archives.FindArchivePath(archiveId);
+            return path is null ? Results.NotFound() : Results.File(path, "application/zip", $"{archiveId}.vsarchive");
+        }).RequireAuthorization(SecurityPolicies.Engineer);
 
         // F03：受控恢复入口——失败锁激活时唯一仍可达的维护端点（中间件豁免使其在维护激活时
         // 仍可登录并核对）。Q07：本端点**只做核验与诊断，永不直接清除失败锁**：没有哈希校验的

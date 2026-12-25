@@ -26,7 +26,15 @@ $url = "http://127.0.0.1:$port"
 
 $previousEnvironment = $env:ASPNETCORE_ENVIRONMENT
 $env:ASPNETCORE_ENVIRONMENT = 'Development'
-$process = Start-Process dotnet -ArgumentList @('run', '--project', $project, '--no-build', '--urls', $url) -PassThru -WindowStyle Hidden
+$startArgs = @{
+    FilePath     = 'dotnet'
+    ArgumentList = @('run', '--project', $project, '--no-build', '--urls', $url)
+    PassThru     = $true
+}
+if ($IsWindows -or $env:OS -eq 'Windows_NT') {
+    $startArgs.WindowStyle = 'Hidden'
+}
+$process = Start-Process @startArgs
 try {
     # 必须用 WebRequest 并显式 Proxy=$null：Windows PowerShell 5.1 的 Invoke-RestMethod 走
     # IE/WinINET 代理设置，把 127.0.0.1 的请求也交给代理而返回 502
@@ -54,9 +62,11 @@ try {
         catch { $lastError = $_.Exception.Message }
     }
     if (-not $json) { throw "OpenAPI endpoint did not respond within 120s (last error: $lastError); is the API build up to date?" }
+    # 规范化随机调试端口，保证后端未变更时多次导出的 openapi.json 字节一致。
+    $normalizedJson = $json -replace [regex]::Escape("http://127.0.0.1:$port"), 'http://127.0.0.1'
     # 无 BOM UTF-8：PS 5.1 的 `Set-Content -Encoding utf8` 会写 BOM，
     # 使 openapi-typescript / jq / Python json 在首字符解析失败。
-    [System.IO.File]::WriteAllText($output, $json, [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($output, $normalizedJson, [System.Text.UTF8Encoding]::new($false))
     Write-Output "OpenAPI snapshot written to $output"
 }
 finally {

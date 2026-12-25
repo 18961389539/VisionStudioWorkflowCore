@@ -9,7 +9,7 @@ export const tuningDataset = (id = 'A'): ValidationDatasetDetail => ({ dataset: 
   itemCount: 1, topologyHash: 'topology', createdAt: '', updatedAt: '' }, items: [tuningItem(id)] });
 export const tuningRun = (datasetId = 'A', runId = 'validation-1', status = 'Completed'): ValidationRunRecord => ({ datasetId, runId, status,
   sourceWorkflowRunId: 'source', workflowHash: 'hash', requestedCount: 1, completedCount: status === 'Completed' ? 1 : 0, startedAt: '', cancelRequested: false,
-  summary: status !== 'Completed' ? undefined : { total: 1, completed: 1, trueOk: 1, trueNg: 0, falseOk: 0, falseNg: 0, errors: 0,
+  summary: status !== 'Completed' ? undefined : { total: 1, completed: 1, trueOk: 1, trueNg: 0, falseOk: 0, falseNg: 0, review: 0, unknown: 0, errors: 0,
     accuracy: 1, falseOkRate: 0, falseNgRate: 0, p50DurationMs: 1, p95DurationMs: 2, p99DurationMs: 2, maxDurationMs: 2 } });
 export function tuningPreview(fullWorkflow = false, item = tuningItem(), runId = 'preview-1'): ParameterTuningPreviewResult {
   const report = { nodeId: 'source', nodeType: 'image.synthetic', success: true, durationMs: 1, summary: { width: 320 } };

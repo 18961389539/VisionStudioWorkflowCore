@@ -61,6 +61,12 @@ public sealed class AuditEventEntity
     public string? ClientIp { get; set; }
     public string? PrevHash { get; set; }
     public string? Hash { get; set; }
+    public string? DeviceId { get; set; }
+    public string? DeviceName { get; set; }
+    public string? ServiceTokenId { get; set; }
+    public string? ApiVersion { get; set; }
+    public string? IdempotencyKey { get; set; }
+    public int HashVersion { get; set; } = 1;
 }
 
 /// <summary>
@@ -96,4 +102,40 @@ public static class CriticalActionApprovalStatuses
     public static readonly string[] All = [Pending, Approved, Rejected, Consumed, Expired];
 
     public static bool IsValid(string status) => All.Contains(status, StringComparer.OrdinalIgnoreCase);
+}
+
+public sealed class IdempotencyRecordEntity
+{
+    public string Scope { get; set; } = string.Empty;
+    public string IdempotencyKey { get; set; } = string.Empty;
+    public string? ActorId { get; set; }
+    public string RequestSha256 { get; set; } = string.Empty;
+    public string Status { get; set; } = "InProgress";
+    public int? ResponseStatus { get; set; }
+    public string? ResponseContentType { get; set; }
+    public string? ResponseBody { get; set; }
+    public string? CorrelationId { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset ExpiresAt { get; set; }
+}
+
+public sealed class ApiTaskEntity
+{
+    public string TaskId { get; set; } = string.Empty;
+    public string TaskType { get; set; } = string.Empty;
+    public string Status { get; set; } = "Pending";
+    public int Progress { get; set; }
+    public string? Message { get; set; }
+    public string? Target { get; set; }
+    public string? CorrelationId { get; set; }
+    public string? IdempotencyKey { get; set; }
+    public string? Actor { get; set; }
+    public string? DeviceId { get; set; }
+    public string? ResultJson { get; set; }
+    public string? ErrorCode { get; set; }
+    public string? ErrorDetail { get; set; }
+    public DateTimeOffset CreatedAt { get; set; }
+    public DateTimeOffset? StartedAt { get; set; }
+    public DateTimeOffset? CompletedAt { get; set; }
+    public DateTimeOffset UpdatedAt { get; set; }
 }

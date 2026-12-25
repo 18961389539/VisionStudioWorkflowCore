@@ -181,6 +181,23 @@ WHERE type='index' AND name='ix_validation_dataset_items_source' AND tbl_name='v
         await VerifyDatasetItemForeignKeysAsync(connection, tx, ct);
     }
 
+    private static async Task ApplyTraceabilityTierAndArchiveColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        const string table = "run_traces";
+        if (!await TableExistsAsync(connection, tx, table, ct)) return;
+        await EnsureColumnAsync(connection, tx, table, "station_id", "TEXT", ct);
+        await EnsureColumnAsync(connection, tx, table, "product_code", "TEXT", ct);
+        await EnsureColumnAsync(connection, tx, table, "storage_tier", "TEXT NOT NULL DEFAULT 'Hot'", ct);
+        await EnsureColumnAsync(connection, tx, table, "archived_at", "TEXT", ct);
+        await EnsureColumnAsync(connection, tx, table, "archive_location", "TEXT", ct);
+        await ExecuteAsync(connection, tx,
+            "CREATE INDEX IF NOT EXISTS ix_run_traces_station_started ON run_traces(station_id, started_at DESC);", ct);
+        await ExecuteAsync(connection, tx,
+            "CREATE INDEX IF NOT EXISTS ix_run_traces_product_started ON run_traces(product_code, started_at DESC);", ct);
+        await ExecuteAsync(connection, tx,
+            "CREATE INDEX IF NOT EXISTS ix_run_traces_tier_started ON run_traces(storage_tier, started_at DESC);", ct);
+    }
+
     private static async Task<string> ReadTableSqlAsync(
         SqliteConnection connection, SqliteTransaction tx, string table, CancellationToken ct)
     {

@@ -20,11 +20,30 @@ export const DEFAULT_WRITE_TIMEOUT_MS = 60_000;
  */
 export const NO_TIMEOUT = 0;
 
+export type ApiRetryOptions = {
+  /** 最大重试次数（仅对 GET/HEAD 或携带 Idempotency-Key 的请求生效，默认 0 不自动重试）。 */
+  maxRetries?: number;
+  /** 初始退避毫秒数（默认 250ms，指数退避 + 随机抖动）。 */
+  baseDelayMs?: number;
+};
+
 export type ApiFetchOptions = Omit<RequestInit, 'signal'> & {
   signal?: AbortSignal;
   /** 超过该毫秒数后中止请求（AbortSignal.timeout 的兼容实现）；0 表示不限期。 */
   timeoutMs?: number;
+  /** 可选幂等键，将自动写入 Idempotency-Key 请求头。 */
+  idempotencyKey?: string;
+  /** 失败重试策略（遵循 Retry-After 与瞬态状态码）。 */
+  retry?: ApiRetryOptions;
 };
+
+/** 生成标准 UUID 幂等键。 */
+export function createIdempotencyKey(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `idem-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 /** HTTP 非 2xx 且调用方要求抛错时使用（apiJson / apiText）。 */
 export class ApiError extends Error {
@@ -62,7 +81,80 @@ export function isTimeoutError(error: unknown): boolean {
  * 迁移约定：新代码与迁移中的面板统一使用本函数，不再直接调用全局 fetch。
  */
 export async function apiFetch(input: RequestInfo | URL, options: ApiFetchOptions = {}): Promise<Response> {
-  const { timeoutMs, signal, ...init } = options;
+  const { timeoutMs, signal, idempotencyKey, retry, ...restInit } = options;
+  const headers = new Headers(restInit.headers);
+  if (idempotencyKey && !headers.has('Idempotency-Key')) {
+    headers.set('Idempotency-Key', idempotencyKey);
+  }
+  const init: RequestInit = restInit.headers || idempotencyKey ? { ...restInit, headers } : restInit;
+
+  const verb = (init.method ?? 'GET').toUpperCase();
+  const isSafeOrIdempotent = verb === 'GET' || verb === 'HEAD' || headers.has('Idempotency-Key');
+  const maxRetries = isSafeOrIdempotent ? Math.max(0, retry?.maxRetries ?? 0) : 0;
+  const baseDelayMs = Math.max(50, retry?.baseDelayMs ?? 250);
+
+  let attempt = 0;
+  while (true) {
+    try {
+      const response = await executeSingleFetch(input, init, timeoutMs, signal);
+      if (attempt < maxRetries && isRetryableHttpStatus(response.status)) {
+        const delayMs = computeRetryDelayMs(attempt, baseDelayMs, response.headers?.get('Retry-After'));
+        attempt++;
+        await sleepWithSignal(delayMs, signal);
+        continue;
+      }
+      return response;
+    } catch (error) {
+      if (attempt < maxRetries && !isAbortError(error) && (isTimeoutError(error) || error instanceof TypeError)) {
+        const delayMs = computeRetryDelayMs(attempt, baseDelayMs, null);
+        attempt++;
+        await sleepWithSignal(delayMs, signal);
+        continue;
+      }
+      throw error;
+    }
+  }
+}
+
+function isRetryableHttpStatus(status: number): boolean {
+  return status === 408 || status === 429 || status === 503 || status === 504;
+}
+
+function computeRetryDelayMs(attempt: number, baseDelayMs: number, retryAfterHeader: string | null | undefined): number {
+  if (retryAfterHeader) {
+    const seconds = Number(retryAfterHeader);
+    if (Number.isFinite(seconds) && seconds > 0) {
+      return Math.min(seconds * 1000, 10_000);
+    }
+  }
+  const exp = Math.min(baseDelayMs * (2 ** attempt), 10_000);
+  const jitter = Math.floor(Math.random() * Math.max(25, exp * 0.25));
+  return exp + jitter;
+}
+
+function sleepWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) {
+    return Promise.reject(new DOMException('Aborted', 'AbortError'));
+  }
+  return new Promise<void>((resolve, reject) => {
+    const onAbort = () => {
+      window.clearTimeout(timer);
+      reject(new DOMException('Aborted', 'AbortError'));
+    };
+    const timer = window.setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+async function executeSingleFetch(
+  input: RequestInfo | URL,
+  init: RequestInit,
+  timeoutMs: number | undefined,
+  signal: AbortSignal | undefined
+): Promise<Response> {
   const effectiveTimeout = timeoutMs ?? defaultTimeoutFor(init.method);
   if (effectiveTimeout === NO_TIMEOUT) {
     // 显式豁免：保持与原调用完全一致的参数（不额外写入 signal: undefined）。

@@ -18,6 +18,25 @@ public sealed record ReplayFrameSetFrameEntry(
     string Path,
     string Sha256);
 
+public sealed record ReplayFrameSetEnvironmentInfo(
+    string OsDescription,
+    string RuntimeVersion,
+    string MachineName,
+    string? HostVersion = null);
+
+public sealed record ReplayFrameSetMetadata(
+    string? VisionStudioVersion = null,
+    string? JobId = null,
+    int? JobVersion = null,
+    string? StationId = null,
+    string? ProductCode = null,
+    string? WorkflowId = null,
+    string? WorkflowHash = null,
+    string? DependencyManifestHash = null,
+    IReadOnlyDictionary<string, string>? NodeParameters = null,
+    ReplayFrameSetEnvironmentInfo? Environment = null,
+    DateTimeOffset? CapturedAt = null);
+
 /// <summary>
 /// Host-persisted manifest for one synchronized FrameSet replay input. Every member is stored as a
 /// lossless image file plus its camera metadata; loading verifies authorization, order, presence,
@@ -30,9 +49,10 @@ public sealed record ReplayFrameSetManifest(
     double TriggerSkewUs,
     bool WithinTolerance,
     string[] CameraOrder,
-    ReplayFrameSetFrameEntry[] Frames)
+    ReplayFrameSetFrameEntry[] Frames,
+    ReplayFrameSetMetadata? Metadata = null)
 {
-    public const int CurrentVersion = 1;
+    public const int CurrentVersion = 2;
     public const int MaxFrames = 64;
     public const long MaxFrameBytes = 256L * 1024 * 1024;
     public const int MaxPixels = 64_000_000;
@@ -50,8 +70,8 @@ public sealed record ReplayFrameSetManifest(
         catch (JsonException ex) { throw new InvalidOperationException("camera.syncCapture.framesetManifest[invalid]: manifest is not valid JSON.", ex); }
         if (manifest is null)
             throw new InvalidOperationException("camera.syncCapture.framesetManifest[invalid]: manifest is empty.");
-        if (manifest.Version != CurrentVersion)
-            throw new InvalidOperationException($"camera.syncCapture.framesetManifest[invalid]: unsupported version {manifest.Version}; expected {CurrentVersion}.");
+        if (manifest.Version is < 1 or > CurrentVersion)
+            throw new InvalidOperationException($"camera.syncCapture.framesetManifest[invalid]: unsupported version {manifest.Version}; expected 1..{CurrentVersion}.");
         if (string.IsNullOrWhiteSpace(manifest.GroupId) || manifest.GroupId.Length > 128)
             throw new InvalidOperationException("camera.syncCapture.framesetManifest[invalid]: groupId must be 1..128 characters.");
         if (string.IsNullOrWhiteSpace(manifest.TimestampBasis) || manifest.TimestampBasis.Length > 64)

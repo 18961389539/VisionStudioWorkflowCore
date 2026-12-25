@@ -57,18 +57,33 @@ function Normalize-EnvironmentForStartProcess {
     }
 }
 
-function Invoke-NuGetVulnerabilityGate([string]$SolutionPath) {
+function Invoke-NuGetVulnerabilityGate {
+    param(
+        [Parameter(Mandatory = $true)][string]$SolutionPath,
+        [ValidateSet('Local', 'Release')][string]$Mode = 'Local',
+        [System.Collections.Generic.List[string]]$SkippedChecks = $null
+    )
     # 已知漏洞扫描（2026-11-12 接入）。CPM 把"用哪个版本"收敛到一处，但"这个版本有没有已知漏洞"
     # 只能靠通告库回答；只拦 high/critical，避免内网工业环境 moderate/low 噪音。
     $vulnerabilityJson = (& dotnet list $SolutionPath package --vulnerable --include-transitive --format json 2>$null | Out-String)
     if ($LASTEXITCODE -ne 0) {
+        if ($Mode -eq 'Release') {
+            Write-Host 'NuGet 漏洞扫描在 Release 模式下不可用（离线或源不可达），直接失败。' -ForegroundColor Red
+            exit 1
+        }
         # 离线机器查不了通告库：明确说"跳过"，不能把"查不了"静默当成"没问题"。
         Write-Host 'NuGet 漏洞扫描不可用（离线或源不可达），本次跳过。' -ForegroundColor Yellow
+        if ($null -ne $SkippedChecks) { $SkippedChecks.Add('NuGet vulnerability scan: offline or feed unreachable') }
         return
     }
     $jsonStart = $vulnerabilityJson.IndexOf('{')
     if ($jsonStart -lt 0) {
+        if ($Mode -eq 'Release') {
+            Write-Host 'NuGet 漏洞扫描在 Release 模式下未返回 JSON，直接失败。' -ForegroundColor Red
+            exit 1
+        }
         Write-Host 'NuGet 漏洞扫描未返回 JSON，本次跳过。' -ForegroundColor Yellow
+        if ($null -ne $SkippedChecks) { $SkippedChecks.Add('NuGet vulnerability scan: returned no JSON') }
         return
     }
 

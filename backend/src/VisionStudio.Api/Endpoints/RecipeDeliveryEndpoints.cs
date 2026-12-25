@@ -25,7 +25,8 @@ public static class RecipeDeliveryEndpoints
             AuditContext.SetTarget(http, id);
             return Results.Ok(await rollout.SendAsync(id, request, ct));
         }).Produces<RecipeRolloutBatch>().RequireProcessEdit("production.recipe-rollout.send", "production")
-          .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch);
+          .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch)
+          .WithIdempotency();
 
         app.MapGet("/api/production/recipe-deliveries", async (JobStore jobs, CancellationToken ct) =>
             Results.Ok(await jobs.ListRecipeDeliveriesAsync(ct)))
@@ -43,7 +44,8 @@ public static class RecipeDeliveryEndpoints
         })
             .WithMetadata(new Microsoft.AspNetCore.Mvc.RequestSizeLimitAttribute(RecipeRolloutService.MaxPackageBytes))
             .Produces<RecipeDeliveryReceipt>()
-            .RequireAuthorization(SecurityPolicies.StationDelivery).WithAudit("production.recipe-delivery.receive", "production");
+            .RequireAuthorization(SecurityPolicies.StationDelivery).WithAudit("production.recipe-delivery.receive", "production")
+            .WithIdempotency();
 
         app.MapPost("/api/production/recipe-deliveries/{id}/publish", async (string id, PublishRecipeDeliveryRequest request,
             HttpContext http, JobStore jobs, VisionWorkflowCompiler compiler, WorkflowModuleExpander modules,
@@ -58,7 +60,8 @@ public static class RecipeDeliveryEndpoints
                 request.ExpectedUpdatedAt, http, jobs, compiler, modules, dependencies, ct);
         }).Produces<JobDescriptor>().Produces<NodeMaturityGate.AcknowledgementRequired>(StatusCodes.Status409Conflict)
             .RequireProcessEdit("production.recipe-delivery.publish", "production")
-            .WithCriticalAction(CriticalActionCatalog.RecipePublish);
+            .WithCriticalAction(CriticalActionCatalog.RecipePublish)
+            .WithIdempotency();
 
         return app;
     }

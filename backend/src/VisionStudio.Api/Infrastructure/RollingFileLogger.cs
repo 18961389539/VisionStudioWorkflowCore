@@ -1,9 +1,27 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Channels;
 
 namespace VisionStudio.Api.Infrastructure;
+
+public enum RollingLogFormat
+{
+    Text,
+    Json
+}
+
+public sealed record LogLevelConfiguration(
+    LogLevel DefaultLevel,
+    RollingLogFormat Format,
+    IReadOnlyDictionary<string, LogLevel> CategoryOverrides);
+
+public sealed record UpdateLogLevelRequest(
+    LogLevel? DefaultLevel = null,
+    RollingLogFormat? Format = null,
+    IReadOnlyDictionary<string, LogLevel?>? CategoryOverrides = null);
 
 /// <summary>
 /// 轻量滚动文件日志：按天切分（visionstudio-yyyyMMdd.log），保留最近 N 天，UTF-8。
@@ -24,11 +42,14 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     private readonly string _directory;
     private readonly int _retentionDays;
     private readonly ConcurrentDictionary<string, RollingFileLogger> _loggers = new();
+    private readonly ConcurrentDictionary<string, LogLevel> _categoryOverrides = new(StringComparer.OrdinalIgnoreCase);
     private readonly Channel<string> _queue;
     private readonly Task _writerTask;
     private readonly CancellationTokenSource _shutdown = new();
     private StreamWriter? _writer;
     private DateTime _lastPruneDate = DateTime.MinValue;
+    private int _defaultLevel = (int)LogLevel.Information;
+    private int _format = (int)RollingLogFormat.Text;
 
     // F10：日志可靠性计数——满队列丢弃、写入/刷盘失败、关闭排空超时都不得静默（经 /api/health 暴露）。
     private long _droppedEntries;
@@ -45,10 +66,17 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     /// <summary>关闭时 5 秒内未排空、触发兜底取消的次数。</summary>
     public long DrainTimeouts => Interlocked.Read(ref _drainTimeouts);
 
-    public RollingFileLoggerProvider(string directory, int retentionDays = 14, int queueCapacity = 4096)
+    public RollingFileLoggerProvider(
+        string directory,
+        int retentionDays = 14,
+        int queueCapacity = 4096,
+        LogLevel defaultLevel = LogLevel.Information,
+        RollingLogFormat format = RollingLogFormat.Text)
     {
         _directory = directory;
         _retentionDays = Math.Clamp(retentionDays, 1, 365);
+        _defaultLevel = (int)defaultLevel;
+        _format = (int)format;
         _queue = Channel.CreateBounded<string>(new BoundedChannelOptions(Math.Max(1, queueCapacity))
         {
             // F10：Wait 模式下队列满时 TryWrite 返回 false（调用方立即丢弃并计数）。
@@ -65,6 +93,60 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
         }
         catch { /* logging setup must never break the host */ }
         _writerTask = Task.Run(WriteLoopAsync);
+    }
+
+    public LogLevel DefaultLevel
+    {
+        get => (LogLevel)Volatile.Read(ref _defaultLevel);
+        set => Volatile.Write(ref _defaultLevel, (int)value);
+    }
+
+    public RollingLogFormat Format
+    {
+        get => (RollingLogFormat)Volatile.Read(ref _format);
+        set => Volatile.Write(ref _format, (int)value);
+    }
+
+    public LogLevelConfiguration GetConfiguration() => new(
+        DefaultLevel,
+        Format,
+        _categoryOverrides.ToDictionary(x => x.Key, x => x.Value, StringComparer.OrdinalIgnoreCase));
+
+    public LogLevelConfiguration UpdateConfiguration(UpdateLogLevelRequest request)
+    {
+        if (request.DefaultLevel is { } level)
+            DefaultLevel = level;
+        if (request.Format is { } format)
+            Format = format;
+        if (request.CategoryOverrides is not null)
+        {
+            foreach (var pair in request.CategoryOverrides)
+            {
+                if (string.IsNullOrWhiteSpace(pair.Key)) continue;
+                var key = pair.Key.Trim();
+                if (pair.Value is { } categoryLevel)
+                    _categoryOverrides[key] = categoryLevel;
+                else
+                    _categoryOverrides.TryRemove(key, out _);
+            }
+        }
+        return GetConfiguration();
+    }
+
+    internal LogLevel ResolveMinimumLevel(string category)
+    {
+        if (_categoryOverrides.IsEmpty) return DefaultLevel;
+        LogLevel? matched = null;
+        var longest = -1;
+        foreach (var pair in _categoryOverrides)
+        {
+            if (category.StartsWith(pair.Key, StringComparison.OrdinalIgnoreCase) && pair.Key.Length > longest)
+            {
+                longest = pair.Key.Length;
+                matched = pair.Value;
+            }
+        }
+        return matched ?? DefaultLevel;
     }
 
     public ILogger CreateLogger(string categoryName)
@@ -176,16 +258,36 @@ public sealed class RollingFileLoggerProvider : ILoggerProvider
     {
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
-        // Information 及以上（避免 Debug/Http 噪声撑爆现场日志）
-        public bool IsEnabled(LogLevel logLevel) => logLevel >= LogLevel.Information;
+        public bool IsEnabled(LogLevel logLevel)
+            => logLevel != LogLevel.None && logLevel >= provider.ResolveMinimumLevel(category);
 
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
         {
             if (!IsEnabled(logLevel)) return;
             var message = formatter(state, exception);
+            var now = DateTimeOffset.Now;
+            if (provider.Format == RollingLogFormat.Json)
+            {
+                var activity = Activity.Current;
+                var json = JsonSerializer.Serialize(new
+                {
+                    timestamp = now,
+                    level = logLevel.ToString(),
+                    category,
+                    eventId = eventId.Id,
+                    eventName = eventId.Name,
+                    message,
+                    exception = exception?.ToString(),
+                    traceId = activity?.TraceId.ToString(),
+                    spanId = activity?.SpanId.ToString()
+                });
+                provider.Append(json);
+                return;
+            }
+
             // 保留完整异常链（类型 + 消息 + 堆栈 + InnerException），而非仅 Type: Message。
             if (exception is not null) message += $" | {exception}";
-            provider.Append($"{DateTimeOffset.Now:yyyy-MM-dd HH:mm:ss.fff zzz} [{logLevel}] {category} - {message}");
+            provider.Append($"{now:yyyy-MM-dd HH:mm:ss.fff zzz} [{logLevel}] {category} - {message}");
         }
     }
 }

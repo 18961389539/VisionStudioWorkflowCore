@@ -252,6 +252,13 @@ internal sealed partial class ProductionStationRuntime
                     throw new ApiConflictException("Published workflow module versions or hashes differ from the locked dependency manifest.");
                 snapshot = snapshot with { ExpandedWorkflow = expanded.Workflow };
             }
+            var effectiveWorkflow = snapshot.ExpandedWorkflow ?? snapshot.VersionSnapshot.Workflow;
+            var maturityFindings = NodeMaturityGate.Scan(effectiveWorkflow);
+            if (NodeMaturityGate.HasUnapprovedExperimental(maturityFindings) && !config.AllowUnapprovedNodesInProduction)
+            {
+                throw new ApiConflictException(
+                    $"Production runtime cannot start job '{selectedJob}' because it contains unapproved Experimental nodes ({NodeMaturityGate.Describe(maturityFindings)}). An administrator must explicitly enable AllowUnapprovedNodesInProduction.");
+            }
             await _alarms.RecoverAsync("PROD-DEPENDENCY-DRIFT", _alarmSource, ct);
 
             // R01：手动/临时运行登记的动作意图（含本进程正在进行的动作）同样阻断生产启动。

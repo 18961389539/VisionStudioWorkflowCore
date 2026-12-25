@@ -15,6 +15,14 @@ internal static class SurfaceDetectionAlgorithms
     public static void BinarizeMask(Mat source, Mat destination) =>
         Cv2.Threshold(source, destination, 0, 255, ThresholdTypes.Binary);
 
+    public static void ThresholdBinary(Mat source, Mat destination, double threshold, double maxValue, bool invert = false) =>
+        Cv2.Threshold(source, destination, threshold, maxValue, invert ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary);
+
+    public static double MeanVal0(Mat source) => Cv2.Mean(source).Val0;
+
+    public static void MinEnclosingCircle(IEnumerable<Point2f> points, out Point2f center, out float radius) =>
+        Cv2.MinEnclosingCircle(points, out center, out radius);
+
     public static int CountForeground(Mat mask) => Cv2.CountNonZero(mask);
 
     /// <summary>返回前景连通域数量（不含背景标签 0）。</summary>

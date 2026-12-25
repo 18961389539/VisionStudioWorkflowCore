@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { STORAGE_KEYS, readStoredJson, removeStored, writeStoredJson } from '../services/storage';
 import type { Edge, Node } from '@xyflow/react';
 import { Button, Segmented, Select, Tag } from 'antd';
 import type { NodeCatalogItem, RunResult } from '../domain/types';
@@ -30,7 +31,18 @@ export default function WorkflowImagePreview({ nodes, edges, selectedId, nodeLab
   const { lang } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [pinnedId, setPinnedId] = useState<string>();
-  const [lockedResult, setLockedResult] = useState<{ result: RunResult; runId: string }>();
+  const [lockedResult, setLockedResult] = useState<{ result: RunResult; runId: string } | undefined>(() =>
+    readStoredJson<{ result: RunResult; runId: string } | undefined>(
+      STORAGE_KEYS.debugLockedResult,
+      (v) => (v && typeof v === 'object' && 'runId' in v && 'result' in v && typeof (v as { runId?: unknown }).runId === 'string')
+        ? (v as { result: RunResult; runId: string })
+        : undefined,
+      undefined
+    ));
+  useEffect(() => {
+    if (lockedResult) writeStoredJson(STORAGE_KEYS.debugLockedResult, lockedResult);
+    else removeStored(STORAGE_KEYS.debugLockedResult);
+  }, [lockedResult]);
   const activeResult = lockedResult?.result ?? result;
   // 删除固定的节点后立即跟随当前选择，避免固定入口指向不存在的节点。
   const pinned = Boolean(pinnedId && nodes.some((node) => node.id === pinnedId));

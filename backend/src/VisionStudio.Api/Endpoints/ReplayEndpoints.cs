@@ -24,6 +24,14 @@ public static class ReplayEndpoints
             .Produces<OfflineReplayResult>()
             .Produces<OfflineReplayResult>(StatusCodes.Status400BadRequest);
 
+        app.MapGet("/api/traces/{runId}/repro-package", async (string runId, bool? includeLogs, bool? redact, VisionStudio.Api.Diagnostics.FieldReproPackageService repro, CancellationToken ct) =>
+        {
+            var (bytes, resolvedId) = await repro.CreateAsync(new VisionStudio.Api.Diagnostics.FieldReproPackageRequest(runId, includeLogs ?? true, redact ?? false), ct);
+            return Results.File(bytes, "application/zip", $"VisionStudio-Repro-{resolvedId}-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip");
+        }).RequireEngineer("trace.repro_package", "trace")
+            .WithAudit("trace.repro_package", "trace")
+            .Produces<byte[]>();
+
         return app;
     }
 }

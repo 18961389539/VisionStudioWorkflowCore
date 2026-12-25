@@ -173,7 +173,12 @@ public sealed record AuditEventDto(
     bool Success,
     string? Target,
     string? CorrelationId,
-    string? ClientIp);
+    string? ClientIp,
+    string? DeviceId = null,
+    string? DeviceName = null,
+    string? ServiceTokenId = null,
+    string? ApiVersion = null,
+    string? IdempotencyKey = null);
 
 public sealed record CreateServiceTokenRequest(string Name, string[]? Scopes, int? ExpiresInDays);
 

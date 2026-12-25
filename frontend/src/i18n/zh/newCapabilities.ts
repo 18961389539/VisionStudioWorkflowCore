@@ -6381,6 +6381,13 @@ export const optionLabels: Record<string, Record<string, Record<string, string>>
       'mean': 'Mean in spec（选项）',
     },
   },
+  'surface.photometricStereo': {
+    'uint16Alignment': {
+      'auto': '自动（元数据优先）',
+      'low': '低位对齐（LSB）',
+      'high': '高位对齐（MSB）',
+    },
+  },
   'value.string': {
     'emptyPolicy': {
       'preserve': 'Preserve connected empty fields（选项）',

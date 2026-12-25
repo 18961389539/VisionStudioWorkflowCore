@@ -24,6 +24,8 @@ public sealed class ObservabilityRuntime : BackgroundService
     private readonly Dictionary<string, long> _reconnectCounts = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<FieldReconnectRecord> _reconnects = [];
     private ObservabilitySample _current = Empty();
+    private TimeSpan? _lastCpuTime;
+    private long _lastCpuTimestamp;
 
     public ObservabilityRuntime(
         CameraManager cameras,
@@ -107,9 +109,12 @@ public sealed class ObservabilityRuntime : BackgroundService
         var cameras = new List<ObservabilityCameraSample>();
         try
         {
+            var signals = VisionStudio.Engine.Diagnostics.ObservabilitySignals.Snapshot();
             foreach (var camera in _cameras.List())
             {
                 var dropped = camera.Acquisition.DriverDroppedFrames + (camera.Acquisition.Transport?.LostFrames ?? 0);
+                double lastAcqMs = 0;
+                signals.CameraAcquisitionLastDurationMs?.TryGetValue(camera.Id, out lastAcqMs);
                 cameras.Add(new ObservabilityCameraSample(
                     camera.Id,
                     camera.Name,
@@ -118,7 +123,9 @@ public sealed class ObservabilityRuntime : BackgroundService
                     dropped,
                     camera.Acquisition.FramesPublished,
                     camera.Acquisition.ReconnectCount,
-                    camera.Error ?? camera.Acquisition.RuntimeError));
+                    camera.Error ?? camera.Acquisition.RuntimeError,
+                    camera.Acquisition.RingOverwrites,
+                    lastAcqMs));
                 ObserveReconnect("camera", camera.Id, camera.Name, camera.Acquisition.ReconnectCount, camera.Acquisition.AcquisitionState.ToString(), camera.Error);
             }
         }
@@ -149,16 +156,32 @@ public sealed class ObservabilityRuntime : BackgroundService
 
         long memory = _current.MemoryBytes;
         long heap = _current.ManagedHeapBytes;
+        double cpuPercent = _current.CpuUsagePercent;
+        double cpuSeconds = _current.TotalProcessorTimeSeconds;
         try
         {
             using var process = Process.GetCurrentProcess();
             process.Refresh();
             memory = process.WorkingSet64;
             heap = GC.GetTotalMemory(false);
+            var nowCpu = process.TotalProcessorTime;
+            var nowTick = Stopwatch.GetTimestamp();
+            cpuSeconds = Math.Round(nowCpu.TotalSeconds, 3);
+            if (_lastCpuTime is { } prevCpu && _lastCpuTimestamp > 0)
+            {
+                var wallSeconds = (nowTick - _lastCpuTimestamp) / (double)Stopwatch.Frequency;
+                if (wallSeconds > 0.05)
+                {
+                    var cpuDelta = (nowCpu - prevCpu).TotalSeconds;
+                    cpuPercent = Math.Clamp(Math.Round(cpuDelta / (wallSeconds * Math.Max(1, Environment.ProcessorCount)) * 100d, 2), 0d, 100d);
+                }
+            }
+            _lastCpuTime = nowCpu;
+            _lastCpuTimestamp = nowTick;
         }
         catch (Exception ex)
         {
-            _logger.LogDebug(ex, "Process memory sample failed.");
+            _logger.LogDebug(ex, "Process memory/CPU sample failed.");
         }
 
         var wal = WalBytes(_database.DatabasePath);
@@ -174,7 +197,7 @@ public sealed class ObservabilityRuntime : BackgroundService
             _logger.LogDebug(ex, "Disk free-space sample failed.");
         }
 
-        return new ObservabilitySample(DateTimeOffset.UtcNow, memory, heap, wal, disk, devices, cameras, workers);
+        return new ObservabilitySample(DateTimeOffset.UtcNow, memory, heap, wal, disk, devices, cameras, workers, cpuPercent, cpuSeconds);
     }
 
     private void ObserveReconnect(string kind, string id, string name, long count, string state, string? error)

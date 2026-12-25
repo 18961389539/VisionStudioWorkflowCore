@@ -53,7 +53,7 @@ internal sealed class ThresholdStatisticsDomain : IDisposable
         var mask = roi.BuildMask(gray8.Size(), cancellationToken);
         try
         {
-            var pixelCount = (long)Cv2.CountNonZero(mask);
+            var pixelCount = OpenCvNodeAlgorithms.CountNonZero(mask);
             if (pixelCount <= 0)
                 throw new InvalidOperationException(
                     $"{roi.Type} ROI covers no pixels in the {gray8.Width}×{gray8.Height} image; threshold statistics would be empty. Move or enlarge the ROI.");
@@ -261,7 +261,7 @@ internal static class AdaptiveThresholdCore
         {
             // 自适应阈值取局部窗口：外扩半个窗口，ROI 内每个像素的邻域才与整图计算时一致。
             using var domain = ThresholdStatisticsDomain.Create(gray, roi, cancellationToken, neighborhoodPadding: blockSize / 2);
-            var binary = ImageTransformOutput.Create(target => Cv2.AdaptiveThreshold(
+            var binary = ImageTransformOutput.Create(target => PreprocessNodeAlgorithms.AdaptiveThreshold(
                 domain.Gray, target, maxValue,
                 method == "gaussian" ? AdaptiveThresholdTypes.GaussianC : AdaptiveThresholdTypes.MeanC,
                 invert ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary,
@@ -271,7 +271,7 @@ internal static class AdaptiveThresholdCore
                 PreprocessImageHelpers.RestoreToCanvas(binary, domain.Rect, gray.Size(), cancellationToken),
                 domain.Mask, cancellationToken);
 
-            var fg = domain.PixelCount > 0 ? (double)Cv2.CountNonZero(output) / domain.PixelCount : 0;
+            var fg = domain.PixelCount > 0 ? (double)OpenCvNodeAlgorithms.CountNonZero(output) / domain.PixelCount : 0;
             var (clipped, nonFinite) = PreprocessP1Diagnostics.ConversionStats(source, inputBitDepth, byteScale);
             var diag = PreprocessP1Diagnostics.Diagnostics(nodeType, "adaptive",
                 [
@@ -358,11 +358,11 @@ internal static class OtsuThresholdCore
         {
             using var domain = ThresholdStatisticsDomain.Create(gray, roi, cancellationToken);
             var computed = Level(gray, domain, cancellationToken);
-            var binary = ImageTransformOutput.Create(target => Cv2.Threshold(gray, target, computed, maxValue,
+            var binary = ImageTransformOutput.Create(target => PreprocessNodeAlgorithms.Threshold(gray, target, computed, maxValue,
                 invert ? ThresholdTypes.BinaryInv : ThresholdTypes.Binary));
             output = PreprocessImageHelpers.ApplyMask(binary, domain.Mask, cancellationToken);
 
-            var fg2 = domain.PixelCount > 0 ? (double)Cv2.CountNonZero(output) / domain.PixelCount : 0;
+            var fg2 = domain.PixelCount > 0 ? (double)OpenCvNodeAlgorithms.CountNonZero(output) / domain.PixelCount : 0;
             var (clipped, nonFinite) = PreprocessP1Diagnostics.ConversionStats(source, inputBitDepth, byteScale);
             var diag2 = PreprocessP1Diagnostics.Diagnostics(nodeType, "otsu",
                 [

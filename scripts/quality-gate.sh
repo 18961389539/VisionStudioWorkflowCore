@@ -9,6 +9,7 @@ MIN_BRANCH_COVERAGE="${MIN_BRANCH_COVERAGE:-62}"
 
 SCOPE="All"
 SKIP_INSTALL=0
+MODE="${QUALITY_GATE_MODE:-}"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --scope)
@@ -17,6 +18,14 @@ while [[ $# -gt 0 ]]; do
       ;;
     --scope=*)
       SCOPE="${1#*=}"
+      shift
+      ;;
+    --mode)
+      MODE="${2:-}"
+      shift 2
+      ;;
+    --mode=*)
+      MODE="${1#*=}"
       shift
       ;;
     --skip-install)
@@ -28,11 +37,27 @@ while [[ $# -gt 0 ]]; do
       shift
       ;;
     *)
-      echo "Unknown option: $1 (expected --scope All|Backend|Frontend|E2E or --skip-install)" >&2
+      echo "Unknown option: $1 (expected --scope All|Backend|Frontend|E2E, --mode local|release, or --skip-install)" >&2
       exit 2
       ;;
   esac
 done
+
+if [[ -z "$MODE" ]]; then
+  if [[ "${CI:-}" == "true" || "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    MODE="release"
+  else
+    MODE="local"
+  fi
+fi
+
+case "$MODE" in
+  local|release) ;;
+  *)
+    echo "Invalid mode: $MODE (expected local or release)" >&2
+    exit 2
+    ;;
+esac
 
 case "$SCOPE" in
   All|Backend|Frontend|E2E) ;;
@@ -49,7 +74,81 @@ if [[ "$SCOPE" == "All" || "$SCOPE" == "Backend" ]]; then RUN_BACKEND=1; fi
 if [[ "$SCOPE" == "All" || "$SCOPE" == "Frontend" ]]; then RUN_FRONTEND=1; fi
 if [[ "$SCOPE" == "All" || "$SCOPE" == "E2E" ]]; then RUN_E2E=1; fi
 
-echo "== VisionStudio V0.63 Quality Gate (scope=$SCOPE) =="
+SKIPPED_CHECKS=()
+
+emit_warn() {
+  local msg="$1"
+  echo "WARNING: $msg" >&2
+  if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
+    echo "::warning::$msg"
+  fi
+}
+
+record_skip() {
+  local name="$1"
+  local reason="$2"
+  SKIPPED_CHECKS+=("$name: $reason")
+  emit_warn "Skipping $name ($reason)"
+}
+
+require_cmd() {
+  local cmd="$1"
+  local purpose="$2"
+  if ! command -v "$cmd" >/dev/null 2>&1; then
+    echo "ERROR: Required tool '$cmd' is missing ($purpose)." >&2
+    return 1
+  fi
+}
+
+write_summary() {
+  if [[ ${#SKIPPED_CHECKS[@]} -gt 0 ]]; then
+    echo ""
+    echo "== Skipped Checks ($MODE mode) =="
+    for item in "${SKIPPED_CHECKS[@]}"; do
+      echo "  - $item"
+    done
+  fi
+  if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+    {
+      echo "### Quality Gate Summary (\`scope=$SCOPE\`, \`mode=$MODE\`)"
+      if [[ ${#SKIPPED_CHECKS[@]} -eq 0 ]]; then
+        echo "- Skipped checks: none"
+      else
+        echo "- Skipped checks:"
+        for item in "${SKIPPED_CHECKS[@]}"; do
+          echo "  - $item"
+        done
+      fi
+    } >> "$GITHUB_STEP_SUMMARY"
+  fi
+}
+
+echo "== VisionStudio V0.63 Quality Gate (scope=$SCOPE, mode=$MODE) =="
+
+if [[ "$MODE" == "release" ]]; then
+  if [[ "$SKIP_INSTALL" -eq 1 ]]; then
+    echo "ERROR: --skip-install is not allowed in release mode." >&2
+    exit 2
+  fi
+  if [[ "$RUN_BACKEND" -eq 1 ]]; then
+    require_cmd python3 "backend audits and coverage"
+    require_cmd dotnet "backend build, test, and NuGet vulnerability scan"
+    require_cmd pwsh "PowerShell data migration and warning baseline checks"
+    require_cmd bash "publish runtime regression"
+  fi
+  if [[ "$RUN_FRONTEND" -eq 1 ]]; then
+    require_cmd node "frontend checks"
+    require_cmd npm "frontend install, lint, test, and build"
+    require_cmd python3 "bundle budget check"
+  fi
+  if [[ "$RUN_E2E" -eq 1 ]]; then
+    require_cmd dotnet "E2E API host"
+    require_cmd node "Playwright E2E"
+    require_cmd npm "Playwright E2E"
+    require_cmd python3 "E2E temp directory generation"
+    require_cmd curl "E2E health probe"
+  fi
+fi
 
 if [[ "$RUN_BACKEND" -eq 1 ]]; then
   rm -rf "$BACKEND_COVERAGE"
@@ -63,8 +162,11 @@ if [[ "$RUN_BACKEND" -eq 1 ]]; then
   if command -v pwsh >/dev/null 2>&1; then
     pwsh -NoProfile -File "$ROOT/scripts/test-publish-data-separation.ps1"
     pwsh -NoProfile -File "$ROOT/scripts/test-data-migration.ps1"
+  elif [[ "$MODE" == "release" ]]; then
+    echo "ERROR: pwsh is required in release mode for data separation and migration tests." >&2
+    exit 1
   else
-    echo "Skipping PowerShell data migration tests: pwsh is unavailable (Windows CI runs both)." >&2
+    record_skip "PowerShell data separation & migration tests" "pwsh is unavailable"
   fi
 
   # Q09: the Bash publish path shares the same safety contract (staging, data migration, atomic swap,
@@ -91,20 +193,24 @@ if [[ "$RUN_BACKEND" -eq 1 ]]; then
 
   if command -v pwsh >/dev/null 2>&1; then
     pwsh -NoProfile -File "$ROOT/scripts/check-warning-baseline.ps1"
+  elif [[ "$MODE" == "release" ]]; then
+    echo "ERROR: pwsh is required in release mode for warning baseline check." >&2
+    exit 1
   else
-    echo "Skipping PowerShell warning baseline: pwsh is unavailable." >&2
+    record_skip "PowerShell warning baseline" "pwsh is unavailable"
   fi
 
   python3 "$ROOT/scripts/check-coverage.py" "$BACKEND_COVERAGE" --min-line "$MIN_LINE_COVERAGE" --min-branch "$MIN_BRANCH_COVERAGE"
 
   if vuln_json="$(dotnet list "$ROOT/backend/VisionStudio.slnx" package --vulnerable --include-transitive --format json 2>/dev/null)"; then
-    python3 - "$vuln_json" <<'PY'
+    vuln_status=0
+    python3 - "$vuln_json" <<'PY' || vuln_status=$?
 import json, sys
 raw = sys.argv[1]
 start = raw.find("{")
 if start < 0:
-    print("NuGet vulnerability scan returned no JSON; skipping.")
-    sys.exit(0)
+    print("NuGet vulnerability scan returned no JSON.", file=sys.stderr)
+    sys.exit(2)
 data = json.loads(raw[start:])
 hits = []
 for proj in data.get("projects", []):
@@ -121,8 +227,20 @@ if hits:
     sys.exit(1)
 print("NuGet: no high/critical known vulnerabilities.")
 PY
+    if [[ "$vuln_status" -eq 2 ]]; then
+      if [[ "$MODE" == "release" ]]; then
+        echo "ERROR: NuGet vulnerability scan returned no JSON in release mode." >&2
+        exit 1
+      fi
+      record_skip "NuGet vulnerability scan" "returned no JSON"
+    elif [[ "$vuln_status" -ne 0 ]]; then
+      exit "$vuln_status"
+    fi
+  elif [[ "$MODE" == "release" ]]; then
+    echo "ERROR: NuGet vulnerability scan failed or is unreachable in release mode." >&2
+    exit 1
   else
-    echo "NuGet vulnerability scan unavailable (offline or feed unreachable); skipping." >&2
+    record_skip "NuGet vulnerability scan" "offline or feed unreachable"
   fi
 fi
 
@@ -135,6 +253,7 @@ if [[ "$RUN_FRONTEND" -eq 1 ]]; then
         exit 1
       fi
       echo "[skip] npm ci (reusing existing node_modules; do not pass --skip-install in CI)"
+      record_skip "npm ci" "--skip-install specified"
     else
       npm ci --no-audit --no-fund
     fi
@@ -217,4 +336,5 @@ if [[ "$RUN_E2E" -eq 1 ]]; then
   trap - EXIT
 fi
 
-echo "Quality Gate PASSED (scope=$SCOPE)"
+write_summary
+echo "Quality Gate PASSED (scope=$SCOPE, mode=$MODE)"

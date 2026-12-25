@@ -540,7 +540,7 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
                   <Table size="small" scroll={{ x: 980 }} pagination={false} rowKey="version" dataSource={versions} locale={{ emptyText: text('暂无版本', 'No versions yet') }} columns={[
                     {title:text('版本', 'Version'),width:110,render:(_,r)=>r.published?<Tag color="green">{text(`V${r.version} 生效`, `V${r.version} active`)}</Tag>:r.version===selected.latestVersion?<Tag color="gold">{text(`V${r.version} 草稿`, `V${r.version} draft`)}</Tag>:<Tag>V{r.version}</Tag>},
                     {title:text('生命周期', 'Lifecycle'),width:110,render:(_,r)=>r.published?<Tag color="green">{text('已发布', 'Published')}</Tag>:r.validation?.accepted?<Tag color="blue">{text('已验证', 'Validated')}</Tag>:r.validation?<Tag color="red">{text('未通过', 'Rejected')}</Tag>:<Tag>{text('草稿', 'Draft')}</Tag>},
-                    {title:text('验证', 'Validation'),width:190,render:(_,r)=>r.validation?<span>{r.validation.accepted?text('通过', 'Passed'):text('失败', 'Failed')}{r.validation.summary?` · ${(r.validation.summary.accuracy*100).toFixed(2)}%`:''}</span>:text('未关联验证', 'Validation not linked')},
+                    {title:text('验证', 'Validation'),width:190,render:(_,r)=>r.validation?<span>{r.validation.accepted?text('通过', 'Passed'):text('失败', 'Failed')}{typeof r.validation.summary?.accuracy === 'number' ? ` · ${(r.validation.summary.accuracy*100).toFixed(2)}%` : ''}</span>:text('未关联验证', 'Validation not linked')},
                     {title:text('创建时间', 'Created'),dataIndex:'createdAt',width:165,render:(v:string)=>new Date(v).toLocaleString('zh-CN')},
                     {title:text('绑定数', 'Bindings'),width:80,render:(_,r)=>r.bindingCount?<Tag color="purple">{r.bindingCount}</Tag>:'—'},
                     {title:text('变更说明', 'Change note'),dataIndex:'note'},
@@ -588,7 +588,7 @@ export default function JobPanel({ open, onClose, workflow, prepareWorkflowChang
                         { title: text('验证运行', 'Validation run'), dataIndex: 'validationRunId', render: (v: string) => <Typography.Text code>{v.slice(0, 16)}…</Typography.Text> },
                         { title: text('数据集', 'Dataset'), dataIndex: 'datasetId', width: 180 },
                         { title: text('完成时间', 'Completed'), dataIndex: 'completedAt', width: 170, render: (v: string | null) => v ? new Date(v).toLocaleString('zh-CN') : '—' },
-                        { title: text('准确率', 'Accuracy'), width: 100, render: (_, r) => `${(r.summary.accuracy * 100).toFixed(2)}%` },
+                        { title: text('准确率', 'Accuracy'), width: 100, render: (_, r) => typeof r.summary.accuracy === 'number' ? `${(r.summary.accuracy * 100).toFixed(2)}%` : '-' },
                         { title: text('误检 / 漏检', 'False OK / false NG'), width: 120, render: (_, r) => `${r.summary.falseOk} / ${r.summary.falseNg}` },
                         { title: '', width: 80, render: (_, r) => <Button size="small" type="primary" onClick={() => linkCandidate(candidatesVersion ?? selected.latestVersion, r.validationRunId)} loading={busy}>{text('关联', 'Link')}</Button> }
                       ]}

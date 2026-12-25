@@ -47,7 +47,7 @@ describe('toolbox shortcuts and discovery', () => {
     expect(onAddNode).toHaveBeenCalledWith('image.threshold', undefined);
   });
 
-  it('shows a maturity badge only for preview and experimental nodes', () => {
+  it('hides experimental nodes by default and shows maturity badges when toggled on', () => {
     const withMaturity: NodeCatalogItem[] = [
       { type: 'measure.thread', displayName: '螺纹测量', category: '测量', inputs: [], outputs: [], parameters: [], description: '轮廓法螺纹测量。', maturity: 'Preview' },
       { type: 'inference.obb', displayName: '旋转框检测', category: '推理', inputs: [], outputs: [], parameters: [], description: '旋转框。', maturity: 'Experimental' },
@@ -57,8 +57,11 @@ describe('toolbox shortcuts and discovery', () => {
     render(<Toolbox catalog={withMaturity} recentTypes={[]} onAddNode={vi.fn()} />);
 
     const preview = screen.getByRole('button', { name: '螺纹测量' });
-    const experimental = screen.getByRole('button', { name: '旋转框检测' });
     const stable = screen.getByRole('button', { name: '生成测试图像' });
+    expect(screen.queryByRole('button', { name: '旋转框检测' })).toBeNull();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: '显示实验节点' }));
+    const experimental = screen.getByRole('button', { name: '旋转框检测' });
 
     expect(within(preview).getByText('预览').getAttribute('data-maturity')).toBe('preview');
     expect(within(experimental).getByText('实验').getAttribute('data-maturity')).toBe('experimental');

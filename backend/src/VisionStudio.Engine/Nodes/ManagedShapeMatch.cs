@@ -92,8 +92,7 @@ internal static class ManagedShapeMatch
             throw new InvalidOperationException("Score Using Clutter requires a Clutter ROI for the managed chamfer engine.");
 
         using var sceneGx = new Mat(); using var sceneGy = new Mat();
-        Cv2.Sobel(sceneGray, sceneGx, MatType.CV_32F, 1, 0, 3);
-        Cv2.Sobel(sceneGray, sceneGy, MatType.CV_32F, 0, 1, 3);
+        MatchingGeometryAlgorithms.ComputeSobelGradients32F(sceneGray, sceneGx, sceneGy);
         var gradX = ToDoubleGrid(sceneGx); var gradY = ToDoubleGrid(sceneGy);
 
         var edgeMask = EdgeMask(sceneEdges);
@@ -601,8 +600,7 @@ internal static class ChamferTemplateModels
         using var edges = new Mat(); JLVisionOperators.Canny(gray, edges, low, high);
         var originX = (gray.Width - 1) / 2d; var originY = (gray.Height - 1) / 2d;
         using var gx = new Mat(); using var gy = new Mat();
-        Cv2.Sobel(gray, gx, MatType.CV_32F, 1, 0, 3);
-        Cv2.Sobel(gray, gy, MatType.CV_32F, 0, 1, 3);
+        MatchingGeometryAlgorithms.ComputeSobelGradients32F(gray, gx, gy);
         var rawPoints = ManagedShapeMatch.OrientedEdgePoints(edges, gx, gy, originX, originY);
         var model = ChamferShapeMatching.BuildModel(rawPoints, maxPoints);
         if (model.Length < 8)

@@ -28,6 +28,7 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
         WorkflowDefinition Workflow,
         RunTraceContext Context,
         bool StrongDurability,
+        long EnqueuedTimestamp,
         TaskCompletionSource Persisted);
     private readonly Channel<Item> _queue;
     private readonly Func<WorkflowRunResult, WorkflowDefinition, RunTraceContext, bool, CancellationToken, Task> _persist;
@@ -95,7 +96,7 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
         CancellationToken ct)
     {
         Interlocked.Increment(ref _pending);
-        var item = new Item(result, workflow, context, strongDurability, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var item = new Item(result, workflow, context, strongDurability, System.Diagnostics.Stopwatch.GetTimestamp(), new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
         var accepted = false;
         try
         {
@@ -120,6 +121,8 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
     {
         await foreach (var item in _queue.Reader.ReadAllAsync())
         {
+            var waitMs = Math.Max(0, (System.Diagnostics.Stopwatch.GetTimestamp() - item.EnqueuedTimestamp) * 1000d / System.Diagnostics.Stopwatch.Frequency);
+            VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordQueueWait("production-trace", waitMs, PendingCount);
             using var images = item.Result.DeferredArtifacts;
             try
             {
@@ -146,6 +149,7 @@ public sealed class ProductionTraceWriter : IAsyncDisposable
             }
             catch (Exception ex)
             {
+                VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordTraceWriteFailure("production-trace");
                 Interlocked.CompareExchange(ref _failure, ex, null);
                 item.Persisted.TrySetException(new InvalidOperationException($"Run {item.Result.RunId} trace persistence failed.", ex));
                 _ = item.Persisted.Task.Exception; // callers using EnqueueAsync do not await the commit task.

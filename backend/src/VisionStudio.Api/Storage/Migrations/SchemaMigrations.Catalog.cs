@@ -114,7 +114,14 @@ public sealed partial class SqliteSchemaMigrationRunner
         // 2026-12-23（L02/L05 同步帧组回放）：多帧原始图像组按 manifest + frames/ 目录落盘，
         // 追溯行记录清单路径、总字节与来源节点，支持数据集导入、批量回放与过期清理。
         new(49, "Offline synchronized FrameSet replay artifacts", "", ApplyOfflineReplayFrameSetArtifactsAsync,
-            "run_traces replay frameset artifact metadata columns")
+            "run_traces replay frameset artifact metadata columns"),
+        // 2026-12-25：追溯分层存储、工位/产品维度保留与归档索引。
+        new(50, "Traceability station, product, storage tier, and archive metadata", "", ApplyTraceabilityTierAndArchiveColumnsAsync,
+            "run_traces.station_id + product_code + storage_tier + archived_at + archive_location + indexes"),
+        // 2026-12-25：统一 API 契约——幂等键持久化、异步任务状态表与审计设备身份扩展。
+        new(51, "API idempotency records, task status table, and audit device identity", ApiContractSchemaSql,
+            ApplyApiContractAndAuditDeviceColumnsAsync,
+            "idempotency_records + api_tasks + audit_events.device_id/device_name/service_token_id/api_version/idempotency_key/hash_version")
     ];
 
     private sealed class Migration

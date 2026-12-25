@@ -29,6 +29,8 @@ jobs:
   # 节点行为可能存在差异，这个差异必须留在自动化验证里而不是文档里。
   backend:
     runs-on: windows-latest
+    permissions:
+      contents: read
     timeout-minutes: 25
     env:
       # 棘轮：2026-11-13 实测行 85.0% / 分支 62.5%，各取 84 / 62 留约 1 点余量。
@@ -38,25 +40,32 @@ jobs:
       DOTNET_NOLOGO: '1'
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Verify required CI tools
+        shell: pwsh
+        run: |
+          dotnet --version
+          python --version
+          pwsh --version
+          bash --version | Select-Object -First 1
       - name: Cache NuGet packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
           restore-keys: nuget-${{ runner.os }}-
       - name: Run backend quality gate
         shell: pwsh
-        run: ./scripts/quality-gate.ps1 -Scope Backend
+        run: ./scripts/quality-gate.ps1 -Scope Backend -Mode Release
       - name: Upload coverage and TRX artifacts
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-and-test-results
           path: artifacts/test-results
@@ -67,6 +76,8 @@ jobs:
   # （数据迁移回归、警告基线）在 GitHub Ubuntu runner 上也有 pwsh，会真实执行而不是跳过。
   backend-linux:
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -82,24 +93,29 @@ jobs:
       DOTNET_NOLOGO: '1'
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
+      - name: Verify required CI tools
+        run: |
+          dotnet --version
+          python3 --version
+          pwsh --version
       - name: Cache NuGet packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-${{ matrix.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
           restore-keys: nuget-${{ runner.os }}-${{ matrix.os }}-
       - name: Run backend quality gate (Linux)
-        run: bash ./scripts/quality-gate.sh --scope Backend
+        run: bash ./scripts/quality-gate.sh --scope Backend --mode release
       - name: Upload coverage and TRX artifacts (Linux)
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: coverage-and-test-results-linux-${{ matrix.os }}
           path: artifacts/test-results
@@ -112,25 +128,27 @@ jobs:
   #   · 发布包启动测试（publish-runtime.sh 的候选/安全双姿势冒烟 + 最终包持久数据根启动）。
   linux-platform:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 35
     env:
       DOTNET_NOLOGO: '1'
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Cache NuGet packages
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/.nuget/packages
           key: nuget-${{ runner.os }}-platform-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
@@ -139,7 +157,7 @@ jobs:
         run: bash ./scripts/linux-platform-gate.sh
       - name: Upload Linux platform evidence
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: linux-platform-gate
           path: artifacts/test-results
@@ -153,22 +171,24 @@ jobs:
     needs: [backend, backend-linux]
     if: always()
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
     timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-22.04, ubuntu-24.04]
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Download Windows test results
         continue-on-error: true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: coverage-and-test-results
           path: trx-windows
       - name: Download Linux test results (${{ matrix.os }})
         continue-on-error: true
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
         with:
           name: coverage-and-test-results-linux-${{ matrix.os }}
           path: trx-linux
@@ -178,6 +198,9 @@ jobs:
           linux_trx="$(find trx-linux -name '*.trx' 2>/dev/null | head -n 1 || true)"
           if [[ -z "$windows_trx" || -z "$linux_trx" ]]; then
             echo "::warning::一侧（或两侧）没有 TRX 结果（构建可能在测试前失败），跳过对比。"
+            if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+              echo "- Skipped check: cross-platform TRX comparison (${{ matrix.os }}) — missing TRX artifact." >> "$GITHUB_STEP_SUMMARY"
+            fi
             exit 0
           fi
           mkdir -p artifacts/report
@@ -191,7 +214,7 @@ jobs:
           cat "artifacts/report/cross-platform-report-${{ matrix.os }}.md" >> "$GITHUB_STEP_SUMMARY"
       - name: Upload cross-platform report
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cross-platform-report-${{ matrix.os }}
           path: artifacts/report
@@ -208,14 +231,16 @@ jobs:
   linux-arm64:
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_arm64 }}
     runs-on: ubuntu-24.04-arm
+    permissions:
+      contents: read
     continue-on-error: true
     timeout-minutes: 25
     env:
       DOTNET_NOLOGO: '1'
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
       - name: Build backend (managed, linux-arm64)
@@ -235,34 +260,66 @@ jobs:
 
   frontend:
     runs-on: windows-latest
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
           cache-dependency-path: frontend/package-lock.json
-      - uses: actions/setup-python@v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
         with:
           python-version: '3.13'
       - name: Run frontend quality gate
         shell: pwsh
-        run: ./scripts/quality-gate.ps1 -Scope Frontend
+        run: ./scripts/quality-gate.ps1 -Scope Frontend -Mode Release
+
+  api-contract-sync:
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    env:
+      DOTNET_NOLOGO: '1'
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
+        with:
+          dotnet-version: '10.0.x'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: frontend/tools/contract-gen/package-lock.json
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('backend/**/*.csproj', 'backend/**/Directory.Packages.props') }}
+          restore-keys: nuget-${{ runner.os }}-
+      - name: Verify API contract files are in sync
+        shell: pwsh
+        run: ./scripts/sync-api-contracts.ps1 -Check
 
   # e2e 单列：真浏览器 + 构建产物，稳定性与耗时都和单测不同量级，混在一起会把
   # "测试挂了"和"浏览器没起来"混成一个红叉。
   e2e:
     runs-on: windows-latest
+    permissions:
+      contents: read
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # 真后端冒烟（2026-11-12）：real-backend-smoke.spec.ts 需要一个真实宿主，
       # 由 quality-gate.ps1 -Scope E2E 先 build 再拉起；没有 SDK 就只剩桩化用例在跑。
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6
         with:
           dotnet-version: '10.0.x'
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: '24'
           cache: npm
@@ -271,17 +328,17 @@ jobs:
       # %USERPROFILE%\AppData\Local\ms-playwright。key 跟 package-lock 走，
       # 依赖版本不变时不再每轮重新下载完整 Chromium（约 130 MiB）。
       - name: Cache Playwright browsers
-        uses: actions/cache@v6
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: ~/AppData/Local/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('frontend/package-lock.json') }}
           restore-keys: playwright-${{ runner.os }}-
       - name: Run frontend e2e gate
         shell: pwsh
-        run: ./scripts/quality-gate.ps1 -Scope E2E
+        run: ./scripts/quality-gate.ps1 -Scope E2E -Mode Release
       - name: Upload Playwright report
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: playwright-report
           # 与 playwright.config.ts 的 html reporter outputFolder 保持一致；原先指向

@@ -131,7 +131,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                         using var inverted = new Mat();
-                        Cv2.BitwiseNot(variant.Image, inverted);
+                        RecognitionImageAlgorithms.BitwiseNot(variant.Image, inverted);
                         attempts++;
                         AddDecoded(Decode(inverted, formats, tryHarder, multiple, cancellationToken), variant.Name, true);
                         if (resultsFound.Count > maxResults || !multiple && resultsFound.Count > 0) break;
@@ -169,7 +169,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
                             if (resultsFound.Count > maxResults) break;
                             if (!tryInverted) continue;
                             using var inverted = new Mat();
-                            Cv2.BitwiseNot(view, inverted);
+                            RecognitionImageAlgorithms.BitwiseNot(view, inverted);
                             tileAttempts++;
                             AddDecoded(Decode(inverted, recoveryFormats, tryHarder, false, cancellationToken), variant.Name, true, tile.X, tile.Y);
                             if (resultsFound.Count > maxResults) break;
@@ -318,7 +318,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
             if (preprocess is "auto" or "otsu")
             {
                 var otsu = new Mat();
-                try { Cv2.Threshold(source, otsu, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu); variants.Add(("otsu", otsu)); }
+                try { RecognitionImageAlgorithms.ThresholdOtsu(source, otsu); variants.Add(("otsu", otsu)); }
                 catch { otsu.Dispose(); throw; }
             }
             if (preprocess is "auto" or "adaptive")
@@ -333,7 +333,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
                     var adaptive = new Mat();
                     try
                     {
-                        Cv2.AdaptiveThreshold(source, adaptive, 255, AdaptiveThresholdTypes.MeanC,
+                        RecognitionImageAlgorithms.AdaptiveThreshold(source, adaptive, 255, AdaptiveThresholdTypes.MeanC,
                             ThresholdTypes.Binary, blockSize, adaptiveConstant);
                         variants.Add(("adaptive", adaptive));
                     }
@@ -402,7 +402,7 @@ public sealed class BarcodeDecodeNode : IVisionNodeExecutor
         if (roi is null) return source.Clone();
         roi.ValidateForMeasurement(token);
         using var mask = roi.BuildMask(source.Size(), token);
-        if (Cv2.CountNonZero(mask) == 0)
+        if (RecognitionImageAlgorithms.CountNonZero(mask) == 0)
             throw new InvalidOperationException("Barcode ROI does not overlap the input image.");
         var result = new Mat(source.Size(), source.Type(), Scalar.All(255));
         try { source.CopyTo(result, mask); return result; }
@@ -585,20 +585,20 @@ var source = context.RequireImage("image").Mat;
             if (Math.Abs(scale - 1) > 1e-9)
             {
                 var resized = new Mat();
-                Cv2.Resize(current, resized, new Size(Math.Max(1, (int)Math.Round(current.Width * scale)), Math.Max(1, (int)Math.Round(current.Height * scale))), 0, 0, InterpolationFlags.Cubic);
+                RecognitionImageAlgorithms.ResizeCubic(current, resized, new Size(Math.Max(1, (int)Math.Round(current.Width * scale)), Math.Max(1, (int)Math.Round(current.Height * scale))));
                 current.Dispose(); current = resized;
             }
             if (binarize != "none")
             {
                 var binary = new Mat();
-                if (binarize == "otsu") Cv2.Threshold(current, binary, 0, 255, ThresholdTypes.Binary | ThresholdTypes.Otsu);
-                else Cv2.AdaptiveThreshold(current, binary, 255, AdaptiveThresholdTypes.GaussianC, ThresholdTypes.Binary, 31, 10);
+                if (binarize == "otsu") RecognitionImageAlgorithms.ThresholdOtsu(current, binary);
+                else RecognitionImageAlgorithms.AdaptiveThreshold(current, binary, 255, AdaptiveThresholdTypes.GaussianC, ThresholdTypes.Binary, 31, 10);
                 current.Dispose(); current = binary;
             }
             if (invert)
             {
                 var inverted = new Mat();
-                Cv2.BitwiseNot(current, inverted);
+                RecognitionImageAlgorithms.BitwiseNot(current, inverted);
                 current.Dispose(); current = inverted;
             }
             return current;

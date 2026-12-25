@@ -12,6 +12,21 @@ namespace VisionStudio.Engine.Tests;
 /// </summary>
 public sealed class NodeMaturityTests
 {
+    /// <summary>当前 ProductionRecommended 集合（具备标准化数据集、性能/内存基线与推荐范围）。</summary>
+    private static readonly string[] ExpectedProductionRecommended =
+    [
+        "calibration.detectBoard",
+        "feature.circle",
+        "feature.line",
+        "image.filter",
+        "image.morphology",
+        "image.threshold",
+        "match.shape",
+        "measure.blobs",
+        "measure.caliper",
+        "measure.caliperWidth"
+    ];
+
     /// <summary>当前 Experimental 集合（算法路径没有行为基线）。补了模型级用例就把类型移出这里。</summary>
     private static readonly string[] ExpectedExperimental =
     [
@@ -105,6 +120,39 @@ public sealed class NodeMaturityTests
         // 期望表按类型名字符串序排列，diff 时一眼能看出谁升级/降级了。
         Assert.Equal(ExpectedExperimental, TypesAt(NodeMaturity.Experimental));
         Assert.Equal(ExpectedPreview, TypesAt(NodeMaturity.Preview));
+        Assert.Equal(ExpectedProductionRecommended, TypesAt(NodeMaturity.ProductionRecommended));
+    }
+
+    [Fact]
+    public void ProductionRecommendedNodes_HaveCompleteDataDrivenMetadata()
+    {
+        var catalog = BuiltInNodeCatalog.Items.ToDictionary(item => item.Type, StringComparer.OrdinalIgnoreCase);
+        foreach (var type in ExpectedProductionRecommended)
+        {
+            var item = catalog[type];
+            Assert.Equal(NodeMaturity.ProductionRecommended, item.Maturity);
+            Assert.NotNull(item.MaturityMetadata);
+            Assert.False(string.IsNullOrWhiteSpace(item.MaturityMetadata!.RecommendedScope), $"{type} 缺少 RecommendedScope。");
+            Assert.False(string.IsNullOrWhiteSpace(item.MaturityMetadata.DatasetId), $"{type} 缺少 DatasetId。");
+            Assert.NotEmpty(item.MaturityMetadata.ParameterRanges ?? []);
+            Assert.False(string.IsNullOrWhiteSpace(item.MaturityMetadata.AccuracyMetric), $"{type} 缺少 AccuracyMetric。");
+            Assert.False(string.IsNullOrWhiteSpace(item.MaturityMetadata.StabilityMetric), $"{type} 缺少 StabilityMetric。");
+            Assert.True(item.MaturityMetadata.MaxRuntimeMs > 0, $"{type} 缺少 MaxRuntimeMs。");
+            Assert.True(item.MaturityMetadata.MaxMemoryDeltaMb > 0, $"{type} 缺少 MaxMemoryDeltaMb。");
+            Assert.False(string.IsNullOrWhiteSpace(item.MaturityMetadata.DiagnosticHint), $"{type} 缺少 DiagnosticHint。");
+            Assert.NotEmpty(item.MaturityMetadata.VersionChangelog ?? []);
+        }
+    }
+
+    [Fact]
+    public void DeclaredNodes_AlwaysExposeRecommendedScopeInCatalog()
+    {
+        var catalog = BuiltInNodeCatalog.Items.ToDictionary(item => item.Type, StringComparer.OrdinalIgnoreCase);
+        foreach (var (type, _) in NodeMaturityCatalog.Declarations)
+        {
+            Assert.NotNull(catalog[type].MaturityMetadata);
+            Assert.False(string.IsNullOrWhiteSpace(catalog[type].MaturityMetadata!.RecommendedScope));
+        }
     }
 
     [Fact]

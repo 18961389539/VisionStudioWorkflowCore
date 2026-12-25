@@ -384,7 +384,7 @@ public static class ReferenceRegistration
     }
 }
 
-public static class ReferenceCompareOperations
+public static partial class ReferenceCompareOperations
 {
     /// <summary>
     /// Fills the holes of a binary mask in place: the external contours of the mask are filled, so
@@ -717,5 +717,53 @@ public static class ReferenceCompareOperations
         for (var i = 0; i < length; i++)
             if (labels[i] > 0 && hasStrong[labels[i]]) result[i] = 255;
         return result;
+    }
+
+    public static byte[] DilateEllipse(byte[] mask, int width, int height, int radius)
+    {
+        using var defectMat = new Mat(height, width, MatType.CV_8UC1);
+        defectMat.SetArray(mask);
+        using var kernel = Cv2.GetStructuringElement(MorphShapes.Ellipse, new Size(2 * radius + 1, 2 * radius + 1));
+        using var dilated = new Mat();
+        Cv2.Dilate(defectMat, dilated, kernel);
+        dilated.GetArray(out byte[] dilatedBytes);
+        return dilatedBytes;
+    }
+
+    public static float[] ComputeGradientMagnitude(float[] values, int width, int height)
+    {
+        using var mat = new Mat(height, width, MatType.CV_32FC1);
+        mat.SetArray(values);
+        using var gx = new Mat();
+        using var gy = new Mat();
+        using var mag = new Mat();
+        Cv2.Sobel(mat, gx, MatType.CV_32F, 1, 0, 3);
+        Cv2.Sobel(mat, gy, MatType.CV_32F, 0, 1, 3);
+        Cv2.Magnitude(gx, gy, mag);
+        mag.GetArray(out float[] result);
+        return result;
+    }
+
+    public static Mat BuildInfernoHeatmap(byte[] grayBytes, int width, int height)
+    {
+        using var gray = new Mat(height, width, MatType.CV_8UC1);
+        gray.SetArray(grayBytes);
+        var color = new Mat();
+        try
+        {
+            Cv2.ApplyColorMap(gray, color, ColormapTypes.Inferno);
+            return color;
+        }
+        catch
+        {
+            color.Dispose();
+            throw;
+        }
+    }
+
+    public static double ComputeContourPerimeter(IReadOnlyList<VisionPoint2D> contour)
+    {
+        var contourPoints = contour.Select(point => new Point((int)Math.Round(point.X), (int)Math.Round(point.Y))).ToArray();
+        return Cv2.ArcLength(contourPoints, true);
     }
 }

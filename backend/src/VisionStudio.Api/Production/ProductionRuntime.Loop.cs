@@ -50,7 +50,8 @@ internal sealed partial class ProductionStationRuntime
             var runId = RunTraceRecorder.NewRunId();
             cycleActivity?.SetTag("production.run_id", runId);
             var traceContext = new RunTraceContext(_traceSource, locked.JobId, locked.Version, locked.WorkflowHash,
-                DependencyManifestHash: locked.DependencyManifest.ManifestHash);
+                DependencyManifestHash: locked.DependencyManifest.ManifestHash,
+                StationId: _stationId);
             bool sideEffectsAtStart;
             lock (_stateSync) sideEffectsAtStart = _hasDeviceSideEffects;
             string? startRecordError = null;
@@ -725,6 +726,17 @@ internal sealed partial class ProductionStationRuntime
             refused = new WorkflowRunResult(runId, false, cycleClock.Elapsed.TotalMilliseconds, false, 0, 0, [], [], null, memoryReason, "Error")
             {
                 ErrorCode = VisionRunErrorCodes.MemoryBudget
+            };
+            return false;
+        }
+
+        var backpressure = _storageCapacity.EvaluateBackpressure(isCriticalArtifact: true);
+        if (backpressure == StorageBackpressureDecision.Block)
+        {
+            refused = new WorkflowRunResult(runId, false, cycleClock.Elapsed.TotalMilliseconds, false, 0, 0, [], [], null,
+                "Storage capacity backpressure blocked cycle execution due to low disk space.", "Error")
+            {
+                ErrorCode = VisionRunErrorCodes.RuntimeError
             };
             return false;
         }

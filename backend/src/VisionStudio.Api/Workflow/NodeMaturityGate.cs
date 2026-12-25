@@ -24,10 +24,15 @@ public static class NodeMaturityGate
     public sealed record AcknowledgementRequired(string Code, string Message, IReadOnlyList<Finding> Findings)
     {
         public const string ResponseCode = "NODE_MATURITY_ACK_REQUIRED";
+        public const string AdminOverrideRequiredCode = "NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED";
     }
 
+    public static bool HasUnapprovedExperimental(IReadOnlyList<Finding> findings)
+        => findings.Any(f => string.Equals(f.Maturity, nameof(NodeMaturity.Experimental), StringComparison.OrdinalIgnoreCase));
+
     /// <summary>
-    /// 扫描工作流里所有非 Stable 节点，按 Experimental 优先排序（风险高的排前面）。
+    /// 扫描工作流里所有未成熟节点（Experimental / Preview），按 Experimental 优先排序（风险高的排前面）。
+    /// Stable 与 ProductionRecommended 节点视为已通过验证，不产生门禁告警。
     ///
     /// 已知边界：<c>module.call</c> 引用的模块内部节点不在本工作流的 Nodes 列表里，本门禁不递归展开。
     /// 模块发布走的是同一条 <c>jobs publish</c> 路径，因此模块自身发布时已被门禁覆盖；
@@ -41,7 +46,7 @@ public static class NodeMaturityGate
         {
             if (string.IsNullOrWhiteSpace(node.Type)) continue;
             if (!NodeMaturityCatalog.Declarations.TryGetValue(node.Type, out var declaration)) continue;
-            if (declaration.Maturity == NodeMaturity.Stable) continue;
+            if (declaration.Maturity is NodeMaturity.Stable or NodeMaturity.ProductionRecommended) continue;
             findings.Add(new Finding(
                 node.Id,
                 node.Type,

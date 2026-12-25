@@ -162,7 +162,7 @@ internal static class PreprocessP1Diagnostics
     public static (long Count, Rect Bounds) Roi(Mat? mask, Size canvas)
     {
         if (mask is null || mask.Empty()) return ((long)canvas.Width * canvas.Height, new Rect(0, 0, canvas.Width, canvas.Height));
-        var count = Cv2.CountNonZero(mask);
+        var count = (long)VisionStudio.Algorithms.OpenCvNodeAlgorithms.CountNonZero(mask);
         var bounds = VisionRoiOpenCvExtensions.BoundsOf(mask);
         return (count, bounds);
     }
@@ -184,46 +184,12 @@ internal static class PreprocessP1Diagnostics
     }
 
     public static bool IsBinary(Mat source)
-    {
-        if (source.Empty()) return false;
-        using var values = new Mat();
-        using var equal = new Mat();
-        for (var channel = 0; channel < source.Channels(); channel++)
-        {
-            if (source.Channels() == 1) source.CopyTo(values);
-            else Cv2.ExtractChannel(source, values, channel);
-            Cv2.MinMaxLoc(values, out double min, out double max);
-            if (!double.IsFinite(min) || !double.IsFinite(max) || min < 0) return false;
-            if (min == max) continue;
-            Cv2.Compare(values, min, equal, CmpTypes.EQ);
-            var atMin = Cv2.CountNonZero(equal);
-            Cv2.Compare(values, max, equal, CmpTypes.EQ);
-            if (atMin + Cv2.CountNonZero(equal) != values.Rows * values.Cols) return false;
-        }
-        return true;
-    }
+        => VisionStudio.Algorithms.PreprocessNodeAlgorithms.IsBinary(source);
 
     public static (long Low, long High, double Ratio) ByteSaturation(Mat mat, byte maximum)
     {
         if (mat.Empty() || mat.Depth() != MatType.CV_8U) return (0, 0, 0);
-        using var channel = new Mat();
-        using var low = new Mat();
-        using var high = new Mat();
-        var lowCount = 0;
-        var highCount = 0;
-        for (var index = 0; index < mat.Channels(); index++)
-        {
-            // CountNonZero requires a single-channel input; count scalar samples so the
-            // numerator and denominator both include every channel of a color image.
-            if (mat.Channels() == 1) mat.CopyTo(channel);
-            else Cv2.ExtractChannel(mat, channel, index);
-            Cv2.Compare(channel, Scalar.All(0), low, CmpTypes.LE);
-            Cv2.Compare(channel, Scalar.All(maximum), high, CmpTypes.GE);
-            lowCount += Cv2.CountNonZero(low);
-            highCount += Cv2.CountNonZero(high);
-        }
-        var samples = (long)mat.Total() * mat.Channels();
-        return (lowCount, highCount, samples == 0 ? 0 : (double)(lowCount + highCount) / samples);
+        return VisionStudio.Algorithms.PreprocessNodeAlgorithms.CountSaturation(mat, maximum);
     }
 
     /// <summary>
@@ -240,21 +206,8 @@ internal static class PreprocessP1Diagnostics
         }
         if (mat.Depth() == MatType.CV_16U)
         {
-            using var channel = new Mat();
-            using var lowMask = new Mat();
-            using var highMask = new Mat();
-            long low = 0, high = 0;
-            for (var index = 0; index < mat.Channels(); index++)
-            {
-                if (mat.Channels() == 1) mat.CopyTo(channel);
-                else Cv2.ExtractChannel(mat, channel, index);
-                Cv2.Compare(channel, Scalar.All(0), lowMask, CmpTypes.LE);
-                Cv2.Compare(channel, Scalar.All(65535), highMask, CmpTypes.GE);
-                low += Cv2.CountNonZero(lowMask);
-                high += Cv2.CountNonZero(highMask);
-            }
-            var samples = (long)mat.Total() * mat.Channels();
-            return (low, high, samples == 0 ? 0 : (double)(low + high) / samples, 0, "uint16-0..65535");
+            var (low, high, ratio) = VisionStudio.Algorithms.PreprocessNodeAlgorithms.CountSaturation(mat, 65535);
+            return (low, high, ratio, 0, "uint16-0..65535");
         }
         if (mat.Depth() == MatType.CV_32F || mat.Depth() == MatType.CV_64F)
         {
@@ -277,11 +230,7 @@ internal static class PreprocessP1Diagnostics
     }
 
     public static (double Min, double Max) Range(Mat mat)
-    {
-        if (mat.Empty()) return (0, 0);
-        Cv2.MinMaxLoc(mat, out double min, out double max);
-        return (min, max);
-    }
+        => VisionStudio.Algorithms.PreprocessNodeAlgorithms.Range(mat);
 
     public static int FiniteCount(Mat mat)
     {

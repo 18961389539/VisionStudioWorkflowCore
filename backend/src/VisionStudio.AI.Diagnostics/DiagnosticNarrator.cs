@@ -9,7 +9,7 @@ namespace VisionStudio.AI.Diagnostics;
 /// 诊断叙述生成器：规则引擎负责“是什么/怎么调”，模型只负责把结构化结论解释成自然语言。
 /// 模型离线、超时或返回空文本时自动回退到本地确定性叙述，保证诊断功能不依赖网络。
 /// </summary>
-public sealed class DiagnosticNarrator(AiProviderRegistry providers)
+public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocationAuditor? auditor = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly AiProviderRegistry _providers = providers ?? throw new ArgumentNullException(nameof(providers));
@@ -68,6 +68,29 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers)
             ContainsCustomerImage: false,
             MaxOutputChars: 4000);
         var completion = await client.CompleteAsync(request, cancellationToken).ConfigureAwait(false);
+        if (auditor is not null)
+        {
+            await auditor.RecordAsync(new AiInvocationTrace(
+                TraceId: $"ai-trace-{Guid.NewGuid():N}"[..22],
+                Purpose: request.Purpose,
+                PlanId: null,
+                SuggestionId: null,
+                Actor: null,
+                Role: null,
+                SystemPrompt: request.SystemPrompt,
+                UserPrompt: request.UserPrompt,
+                ProviderId: client.Descriptor.Id,
+                ModelVersion: client.Descriptor.Model,
+                IsLocalProvider: client.Descriptor.IsLocal,
+                ToolCalls: [new AiToolCallRecord("CircleTuningAdvisor.Advise", $"node={input.NodeId}", "Success", 0)],
+                FinalStatus: completion.Success ? "Completed" : "FallbackLocal",
+                FinalResultSummary: completion.Success ? "AI narrative generated" : completion.Error,
+                ApprovalId: null,
+                PreExecutionVersionId: null,
+                RegressionStatus: null,
+                CreatedAt: DateTimeOffset.UtcNow,
+                CompletedAt: DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
+        }
         if (completion.Success && !string.IsNullOrWhiteSpace(completion.Text))
             return new CircleDiagnosticNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true);
         return new CircleDiagnosticNarrative(local, "local-rules", AiUsed: false, completion.Error);
@@ -161,6 +184,29 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers)
             ContainsCustomerImage: false,
             MaxOutputChars: 4000);
         var completion = await client.CompleteAsync(request, cancellationToken).ConfigureAwait(false);
+        if (auditor is not null)
+        {
+            await auditor.RecordAsync(new AiInvocationTrace(
+                TraceId: $"ai-trace-{Guid.NewGuid():N}"[..22],
+                Purpose: request.Purpose,
+                PlanId: null,
+                SuggestionId: null,
+                Actor: null,
+                Role: null,
+                SystemPrompt: request.SystemPrompt,
+                UserPrompt: request.UserPrompt,
+                ProviderId: client.Descriptor.Id,
+                ModelVersion: client.Descriptor.Model,
+                IsLocalProvider: client.Descriptor.IsLocal,
+                ToolCalls: [new AiToolCallRecord($"NodeTuningAdvisor.{result.AdvisorId}", $"node={result.NodeId}", "Success", 0)],
+                FinalStatus: completion.Success ? "Completed" : "FallbackLocal",
+                FinalResultSummary: completion.Success ? "AI node narrative generated" : completion.Error,
+                ApprovalId: null,
+                PreExecutionVersionId: null,
+                RegressionStatus: null,
+                CreatedAt: DateTimeOffset.UtcNow,
+                CompletedAt: DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
+        }
         if (completion.Success && !string.IsNullOrWhiteSpace(completion.Text))
             return new NodeDiagnosisNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true);
         return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false, completion.Error);

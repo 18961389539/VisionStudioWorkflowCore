@@ -6,10 +6,16 @@
  * 当 `API_BASE` 需要变化（如部署到子路径）时，只需改一处。
  */
 export const API_BASE = '/api';
+export const API_V1_BASE = '/api/v1';
 
 /** 拼接 API 基路径与相对路径；`apiUrl('jobs')` → '/api/jobs'。 */
 export function apiUrl(path: string): string {
   return `${API_BASE}/${path.replace(/^\//, '')}`;
+}
+
+/** 拼接 v1 API 基路径与相对路径；`apiV1Url('tasks')` → '/api/v1/tasks'。 */
+export function apiV1Url(path: string): string {
+  return `${API_V1_BASE}/${path.replace(/^\//, '')}`;
 }
 
 // ── jobs ──────────────────────────────────────────────────────────────────────
@@ -483,7 +489,24 @@ export const ai = {
   suggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}`),
   applySuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/apply`),
   undoSuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/undo`),
-  rejectSuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/reject`)
+  rejectSuggestion: (id: string) => apiUrl(`ai/suggestions/${encodeURIComponent(id)}/reject`),
+  plans: apiUrl('ai/plans'),
+  plan: (id: string) => apiUrl(`ai/plans/${encodeURIComponent(id)}`),
+  planFromSuggestion: (suggestionId: string) => apiUrl(`ai/plans/from-suggestion/${encodeURIComponent(suggestionId)}`),
+  planFromOptimization: (sessionId: string) => apiUrl(`ai/plans/from-optimization/${encodeURIComponent(sessionId)}`),
+  planFromSolution: (sessionId: string) => apiUrl(`ai/plans/from-solution/${encodeURIComponent(sessionId)}`),
+  executePlan: (id: string) => apiUrl(`ai/plans/${encodeURIComponent(id)}/execute`),
+  rollbackPlan: (id: string) => apiUrl(`ai/plans/${encodeURIComponent(id)}/rollback`),
+  auditTraces: (take = 100) => apiUrl(`ai/audit/traces?take=${take}`),
+  investigate: apiUrl('ai/investigate'),
+  cases: (query?: string, nodeType?: string, take = 20) => {
+    const params = new URLSearchParams();
+    if (query) params.set('q', query);
+    if (nodeType) params.set('nodeType', nodeType);
+    params.set('take', String(take));
+    return apiUrl(`ai/cases?${params.toString()}`);
+  },
+  workflowRefactor: apiUrl('ai/workflows/refactor')
 } as const;
 
 // ── diagnostics ───────────────────────────────────────────────────────────────
@@ -492,8 +515,13 @@ export const diagnostics = {
   events: apiUrl('diagnostics/events?take=250'),
   assets: apiUrl('diagnostics/assets'),
   nodeDurations: apiUrl('diagnostics/node-durations'),
+  deploymentPreflight: (probeBrowserVersion = false) =>
+    apiUrl(`diagnostics/deployment-preflight${probeBrowserVersion ? '?probeBrowserVersion=true' : ''}`),
   bundle: apiUrl('diagnostics/bundle'),
-  fieldPackage: apiUrl('diagnostics/field-package')
+  fieldPackage: apiUrl('diagnostics/field-package'),
+  reproPackage: apiUrl('diagnostics/repro-package'),
+  logLevel: apiUrl('diagnostics/log-level'),
+  fieldObservability: (take = 20) => apiUrl(`observability/field?take=${take}`)
 } as const;
 
 // ── security ──────────────────────────────────────────────────────────────────
@@ -560,5 +588,11 @@ export const acceptanceReports = {
   exportExcel: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/export/excel`),
   exportPdf: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/export/pdf`),
   previewHtml: (reportId: string) => apiUrl(`acceptance-reports/${encodeURIComponent(reportId)}/preview.html`)
+} as const;
+
+// ── tasks (v1 unified status) ────────────────────────────────────────────────
+export const tasks = {
+  list: (query?: string) => apiV1Url(query ? `tasks?${query}` : 'tasks'),
+  byId: (taskId: string) => apiV1Url(`tasks/${encodeURIComponent(taskId)}`)
 } as const;
 

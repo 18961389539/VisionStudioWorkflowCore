@@ -933,7 +933,15 @@ export const messages = {
   'metrology.chart.grrContribution': { zh: 'GR&R 贡献率图（%Study Variation）', en: 'GR&R contribution (%Study Variation)' },
   'metrology.chart.loadingError': { zh: '装夹误差分布', en: 'Loading error distribution' },
   'metrology.chart.uncertaintyContribution': { zh: '不确定度分量方差贡献率', en: 'Uncertainty variance contribution' },
-  'metrology.chart.guardbandDecision': { zh: '临界尺寸保护带判定分布', en: 'Guardband decision distribution' }
+  'metrology.chart.guardbandDecision': { zh: '临界尺寸保护带判定分布', en: 'Guardband decision distribution' },
+
+  // ── 离线回放 / replay ─────────────────────────────────────────────────────
+  'replay.readyWithFrameSet': { zh: '回放已就绪 · 输入（同步帧组已保存）', en: 'Replay ready · input (synchronized frame set saved)' },
+  'replay.readyWithInput': { zh: '回放已就绪 · 输入已保存', en: 'Replay ready · input saved' },
+  'replay.readyOptionalInput': { zh: '回放已就绪 · 输入非必需', en: 'Replay ready · input optional' },
+
+  // ── 验收报告 / acceptance ─────────────────────────────────────────────────
+  'acceptance.noSamples': { zh: '无样本', en: 'No samples' }
 } as const;
 
 export type MessageKey = keyof typeof messages;

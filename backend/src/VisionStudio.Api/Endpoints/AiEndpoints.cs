@@ -2,6 +2,7 @@ using VisionStudio.AI.Abstractions;
 using VisionStudio.AI.Diagnostics;
 using VisionStudio.AI.RootCause;
 using VisionStudio.Api.AI;
+using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Media;
 using VisionStudio.Api.Security;
 using VisionStudio.Optimization;
@@ -110,7 +111,8 @@ public static class AiEndpoints
                 return Results.Ok(session);
             })
             .Produces<OptimizationSession>()
-            .RequireEngineer("ai.optimization.session.start", "ai");
+            .RequireEngineer("ai.optimization.session.start", "ai")
+            .WithIdempotency();
 
         app.MapGet("/api/ai/optimization/sessions", async (int? take, OptimizationSessionService service, CancellationToken ct) =>
                 Results.Ok(await service.ListAsync(take ?? 50, ct)))
@@ -126,16 +128,18 @@ public static class AiEndpoints
                 string id,
                 OptimizationDecisionRequest? request,
                 HttpContext context,
+                Infrastructure.TaskStatusService tasks,
                 OptimizationSessionService service,
                 CancellationToken ct) =>
             {
                 AuditContext.SetTarget(context, id);
                 var actor = context.User.Identity?.Name;
-                return Results.Ok(await service.AdoptAsync(id, request, actor, ct));
+                return Results.Ok(await tasks.TrackAsync("ai.optimization.adopt", context, id, () => service.AdoptAsync(id, request, actor, ct), ct));
             })
             .Produces<OptimizationAdoptionResult>()
             .RequireEngineer("ai.optimization.session.adopt", "ai")
-            .WithAudit("ai.optimization.session.adopt", "ai");
+            .WithAudit("ai.optimization.session.adopt", "ai")
+            .WithIdempotency();
 
         app.MapPost("/api/ai/optimization/sessions/{id}/reject", async (
                 string id,
@@ -150,7 +154,8 @@ public static class AiEndpoints
             })
             .Produces<OptimizationSession>()
             .RequireEngineer("ai.optimization.session.reject", "ai")
-            .WithAudit("ai.optimization.session.reject", "ai");
+            .WithAudit("ai.optimization.session.reject", "ai")
+            .WithIdempotency();
 
         app.MapPost("/api/ai/root-cause/analyze", (
                 RootCauseAnalysisRequest request,
@@ -380,6 +385,170 @@ public static class AiEndpoints
             })
             .Produces<AiSuggestionRecord>()
             .RequireEngineer("ai.suggestions.reject", "ai");
+
+        // 工业安全边界：先生成修改计划，默认不执行；高危操作需审批；执行前自动创建版本；执行后自动回归。
+        app.MapPost("/api/ai/plans", async (
+                CreateAiModificationPlanRequest request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                var plan = await service.CreatePlanAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, plan.PlanId);
+                return Results.Ok(plan);
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.create", "ai");
+
+        app.MapPost("/api/ai/plans/from-suggestion/{suggestionId}", async (
+                string suggestionId,
+                CreatePlanFromSuggestionRequest? request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                var plan = await service.CreatePlanFromSuggestionAsync(suggestionId, request, context.User, ct);
+                AuditContext.SetTarget(context, plan.PlanId);
+                return Results.Ok(plan);
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.create.from-suggestion", "ai");
+
+        app.MapPost("/api/ai/plans/from-optimization/{sessionId}", async (
+                string sessionId,
+                CreatePlanFromOptimizationRequest? request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                var plan = await service.CreatePlanFromOptimizationAsync(sessionId, request, context.User, ct);
+                AuditContext.SetTarget(context, plan.PlanId);
+                return Results.Ok(plan);
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.create.from-optimization", "ai");
+
+        app.MapPost("/api/ai/plans/from-solution/{sessionId}", async (
+                string sessionId,
+                CreatePlanFromSolutionRequest? request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                var plan = await service.CreatePlanFromSolutionAsync(sessionId, request, context.User, ct);
+                AuditContext.SetTarget(context, plan.PlanId);
+                return Results.Ok(plan);
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.create.from-solution", "ai");
+
+        app.MapGet("/api/ai/plans", async (int? take, AiModificationPlanService service, CancellationToken ct) =>
+                Results.Ok(await service.ListAsync(take ?? 50, ct)))
+            .Produces<IReadOnlyList<AiModificationPlan>>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapGet("/api/ai/plans/{id}", async (string id, AiModificationPlanService service, CancellationToken ct) =>
+                Results.Ok(await service.GetAsync(id, ct)))
+            .Produces<AiModificationPlan>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/ai/plans/{id}/execute", async (
+                string id,
+                ExecuteAiModificationPlanRequest? request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                AuditContext.SetTarget(context, id);
+                var approvalId = context.Request.Headers[CriticalActionMiddleware.ApprovalHeader].FirstOrDefault();
+                try
+                {
+                    var executed = await service.ExecutePlanAsync(id, request, context.User, approvalId, ct);
+                    return Results.Ok(executed);
+                }
+                catch (AiApprovalRequiredException ex)
+                {
+                    return Results.Json(new CriticalActionApprovalRequired(
+                        ex.ApprovalId,
+                        ex.ActionId,
+                        ex.Target,
+                        "Pending",
+                        nameof(CriticalActionMode.Approve),
+                        ex.Message,
+                        null,
+                        ex.ApproverCapability), statusCode: StatusCodes.Status202Accepted);
+                }
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.execute", "ai");
+
+        app.MapPost("/api/ai/plans/{id}/rollback", async (
+                string id,
+                RollbackAiModificationPlanRequest? request,
+                HttpContext context,
+                AiModificationPlanService service,
+                CancellationToken ct) =>
+            {
+                AuditContext.SetTarget(context, id);
+                return Results.Ok(await service.RollbackPlanAsync(id, request, context.User, ct));
+            })
+            .Produces<AiModificationPlan>()
+            .RequireEngineer("ai.plans.rollback", "ai");
+
+        app.MapGet("/api/ai/audit/traces", async (int? take, VisionStudio.AI.Knowledge.AiInvocationAuditStore store, CancellationToken ct) =>
+                Results.Ok(await store.ListAsync(take ?? 100, ct)))
+            .Produces<IReadOnlyList<AiInvocationTrace>>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapGet("/api/ai/audit/traces/{traceId}", async (string traceId, VisionStudio.AI.Knowledge.AiInvocationAuditStore store, CancellationToken ct) =>
+            {
+                var trace = await store.GetAsync(traceId, ct);
+                return trace is null ? Results.NotFound() : Results.Ok(trace);
+            })
+            .Produces<AiInvocationTrace>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        // 只读调查型 Agent：串联追溯统计、Run 对比、节点耗时与审计变更，绝不直接修改任何配置。
+        app.MapPost("/api/ai/investigate", async (
+                AiInvestigationRequest request,
+                HttpContext context,
+                AiInvestigationAgentService agent,
+                CancellationToken ct) =>
+            {
+                var report = await agent.InvestigateAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, report.InvestigationId);
+                return Results.Ok(report);
+            })
+            .Produces<AiInvestigationReport>()
+            .RequireEngineer("ai.investigate", "ai");
+
+        // 历史成功案例检索 (Case Memory)
+        app.MapGet("/api/ai/cases", async (
+                string? q,
+                string? nodeType,
+                int? take,
+                VisionStudio.AI.Knowledge.AiCaseMemoryStore store,
+                CancellationToken ct) =>
+            {
+                var types = string.IsNullOrWhiteSpace(nodeType) ? null : new[] { nodeType.Trim() };
+                return Results.Ok(await store.SearchAsync(q, types, take ?? 20, ct));
+            })
+            .Produces<IReadOnlyList<AiCaseMatchResult>>()
+            .RequireAuthorization(SecurityPolicies.Engineer);
+
+        // LLM 约束工作流生成与重构（强制通过编译器校验，不直接修改现场工作流）
+        app.MapPost("/api/ai/workflows/refactor", async (
+                AiWorkflowRefactorRequest request,
+                HttpContext context,
+                AiWorkflowRefactorService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.RefactorAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.SuggestionId);
+                return Results.Ok(result);
+            })
+            .Produces<AiWorkflowRefactorResult>()
+            .RequireEngineer("ai.workflow.refactor", "ai");
 
         return app;
     }

@@ -1,11 +1,22 @@
+using VisionStudio.Api.Infrastructure;
+
 namespace VisionStudio.Api.Endpoints;
 
 public static class EndpointMapping
 {
     public static IEndpointRouteBuilder MapVisionStudioApi(this IEndpointRouteBuilder app)
     {
+        var versioned = new VersionedEndpointRouteBuilder(app);
+        MapCoreEndpoints(versioned);
+        versioned.Commit();
+        return app;
+    }
+
+    private static void MapCoreEndpoints(IEndpointRouteBuilder app)
+    {
         app.MapSecurityEndpoints();
         app.MapCriticalActionEndpoints();
+        app.MapTaskEndpoints();
         app.MapSystemEndpoints();
         app.MapPluginEndpoints();
         app.MapPluginWorkerEndpoints();
@@ -54,6 +65,5 @@ public static class EndpointMapping
         app.MapScriptEndpoints();
         app.MapNotificationEndpoints();
         app.MapShadowEndpoints();
-        return app;
     }
 }

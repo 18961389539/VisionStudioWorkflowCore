@@ -77,4 +77,32 @@ public sealed class ObservabilitySignalsTests
         Assert.True(snapshot.RecipePublishes["Publish"] >= 1);
         Assert.True(snapshot.RecipePublishes["Rollback"] >= 1);
     }
+
+    [Fact]
+    public void RecordExtendedSignals_TracksCameraQueueTimeoutTraceFailureFalseNegativeAndAi()
+    {
+        var before = ObservabilitySignals.Snapshot();
+        var runId = "obs-wf-" + Guid.NewGuid().ToString("N");
+        ObservabilitySignals.RecordWorkflow(runId, "OK", "Complete", "TestSource", 42.5);
+        ObservabilitySignals.RecordCameraAcquisition("cam-obs-test", 8.25, success: true);
+        ObservabilitySignals.RecordQueueWait("test-queue", 3.5, 2);
+        ObservabilitySignals.RecordDeviceTimeout("dev-obs-test", "modbus");
+        ObservabilitySignals.RecordTraceWriteFailure("test-trace");
+        ObservabilitySignals.RecordDispositionReview("OK", "NG");
+        ObservabilitySignals.RecordFalseNegative(2);
+        ObservabilitySignals.RecordAiOperation("diagnose-node", "local-rules", 15.0, success: true, detail: "ok");
+
+        var after = ObservabilitySignals.Snapshot();
+        Assert.Equal(42.5, after.WorkflowLastDurationMs!["TestSource"]);
+        Assert.Equal(8.25, after.CameraAcquisitionLastDurationMs!["cam-obs-test"]);
+        Assert.True(after.CameraAcquisitionCounts!["cam-obs-test"] >= 1);
+        Assert.Equal(3.5, after.QueueLastWaitMs!["test-queue"]);
+        Assert.Equal(2, after.QueueDepths!["test-queue"]);
+        Assert.True(after.DeviceTimeouts!["dev-obs-test|modbus"] >= 1);
+        Assert.True(after.TraceWriteFailures!["test-trace"] >= 1);
+        Assert.Equal(before.FalseNegatives + 3, after.FalseNegatives);
+        Assert.True(after.AiOperations!["diagnose-node|local-rules|ok"] >= 1);
+        Assert.Equal(15.0, after.AiOperationLastDurationMs!["diagnose-node"]);
+        Assert.NotEmpty(after.RecentAiOperations!);
+    }
 }

@@ -18,6 +18,7 @@ describe('node maturity level', () => {
   it('normalises the PascalCase enum emitted by the API', () => {
     expect(maturityLevel({ maturity: 'Preview' })).toBe('preview');
     expect(maturityLevel({ maturity: 'Experimental' })).toBe('experimental');
+    expect(maturityLevel({ maturity: 'ProductionRecommended' })).toBe('productionrecommended');
     expect(maturityLevel({ maturity: 'preview' })).toBe('preview');
     expect(maturityLevel({ maturity: 'Stable' })).toBe('stable');
   });
@@ -66,11 +67,14 @@ describe('node maturity level', () => {
     expect(maturityLabel('preview', 'en')).toBe('Preview');
     expect(maturityLabel('experimental', 'zh')).toBe('实验');
     expect(maturityLabel('experimental', 'en')).toBe('Experimental');
+    expect(maturityLabel('productionrecommended', 'zh')).toBe('生产推荐');
+    expect(maturityLabel('productionrecommended', 'en')).toBe('Prod Recommended');
 
     // 悬停说明要讲"为什么降级"，不能只是重复标签。
     expect(maturityTitle('preview', 'zh')).toContain('适用范围');
     expect(maturityTitle('experimental', 'zh')).toContain('行为基线');
     expect(maturityTitle('experimental', 'en')).toContain('behavioural baseline');
+    expect(maturityTitle('productionrecommended', 'zh', { maturityMetadata: { recommendedScope: '产线卡尺测量' } })).toContain('产线卡尺测量');
     expect(maturityTitle('stable', 'zh')).toContain('稳定');
   });
 });

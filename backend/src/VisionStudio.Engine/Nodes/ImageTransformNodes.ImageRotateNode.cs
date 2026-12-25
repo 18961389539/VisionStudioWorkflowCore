@@ -61,7 +61,7 @@ public sealed class ImageRotateNode : IVisionNodeExecutor
         if (!double.IsFinite(borderValue) || borderValue is < 0 or > 65535)
             throw new InvalidOperationException("image.rotate borderValue must be finite in 0..65535.");
 
-        using var matrix = Cv2.GetRotationMatrix2D(center, normalizedAngle, 1);
+        using var matrix = ImageTransformNodeAlgorithms.GetRotationMatrix2D(center, normalizedAngle, 1);
         var width = source.Width; var height = source.Height;
         if (expand)
         {
@@ -101,7 +101,7 @@ public sealed class ImageRotateNode : IVisionNodeExecutor
             throw new InvalidOperationException(
                 $"image.rotate.pixelBudgetExceeded: {width}x{height} needs {outputPixels} pixels, above maxOutputPixels={maxOutputPixels}. " +
                 "Reduce the source size, disable expand, or raise the budget explicitly.");
-        var output = ImageTransformOutput.Create(mat => Cv2.WarpAffine(source, mat, matrix, new Size(width, height), interpolation, borderType, Scalar.All(borderValue)));
+        var output = ImageTransformOutput.Create(mat => ImageTransformNodeAlgorithms.WarpAffine(source, mat, matrix, new Size(width, height), interpolation, borderType, Scalar.All(borderValue)));
         var validMaskMat = ImageTransformNodeAlgorithms.CreateRotatedValidMask(source, matrix, new Size(width, height));
         var transform = new VisionTransform2D(ctx.InputFrame, ctx.OutputFrame, "px",
             matrix.At<double>(0, 0), matrix.At<double>(0, 1), matrix.At<double>(0, 2),

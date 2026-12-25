@@ -16,6 +16,9 @@ param(
     [ValidateSet('All', 'Backend', 'Frontend', 'E2E')]
     [string]$Scope = 'All',
 
+    [ValidateSet('Local', 'Release')]
+    [string]$Mode = $(if ($env:QUALITY_GATE_MODE -in @('Local', 'Release')) { $env:QUALITY_GATE_MODE } elseif ($env:CI -eq 'true' -or $env:GITHUB_ACTIONS -eq 'true') { 'Release' } else { 'Local' }),
+
     # 跳过 npm ci，复用现有 node_modules（本地迭代用；CI 不要加）。
     [switch]$SkipInstall
 )
@@ -72,9 +75,17 @@ if ($runBackend) {
     Clear-ChildDirectories $backendCoverage
 }
 
-Write-Host "== VisionStudio V0.63 Quality Gate (scope=$Scope) =="
+$skippedChecks = New-Object System.Collections.Generic.List[string]
+
+if ($Mode -eq 'Release' -and $SkipInstall) {
+    Write-Host '-SkipInstall is not allowed in Release mode.' -ForegroundColor Red
+    exit 2
+}
+
+Write-Host "== VisionStudio V0.63 Quality Gate (scope=$Scope, mode=$Mode) =="
 if (-not $runBackend) {
     Write-Host 'Skipping repository-wide checks (static audit / metric floor / publish regressions): scope is not Backend.'
+    $skippedChecks.Add("Repository-wide backend checks: scope is $Scope")
 }
 if ($runBackend) {
     & $python "$root/scripts/static-audit.py"
@@ -109,8 +120,12 @@ if ($runBackend) {
     if ($bash) {
         & bash "$root/scripts/test-publish-runtime.sh"
         Assert-LastExitCode 'bash publish regression'
+    } elseif ($Mode -eq 'Release') {
+        Write-Host 'bash is required in Release mode for bash publish regression.' -ForegroundColor Red
+        exit 1
     } else {
-        Write-Host 'Skipping bash publish regression: bash is unavailable on this host.'
+        Write-Host 'Skipping bash publish regression: bash is unavailable on this host.' -ForegroundColor Yellow
+        $skippedChecks.Add('bash publish regression: bash is unavailable')
     }
 
     Push-Location "$root/backend"
@@ -143,7 +158,7 @@ if ($runBackend) {
     & $python "$root/scripts/check-coverage.py" $backendCoverage --min-line $minCoverage --min-branch $minBranchCoverage
     Assert-LastExitCode 'coverage gate'
 
-    Invoke-NuGetVulnerabilityGate "$root/backend/VisionStudio.slnx"
+    Invoke-NuGetVulnerabilityGate -SolutionPath "$root/backend/VisionStudio.slnx" -Mode $Mode -SkippedChecks $skippedChecks
 }
 
 if ($runFrontend) {
@@ -155,6 +170,7 @@ if ($runFrontend) {
                 exit 1
             }
             Write-Host '[skip] npm ci（复用现有 node_modules；CI 不要加 -SkipInstall）' -ForegroundColor Yellow
+            $skippedChecks.Add('npm ci: -SkipInstall specified')
         }
         else {
             npm ci --no-audit --no-fund
@@ -203,4 +219,28 @@ if ($runE2E) {
     Invoke-E2ESmokeGate -Root $root -ResultsDir $results
 }
 
-Write-Host "Quality Gate PASSED (scope=$Scope)"
+if ($skippedChecks.Count -gt 0) {
+    Write-Host ''
+    Write-Host "== Skipped Checks ($Mode mode) ==" -ForegroundColor Yellow
+    foreach ($item in $skippedChecks) {
+        Write-Host "  - $item" -ForegroundColor Yellow
+        if ($env:GITHUB_ACTIONS -eq 'true') {
+            Write-Host "::warning::Skipped check: $item"
+        }
+    }
+}
+if ($env:GITHUB_STEP_SUMMARY) {
+    $summaryLines = New-Object System.Collections.Generic.List[string]
+    $summaryLines.Add("### Quality Gate Summary (``scope=$Scope``, ``mode=$Mode``)")
+    if ($skippedChecks.Count -eq 0) {
+        $summaryLines.Add('- Skipped checks: none')
+    } else {
+        $summaryLines.Add('- Skipped checks:')
+        foreach ($item in $skippedChecks) {
+            $summaryLines.Add("  - $item")
+        }
+    }
+    Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value ($summaryLines -join "`n") -Encoding UTF8
+}
+
+Write-Host "Quality Gate PASSED (scope=$Scope, mode=$Mode)"

@@ -392,7 +392,7 @@ def audit_workflow_and_plugins(ctx: AuditContext, catalog_ctx: dict, host_ctx: d
     ctx.ok("V0.59 portable baseline CI spec + headless benchmark runner + deterministic regression exit codes present")
 
     observability_source = ctx.read_safe("backend/src/VisionStudio.Api/Production/RunObservability.cs")
-    trace_store = ctx.read_family("backend/src/VisionStudio.Api/Trace/TraceabilityStore*.cs") + "\n" + ctx.read_safe("backend/src/VisionStudio.Api/Trace/TraceRetentionHostedService.cs")
+    trace_store = ctx.read_family("backend/src/VisionStudio.Api/Trace/Trace*.cs")
     workflow_data = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/VisionWorkflowData*.cs")
     observability_tests = ctx.read_safe("backend/tests/VisionStudio.Api.Tests/Production/RunObservabilityTests.cs")
     ctx.read_safe("frontend/src/components/RunObservabilityPanel.tsx")

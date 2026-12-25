@@ -56,6 +56,13 @@ public sealed record NodeRunProgressEvent(
     bool? Success = null,
     double? DurationMs = null);
 
+/// <summary>字段级条件断点：当节点输出摘要或参数满足指定条件时暂停执行。</summary>
+public sealed record BreakpointCondition(
+    string NodeId,
+    string Field,
+    string Operator,
+    string Value);
+
 public sealed record VisionRunOptions(
     DebugRunMode Mode = DebugRunMode.Full,
     string? TargetNodeId = null,
@@ -66,8 +73,12 @@ public sealed record VisionRunOptions(
     bool CaptureNodeImages = false,
     [property: System.Text.Json.Serialization.JsonIgnore] IModelAssetSource? ModelAssets = null,
     [property: System.Text.Json.Serialization.JsonIgnore] Action<NodeRunProgressEvent>? ProgressObserver = null,
-    bool BreakOnNg = false)
+    bool BreakOnNg = false,
+    IReadOnlyList<BreakpointCondition>? ConditionalBreakpoints = null)
 {
+    /// <summary>可选的节点中间结果与诊断缓存（用于调试/调参预览时跳过未受影响的上游节点）。</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public NodeIntermediateCache? IntermediateCache { get; init; }
     /// <summary>
     /// Whether an inline run encodes the full-resolution PNG replay input. Preview-only runs
     /// (tuning previews, dataset validation, plugin benchmarks) turn this off. Editor ad-hoc/debug

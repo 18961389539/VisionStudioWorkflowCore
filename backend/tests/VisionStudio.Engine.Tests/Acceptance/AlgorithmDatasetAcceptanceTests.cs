@@ -66,4 +66,22 @@ public sealed class AlgorithmDatasetAcceptanceTests
         Assert.True(report.Passed, string.Join(Environment.NewLine, report.FailureReasons));
         Assert.Equal(report.SampleCount, report.PassedCount);
     }
+
+    [Fact]
+    public void ProductionRecommendedNodes_AllPassDatasetPromotionReadiness()
+    {
+        var loaded = AcceptanceDatasetLoader.LoadAll(DatasetsRoot());
+        var recommendedTypes = NodeMaturityCatalog.Declarations
+            .Where(x => x.Value.Maturity == NodeMaturity.ProductionRecommended)
+            .Select(x => x.Key)
+            .OrderBy(x => x, StringComparer.Ordinal)
+            .ToArray();
+
+        Assert.NotEmpty(recommendedTypes);
+        foreach (var nodeType in recommendedTypes)
+        {
+            var errors = AcceptanceDatasetEvaluator.ValidatePromotionReadiness(nodeType, loaded);
+            Assert.True(errors.Count == 0, string.Join(Environment.NewLine, errors));
+        }
+    }
 }

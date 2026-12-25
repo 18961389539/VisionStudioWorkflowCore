@@ -57,6 +57,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
   const [selectedPort, setSelectedPort] = useState<string>();
   const [feedback, setFeedback] = useState('');
   const [filters, setFilters] = useState<NodeScaleFilters>(emptyNodeScaleFilters);
+  const [showExperimental, setShowExperimental] = useState(false);
   const setFilter = (patch: Partial<NodeScaleFilters>) => setFilters((current) => ({ ...current, ...patch }));
   const inputRef = useRef<InputRef>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -76,9 +77,14 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       window.removeEventListener(FAVORITES_EVENT, refreshFavorites);
     };
   }, []);
-  const scoped = useMemo(() => persona === 'operator'
-    ? catalog.filter((item) => nodeRecommendation(item.type) === 'P0' || favorites.includes(item.type) || recentTypes.includes(item.type))
-    : catalog, [catalog, favorites, persona, recentTypes]);
+  const scoped = useMemo(() => {
+    const base = persona === 'operator'
+      ? catalog.filter((item) => (nodeRecommendation(item.type) === 'P0' || favorites.includes(item.type) || recentTypes.includes(item.type)) && maturityLevel(item) !== 'experimental')
+      : showExperimental
+        ? catalog
+        : catalog.filter((item) => maturityLevel(item) !== 'experimental');
+    return base;
+  }, [catalog, favorites, persona, recentTypes, showExperimental]);
   const results = useMemo(() => searchTools(scoped, query).filter((item) =>
     (tab === 'all' || favorites.includes(item.type))
     && matchesNodeScaleFilters(item, filters)
@@ -202,7 +208,7 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
         </span>
         {tier && <span className={`maturity-badge priority-${tier.toLowerCase()}`} title={text(tier === 'P0' ? '产线主路径优先使用' : '主路径的下一步', tier === 'P0' ? 'Preferred on the main production path' : 'Next step on the main path')}>{tier}</span>}
         {maturity !== 'stable' && <span className={`maturity-badge maturity-${maturity}`} data-maturity={maturity}
-          title={maturityTitle(maturity, lang)}>{maturityLabel(maturity, lang)}</span>}
+          title={maturityTitle(maturity, lang, item)}>{maturityLabel(maturity, lang)}</span>}
         {isMultiOperatorEntry(item.type) && <span className="maturity-badge entry-advanced"
           title={text('万能算子入口：下拉里标注"推荐 X"的算子与标准节点 X 重复。单步操作请优先用标准节点（自带 ROI、像素预算与质量诊断）；本节点用于需要原生算子全集的场景。',
             'Multi-operator entry: options marked "prefer X" duplicate standard node X. Prefer the standard node for single-step workflows (ROI, pixel budgets, quality diagnostics); use this node when you need the full native operator catalogue.')}>{text('高级', 'Advanced')}</span>}
@@ -240,6 +246,10 @@ export default function Toolbox({ catalog, recentTypes, onAddNode, connection, o
       {!connection && <div className="toolbox-tabs" role="group" aria-label={text('节点筛选', 'Filter nodes')}>
         <button type="button" aria-pressed={tab === 'all'} onClick={() => setTab('all')}>{text('全部', 'All')}</button>
         <button type="button" aria-pressed={tab === 'favorites'} onClick={() => setTab('favorites')}>{text('收藏', 'Favorites')} <small>{favoriteCount}</small></button>
+        {persona !== 'operator' && <label className="toolbox-experimental-toggle" style={{ marginLeft: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 12 }}>
+          <input type="checkbox" checked={showExperimental} onChange={(event) => setShowExperimental(event.target.checked)} />
+          <span>{text('显示实验节点', 'Show experimental')}</span>
+        </label>}
       </div>}
       {!connection && <div className="toolbox-filters">
         <select aria-label={text('按输入类型筛选', 'Filter by input type')} value={filters.inputType} onChange={(event) => setFilter({ inputType: event.target.value })}>

@@ -14,7 +14,14 @@ public sealed class AuditQueueOptions
 
 public sealed partial class AuditEventStore : IHostedService, IDisposable, IAsyncDisposable
 {
-    private sealed record PendingAudit(AuditChainEntry Entry, TaskCompletionSource Committed);
+    private sealed record AuditExtendedContext(
+        string? DeviceId,
+        string? DeviceName,
+        string? ServiceTokenId,
+        string? ApiVersion,
+        string? IdempotencyKey);
+
+    private sealed record PendingAudit(AuditChainEntry Entry, TaskCompletionSource Committed, AuditExtendedContext? Extended = null);
 
     private readonly IVisionStudioDbFactory _dbFactory;
     private readonly ILogger<AuditEventStore> _logger;
@@ -63,10 +70,13 @@ public sealed partial class AuditEventStore : IHostedService, IDisposable, IAsyn
         _writer = Task.Run(ProcessQueueAsync);
     }
 
-    private async Task EnqueueAsync(AuditChainEntry entry, CancellationToken ct)
+    private Task EnqueueAsync(AuditChainEntry entry, CancellationToken ct)
+        => EnqueueAsync(entry, null, ct);
+
+    private async Task EnqueueAsync(AuditChainEntry entry, AuditExtendedContext? extended, CancellationToken ct)
     {
         IDisposable? lease = null;
-        var item = new PendingAudit(entry, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
+        var item = new PendingAudit(entry, new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), extended);
         Interlocked.Increment(ref _pending);
         try
         {

@@ -33,6 +33,22 @@ public sealed class ParameterTuningService(
     MediaLibraryService media,
     OfflineReplayService replay)
 {
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, VisionStudio.Engine.Runtime.NodeIntermediateCache> _previewCaches =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    private VisionStudio.Engine.Runtime.NodeIntermediateCache GetOrCreatePreviewCache(string datasetId, string itemId)
+    {
+        var key = $"{datasetId}::{itemId}";
+        if (_previewCaches.Count > 32 && !_previewCaches.ContainsKey(key))
+        {
+            foreach (var oldKey in _previewCaches.Keys.Take(8).ToArray())
+            {
+                if (_previewCaches.TryRemove(oldKey, out var evicted))
+                    evicted.Dispose();
+            }
+        }
+        return _previewCaches.GetOrAdd(key, _ => new VisionStudio.Engine.Runtime.NodeIntermediateCache(128));
+    }
     public async Task<ParameterTuningPreviewResult> PreviewAsync(ParameterTuningPreviewRequest request, CancellationToken ct)
     {
         if (request.Workflow is null) throw new ApiValidationException("Candidate workflow is required.");
@@ -53,9 +69,14 @@ public sealed class ParameterTuningService(
         if (!request.FullWorkflow && !request.Workflow.Nodes.Any(x => x.Id.Equals(request.TargetNodeId, StringComparison.OrdinalIgnoreCase)))
             throw new ApiValidationException($"Target node '{request.TargetNodeId}' is not present in the candidate workflow.");
 
+        var previewCache = GetOrCreatePreviewCache(request.DatasetId, request.ItemId);
         var options = request.FullWorkflow
             ? new VisionRunOptions(DebugRunMode.Full) { CaptureReplayInput = false }
-            : new VisionRunOptions(DebugRunMode.RunNode, request.TargetNodeId, []) { CaptureReplayInput = false };
+            : new VisionRunOptions(DebugRunMode.RunNode, request.TargetNodeId, [])
+            {
+                CaptureReplayInput = false,
+                IntermediateCache = previewCache
+            };
 
         OfflineReplayResult result;
         if (item.SourceKind == "TRACE")

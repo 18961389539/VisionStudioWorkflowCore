@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "12dc0a660b0c60563a3c03604276bd97e372b126d9e42fb9635b91aae725a0e4",
+  "hash": "3057c039bad19f774629d132d233b95da6e8dca9eb9c86c84943cf1cef1367f9",
   "items": [
     {
       "type": "image.acquire",
@@ -737,6 +737,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "支持回放清单、TIFF 页选择、视频帧序列（sequence 选帧）与基础 DNG（未压缩/PackBits TIFF-CFA 双线性去马赛克）。厂商私有裸流、压缩/平铺 DNG 不支持（docs/image-load-node.md）。"
       }
     },
     {
@@ -804,6 +807,11 @@
         {
           "name": "attemptCount",
           "dataType": "Integer",
+          "required": true
+        },
+        {
+          "name": "replay",
+          "dataType": "Boolean",
           "required": true
         },
         {
@@ -3780,6 +3788,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -3797,6 +3806,33 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线九点标定、棋盘格/圆点阵畸变校正前序角点提取；要求标定板完整入镜且无严重运动模糊。",
+        "datasetId": "calibration/v1",
+        "parameterRanges": [
+          {
+            "parameter": "rows",
+            "range": "3..30"
+          },
+          {
+            "parameter": "cols",
+            "range": "3..30"
+          },
+          {
+            "parameter": "squareSizeMm",
+            "range": "0.1..500"
+          }
+        ],
+        "accuracyMetric": "reprojectionError <= 0.35px, scaleErrorRatio <= 0.01",
+        "stabilityMetric": "holdoutError <= 0.4px",
+        "maxRuntimeMs": 60,
+        "maxMemoryDeltaMb": 20,
+        "diagnosticHint": "角点检测失败时，核对棋盘格内角点行列数（rows/cols）与实际标定板是否一致，并检查反光过曝区域。",
+        "versionChangelog": [
+          "v1.0: 棋盘格与圆点标定板检测",
+          "v1.1: 接入 calibration/v1 跨平台重投影回归"
+        ]
       }
     },
     {
@@ -4641,6 +4677,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -8055,6 +8094,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "支持 8 位掩码和浮点概率图。maxContours/maxPoints/maxTotalPoints 可配，overflowPolicy 支持原子失败/按面积截断/点数抽稀；抽稀与截断显式计数，不静默丢数据。"
       }
     },
     {
@@ -11562,6 +11604,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -27406,6 +27451,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -29293,6 +29341,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -30307,6 +30358,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -33550,6 +33604,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -34703,6 +34760,9 @@
           "hasVariance": true,
           "summary": "Vendor driver SDK and OS transport stack differ between Windows and Linux."
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "CI 无真实串口硬件：已用可注入传输与内存环回验证帧/波特率/流控参数传播，真实串口电气特性与抖动仍需现场验证。"
       }
     },
     {
@@ -35224,6 +35284,9 @@
           "hasVariance": true,
           "summary": "Vendor driver SDK and OS transport stack differ between Windows and Linux."
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "已支持连接池/自动重连/连接阶段重试与 TLS；真实设备长连接行为与证书链部署仍需现场验证，发送后仍不自动重试。"
       }
     },
     {
@@ -35617,6 +35680,9 @@
           "hasVariance": true,
           "summary": "Vendor driver SDK and OS transport stack differ between Windows and Linux."
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "已支持显式按序号重传与忽略应答统计；不做应用层分片重组，重传去重依赖对端按序号幂等，可靠传输需现场验证。"
       }
     },
     {
@@ -37001,6 +37067,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -37018,6 +37085,29 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线孔径、圆盘、定位销圆心与半径精密拟合；建议配合 ROI 过滤背景杂点。",
+        "datasetId": "fitting/v1",
+        "parameterRanges": [
+          {
+            "parameter": "ransacIterations",
+            "range": "50..1000"
+          },
+          {
+            "parameter": "inlierThreshold",
+            "range": "0.5..5.0"
+          }
+        ],
+        "accuracyMetric": "geometryError <= 0.5px, fitFailureRate = 0",
+        "stabilityMetric": "outlierRatio <= 0.15",
+        "maxRuntimeMs": 25,
+        "maxMemoryDeltaMb": 12,
+        "diagnosticHint": "拟合失败或半径偏差大时，检查输入轮廓是否包含非圆弧段或适当收紧 inlierThreshold。",
+        "versionChangelog": [
+          "v1.0: 最小二乘/RANSAC 圆拟合",
+          "v1.1: 接入 fitting/v1 几何回归基线"
+        ]
       }
     },
     {
@@ -38033,6 +38123,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -38050,6 +38141,25 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线直边定位、基准线建立与角度测量；支持抗离群点稳健拟合。",
+        "datasetId": "fitting/v1",
+        "parameterRanges": [
+          {
+            "parameter": "inlierThreshold",
+            "range": "0.5..5.0"
+          }
+        ],
+        "accuracyMetric": "geometryError <= 0.5px, fitFailureRate = 0",
+        "stabilityMetric": "outlierRatio <= 0.15",
+        "maxRuntimeMs": 20,
+        "maxMemoryDeltaMb": 10,
+        "diagnosticHint": "直线角度异常时，排查输入点集是否跨角点或存在多条平行干扰边。",
+        "versionChangelog": [
+          "v1.0: 稳健直线拟合",
+          "v1.1: 接入 fitting/v1 回归基线"
+        ]
       }
     },
     {
@@ -38362,6 +38472,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -47653,6 +47766,9 @@
           "summary": "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
           "maxToleranceDelta": 0.001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "合成 ONNX 已串联验证 NMS、原型掩码合成和坐标回映射。真实训练模型包的兼容性和精度仍待验证。"
       }
     },
     {
@@ -48025,6 +48141,9 @@
           "summary": "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
           "maxToleranceDelta": 0.001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "合成 ONNX 已串联验证旋转角度回映射和分类去重。真实训练模型包的兼容性和精度仍待验证。"
       }
     },
     {
@@ -48438,6 +48557,9 @@
           "summary": "ONNX Runtime execution provider and accumulation order may differ between Windows and Linux.",
           "maxToleranceDelta": 0.001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "合成 ONNX 已串联验证关键点配对和可见骨架。真实训练模型包的兼容性和精度仍待验证。"
       }
     },
     {
@@ -49500,6 +49622,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -50760,6 +50885,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "maxTargets>1 提供多假设 RANSAC 多目标（逐目标剔除内点），主输出仍取最佳目标；密集重复纹理/几十实例仍应改用 match.shape。"
       }
     },
     {
@@ -54989,6 +55117,7 @@
           "inputPort": "image"
         }
       ],
+      "maturity": "ProductionRecommended",
       "declaresActions": false,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -55094,6 +55223,30 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线工件精定位、引导抓取与多目标匹配；适合边缘轮廓清晰的目标。",
+        "datasetId": "fitting/v1",
+        "parameterRanges": [
+          {
+            "parameter": "minScore",
+            "range": "0.4..0.95",
+            "note": "常规产线建议 0.65..0.8"
+          },
+          {
+            "parameter": "angleRange",
+            "range": "-180..180"
+          }
+        ],
+        "accuracyMetric": "positionError <= 0.5px",
+        "stabilityMetric": "repeatability <= 0.1px",
+        "maxRuntimeMs": 45,
+        "maxMemoryDeltaMb": 24,
+        "diagnosticHint": "匹配分数偏低时，检查模板对比度、金字塔层级及光照变化下的边缘极性。",
+        "versionChangelog": [
+          "v1.0: 多尺度金字塔形状匹配",
+          "v1.1: 增加多目标与遮挡鲁棒性校验"
+        ]
       }
     },
     {
@@ -56899,6 +57052,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -61208,6 +61364,7 @@
           "imagePort": "image"
         }
       ],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -61315,6 +61472,35 @@
           "linuxBehavior": "Linux x64 OpenCV glibc/SIMD float32 profile & parabolic/ESF kernels.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线一维亚像素边缘与间距测量（金属/PCB/塑胶高对比边界）；不适用于无清晰梯度的透明反光表面。",
+        "datasetId": "caliper/v1",
+        "parameterRanges": [
+          {
+            "parameter": "contrastThreshold",
+            "range": "5..80",
+            "note": "低对比场景建议 10..25"
+          },
+          {
+            "parameter": "sigma",
+            "range": "0.8..3.0",
+            "note": "噪声较大时适当增大"
+          },
+          {
+            "parameter": "polarity",
+            "range": "any|positive|negative"
+          }
+        ],
+        "accuracyMetric": "positionError <= 0.35px, missRate = 0, falseDetectionRate = 0",
+        "stabilityMetric": "repeatability <= 0.05px",
+        "maxRuntimeMs": 15,
+        "maxMemoryDeltaMb": 8,
+        "diagnosticHint": "若未检出边缘，检查 ROI 方向是否垂直于边缘、contrastThreshold 是否过高或 sigma 过小导致噪声干扰。",
+        "versionChangelog": [
+          "v1.0: 初始亚像素高斯一阶导边缘定位",
+          "v1.1: 接入 caliper/v1 数据集固定基准与重复性回归"
+        ]
       }
     },
     {
@@ -62814,6 +63000,7 @@
           "imagePort": "image"
         }
       ],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -62868,6 +63055,29 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线槽宽、线宽、引脚间距等成对平行边缘测量；要求左右边缘均落在同一 ROI 扫描带内。",
+        "datasetId": "caliper/v1",
+        "parameterRanges": [
+          {
+            "parameter": "contrastThreshold",
+            "range": "5..80"
+          },
+          {
+            "parameter": "sigma",
+            "range": "0.8..3.0"
+          }
+        ],
+        "accuracyMetric": "positionError <= 0.35px, missRate = 0, falseDetectionRate = 0",
+        "stabilityMetric": "repeatability <= 0.05px",
+        "maxRuntimeMs": 18,
+        "maxMemoryDeltaMb": 8,
+        "diagnosticHint": "若宽度波动偏大，核查边缘极性配对（polarity）及 ROI 投影长度（projectionLength）。",
+        "versionChangelog": [
+          "v1.0: 初始双边卡尺",
+          "v1.1: 接入 caliper/v1 宽度精度与重复性回归"
+        ]
       }
     },
     {
@@ -74113,6 +74323,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -74415,6 +74628,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -74901,6 +75117,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "平面投影口径：输出诊断显式声明 2D 投影假设（cmmEquivalent=false），圆柱度/平面度/全跳动按二维截面计算；require3D=true 直接拒绝，三坐标三维计量仍需接入点云/3D 标定链路，本节点不替代 CMM 报告。"
       }
     },
     {
@@ -75561,6 +75780,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "跨平台实现的现场精度和 Windows 原生路径待验证。"
       }
     },
     {
@@ -77914,6 +78136,7 @@
           "inputPort": "image"
         }
       ],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -77940,6 +78163,29 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线异物、颗粒、孔洞与区域面积/数量筛选；需配合二值化或区域分割使用。",
+        "datasetId": "defect/v1",
+        "parameterRanges": [
+          {
+            "parameter": "minArea",
+            "range": "1..1000000"
+          },
+          {
+            "parameter": "maxArea",
+            "range": "1..10000000"
+          }
+        ],
+        "accuracyMetric": "precision >= 0.95, recall >= 0.95",
+        "stabilityMetric": "deterministic = true",
+        "maxRuntimeMs": 20,
+        "maxMemoryDeltaMb": 16,
+        "diagnosticHint": "结果数量过多或遗漏时，优先检查上游阈值分割掩码的连通性与 minArea/maxArea 过滤范围。",
+        "versionChangelog": [
+          "v1.0: 连通域几何统计",
+          "v1.1: 统一像素预算与溢出保护"
+        ]
       }
     },
     {
@@ -79747,6 +79993,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "ISO 16610-21 高斯滤波保留名义直线默认；可拟合扣除直线/圆弧/三次样条名义基准，但圆弧按局部单值分支近似、闭合轮廓尚不支持。"
       }
     },
     {
@@ -80830,6 +81079,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "影像法 Ra/Rq/Rz 仍只作趋势，不替代触针；已增加输入直线度前置校验/告警，直线度残差超限可拒绝，但无法修正已混入的形状误差。"
       }
     },
     {
@@ -82485,6 +82737,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -85976,6 +86231,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "纯算量节点（无图像输入）：支持直齿与 ISO 21771 外啮合斜齿（螺旋角 0..45°），变位系数限 ±2；仍不提取图像齿廓、不支持内齿轮，跨棒距为理论计算值。"
       }
     },
     {
@@ -86532,6 +86790,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "轮廓法（silhouette）看不到中径牙根：中径按实测牙型角/齿距做基本牙型几何推算并标出误差界，条件不满足时回退算术平均；仍不是认证中径测量，certifiedUseAllowed 恒为 false（docs/measurement-gap-nodes.md）。"
       }
     },
     {
@@ -87105,6 +87366,9 @@
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "managed"
+      },
+      "maturityMetadata": {
+        "recommendedScope": "支持相关环（相关系数矩阵校验半正定）与确定性蒙特卡洛分位区间；RSS/MC 仍假设各环完整公差带为 ±3σ（六西格玛），仅适用于一维尺寸链（docs/measurement-gap-nodes.md）。"
       }
     },
     {
@@ -89485,6 +89749,9 @@
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "managed"
+      },
+      "maturityMetadata": {
+        "recommendedScope": "已支持批量事务写入（Sqlite 单事务整批提交/回滚），仍只追加、无查询/更新/删除。"
       }
     },
     {
@@ -95959,6 +96226,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -95992,6 +96260,24 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线图像降噪与边缘平滑预处理；脉冲噪声优先中值滤波，保边降噪优先双边滤波。",
+        "datasetId": "defect/v1",
+        "parameterRanges": [
+          {
+            "parameter": "kernelSize",
+            "range": "3..31 (odd)"
+          }
+        ],
+        "accuracyMetric": "deterministic pixel-exact",
+        "stabilityMetric": "deterministic = true",
+        "maxRuntimeMs": 15,
+        "maxMemoryDeltaMb": 12,
+        "diagnosticHint": "若边缘模糊过度导致下游卡尺漏检，请减小 kernelSize 或改用双边滤波。",
+        "versionChangelog": [
+          "v1.0: 标准图像滤波算子"
+        ]
       }
     },
     {
@@ -101621,6 +101907,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -102803,6 +103092,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -102835,6 +103125,28 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线掩码去噪、孔洞修补与缺陷增强（顶帽/黑帽）；核尺寸应小于目标最小特征。",
+        "datasetId": "defect/v1",
+        "parameterRanges": [
+          {
+            "parameter": "kernelSize",
+            "range": "3..51 (odd)"
+          },
+          {
+            "parameter": "iterations",
+            "range": "1..20"
+          }
+        ],
+        "accuracyMetric": "deterministic pixel-exact",
+        "stabilityMetric": "deterministic = true",
+        "maxRuntimeMs": 15,
+        "maxMemoryDeltaMb": 12,
+        "diagnosticHint": "小缺陷被误消除时，检查开运算 kernelSize 是否大于缺陷最小宽度。",
+        "versionChangelog": [
+          "v1.0: 标准形态学运算"
+        ]
       }
     },
     {
@@ -108029,6 +108341,7 @@
         "requiresGpu": false
       },
       "actions": [],
+      "maturity": "ProductionRecommended",
       "declaresActions": true,
       "declaresFrames": false,
       "declaresTransformFrames": false,
@@ -108055,6 +108368,29 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "产线前景/背景分离预处理；光照不均场景建议选用自适应阈值模式。",
+        "datasetId": "defect/v1",
+        "parameterRanges": [
+          {
+            "parameter": "threshold",
+            "range": "0..255"
+          },
+          {
+            "parameter": "blockSize",
+            "range": "3..101 (odd)"
+          }
+        ],
+        "accuracyMetric": "deterministic pixel-exact",
+        "stabilityMetric": "deterministic = true",
+        "maxRuntimeMs": 8,
+        "maxMemoryDeltaMb": 8,
+        "diagnosticHint": "分割过曝或欠分割时，确认输入图像位深（8-bit/16-bit）与极性方向。",
+        "versionChangelog": [
+          "v1.0: 多模式二值化",
+          "v1.1: 统一 8-bit/16-bit 边界契约"
+        ]
       }
     },
     {
@@ -111556,6 +111892,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "SC/MOD/AN 为近似测量，GN 由扫描线拟合估计，FPD 按 QR/DataMatrix 固定图形核对（generic 不适用）；逐参数等级 + gradeReportJson，但缺 UEC 与校准反射率，仍是指示性等级而非认证合规报告（docs/barcode-quality-node.md）。"
       }
     },
     {
@@ -114450,6 +114789,9 @@
           "summary": "Windows executes native JLVisionCore; Linux uses Linux native library or OpenCV/managed fallback.",
           "maxToleranceDelta": 0.05
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "需要用现场样本验证原生及跨平台算法的精度和参数范围。"
       }
     },
     {
@@ -116247,6 +116589,9 @@
           "summary": "Windows (IPP/MSVC) vs Linux (GCC/libm) OpenCV floating-point rounding may differ within subpixel tolerance.",
           "maxToleranceDelta": 0.0001
         }
+      },
+      "maturityMetadata": {
+        "recommendedScope": "支持 8 位掩码和浮点概率图。minArea 滤噪，maxComponents/maxRuns 可在 VisionRegion 硬上限内收紧，overflowPolicy 支持原子失败/按面积保留，丢弃显式计数。"
       }
     },
     {
@@ -122131,6 +122476,9 @@
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "managed"
+      },
+      "maturityMetadata": {
+        "recommendedScope": "trusted-code 运行时：宿主可配置进程内或 WorkerProcess，生产配置默认 WorkerProcess；两者均不是 OS 沙箱，语法树 denylist 不会阻止所有 BCL/OpenCV API。发布含脚本的流程必须显式确认，导入的第三方流程按代码审批。"
       }
     },
     {
@@ -123630,6 +123978,9 @@
         "outputPortVersion": 1,
         "minRuntimeVersion": "0.63.0",
         "algorithmBackend": "managed"
+      },
+      "maturityMetadata": {
+        "recommendedScope": "新增写前日志 durability=wal 把掉电丢计数窗口缩到单次事件；WAL 依赖宿主磁盘刷盘与启动重放，周期快照仍为单文件写入。"
       }
     },
     {

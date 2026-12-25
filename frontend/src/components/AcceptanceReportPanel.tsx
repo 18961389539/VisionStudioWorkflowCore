@@ -110,12 +110,12 @@ function toLocalInputValue(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-function formatRate(value?: number | null): string {
-  return value == null ? '无样本' : `${(value * 100).toFixed(2)}%`;
+function formatRate(value: number | null | undefined, noSamplesLabel: string): string {
+  return value == null ? noSamplesLabel : `${(value * 100).toFixed(2)}%`;
 }
 
 export default function AcceptanceReportPanel({ open = true, onClose, embedded = false }: Props) {
-  const { lang } = useI18n();
+  const { lang, t } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
   const [messageApi, contextHolder] = message.useMessage();
 
@@ -352,13 +352,13 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                 title={<Space><span>{text('验收结论', 'Conclusion')}:</span><Tag color={conclusionColor[report.signOff.conclusion]}>{report.signOff.conclusion}</Tag><span>{report.signOff.summary}</span></Space>}
               />
               <Row gutter={12} style={{ marginBottom: 12 }}>
-                <Col span={6}><Statistic title={text('误检率', 'FP Rate')} value={formatRate(report.qualityRates.falsePositiveRate)} /></Col>
-                <Col span={6}><Statistic title={text('漏放率', 'FN Rate')} value={formatRate(report.qualityRates.falseNegativeRate)} /></Col>
+                <Col span={6}><Statistic title={text('误检率', 'FP Rate')} value={formatRate(report.qualityRates.falsePositiveRate, t('acceptance.noSamples'))} /></Col>
+                <Col span={6}><Statistic title={text('漏放率', 'FN Rate')} value={formatRate(report.qualityRates.falseNegativeRate, t('acceptance.noSamples'))} /></Col>
                 <Col span={6}><Statistic title={text('P95 节拍', 'P95 Takt')} value={report.takt.p95Ms} precision={1} suffix="ms" /></Col>
                 <Col span={6}>
                   <Statistic
                     title={text('运行稳定率', 'Uptime')}
-                    value={report.stability.uptimePercent == null ? '无样本' : report.stability.uptimePercent}
+                    value={report.stability.uptimePercent == null ? t('acceptance.noSamples') : report.stability.uptimePercent}
                     precision={report.stability.uptimePercent == null ? undefined : 2}
                     suffix={report.stability.uptimePercent == null ? undefined : '%'}
                   />
@@ -373,8 +373,8 @@ export default function AcceptanceReportPanel({ open = true, onClose, embedded =
                 </Descriptions.Item>
                 <Descriptions.Item label={text('软件 / 配方', 'SW / Recipe')}>{report.versions.softwareVersion} / v{report.versions.recipeVersion ?? '-'}</Descriptions.Item>
                 <Descriptions.Item label={text('P50 / P95 / P99 节拍', 'Takt P50/P95/P99')}>{`${report.takt.p50Ms} / ${report.takt.p95Ms} / ${report.takt.p99Ms} ms`}</Descriptions.Item>
-                <Descriptions.Item label={text('已判定准确率', 'Judged Accuracy')}>{formatRate(report.qualityRates.confusionMatrix?.judgedAccuracy ?? report.qualityRates.detectionAccuracy)}</Descriptions.Item>
-                <Descriptions.Item label={text('自动判定覆盖率', 'Automatic Coverage')}>{formatRate(report.qualityRates.confusionMatrix?.automaticCoverage)}</Descriptions.Item>
+                <Descriptions.Item label={text('已判定准确率', 'Judged Accuracy')}>{formatRate(report.qualityRates.confusionMatrix?.judgedAccuracy ?? report.qualityRates.detectionAccuracy, t('acceptance.noSamples'))}</Descriptions.Item>
+                <Descriptions.Item label={text('自动判定覆盖率', 'Automatic Coverage')}>{formatRate(report.qualityRates.confusionMatrix?.automaticCoverage, t('acceptance.noSamples'))}</Descriptions.Item>
                 <Descriptions.Item label={text('重复测量精度', 'Repeatability')}>
                   {`${report.repeatability.qualityGrade} (${report.repeatability.accuracyClaim})${report.repeatability.studyName ? ` · ${report.repeatability.studyName}` : ''}`}
                 </Descriptions.Item>

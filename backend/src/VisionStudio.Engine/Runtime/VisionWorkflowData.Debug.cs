@@ -12,7 +12,11 @@ public sealed partial class VisionWorkflowData
     private HashSet<string> _conditionalSideEffectNodeIds = new(StringComparer.OrdinalIgnoreCase);
     private Func<NodeDefinition, bool>? _requiresSideEffectApproval;
     private bool _breakOnNg;
+    private IReadOnlyList<BreakpointCondition> _conditionalBreakpoints = [];
     private string? _explicitSingleNodeId;
+    public NodeIntermediateCache? IntermediateCache { get; private set; }
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _nodeCacheKeys =
+        new(StringComparer.OrdinalIgnoreCase);
     public bool Halted { get; private set; }
     public string? HaltNodeId { get; private set; }
     public string? HaltReason { get; private set; }
@@ -34,6 +38,11 @@ public sealed partial class VisionWorkflowData
             : new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         _breakpoints = new HashSet<string>(options.Breakpoints ?? [], StringComparer.OrdinalIgnoreCase);
         _breakOnNg = options.Mode == DebugRunMode.Breakpoints && options.BreakOnNg;
+        _conditionalBreakpoints = options.Mode == DebugRunMode.Breakpoints && options.ConditionalBreakpoints is { Count: > 0 }
+            ? options.ConditionalBreakpoints
+            : [];
+        IntermediateCache = options.IntermediateCache;
+        _nodeCacheKeys.Clear();
         ReportStartReached = DebugMode is not (DebugRunMode.RunFromNode or DebugRunMode.RunNode);
         CaptureNodeImages = options.CaptureNodeImages;
         _progressObserver = options.ProgressObserver;
@@ -170,6 +179,114 @@ public sealed partial class VisionWorkflowData
             HaltReason = $"NG breakpoint reached after node execution (disposition={raw}).";
             return true;
         }
+    }
+
+    /// <summary>
+    /// 字段级条件断点：检查节点输出摘要（或 param.* 参数）是否满足配置的条件表达式。
+    /// </summary>
+    public bool HaltOnConditionalSummary(NodeDefinition node, IReadOnlyDictionary<string, object?> summary)
+    {
+        if (_conditionalBreakpoints.Count == 0) return false;
+        foreach (var cond in _conditionalBreakpoints)
+        {
+            if (!string.Equals(cond.NodeId, "*", StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(cond.NodeId, node.Id, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!TryResolveConditionField(node, summary, cond.Field, out var actual))
+                continue;
+
+            if (!EvaluateCondition(actual, cond.Operator, cond.Value))
+                continue;
+
+            lock (_debugGate)
+            {
+                if (Halted) return false;
+                Halted = true;
+                HaltNodeId = node.Id;
+                HaltReason = $"Conditional breakpoint matched: {cond.Field} {cond.Operator} {cond.Value} (actual={actual ?? "null"}).";
+                return true;
+            }
+        }
+        return false;
+    }
+
+    internal void RecordNodeCacheKey(string nodeId, string cacheKey) => _nodeCacheKeys[nodeId] = cacheKey;
+
+    internal IReadOnlyDictionary<string, string>? GetUpstreamCacheKeys(string nodeId)
+    {
+        var edges = IncomingDataEdges(nodeId);
+        if (edges.Count == 0) return null;
+        var map = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var edge in edges)
+        {
+            if (_nodeCacheKeys.TryGetValue(edge.SourceNodeId, out var key))
+                map[edge.SourceNodeId] = key;
+        }
+        return map.Count > 0 ? map : null;
+    }
+
+    private static bool TryResolveConditionField(
+        NodeDefinition node,
+        IReadOnlyDictionary<string, object?> summary,
+        string field,
+        out object? value)
+    {
+        value = null;
+        if (string.IsNullOrWhiteSpace(field)) return false;
+        var trimmed = field.Trim();
+        if (trimmed.StartsWith("param.", StringComparison.OrdinalIgnoreCase))
+        {
+            var paramKey = trimmed["param.".Length..];
+            if (node.Parameters is not null && node.Parameters.TryGetValue(paramKey, out var jsonEl))
+            {
+                value = jsonEl.ValueKind switch
+                {
+                    System.Text.Json.JsonValueKind.Number => jsonEl.TryGetDouble(out var d) ? d : jsonEl.GetRawText(),
+                    System.Text.Json.JsonValueKind.String => jsonEl.GetString(),
+                    System.Text.Json.JsonValueKind.True => true,
+                    System.Text.Json.JsonValueKind.False => false,
+                    _ => jsonEl.GetRawText()
+                };
+                return true;
+            }
+            return false;
+        }
+
+        var summaryKey = trimmed.StartsWith("summary.", StringComparison.OrdinalIgnoreCase)
+            ? trimmed["summary.".Length..]
+            : trimmed;
+        return summary.TryGetValue(summaryKey, out value);
+    }
+
+    private static bool EvaluateCondition(object? actual, string op, string expected)
+    {
+        if (actual is null) return string.Equals(op, "==", StringComparison.Ordinal) && string.Equals(expected, "null", StringComparison.OrdinalIgnoreCase);
+        var actualText = Convert.ToString(actual, System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
+        if (string.Equals(op, "contains", StringComparison.OrdinalIgnoreCase))
+            return actualText.Contains(expected, StringComparison.OrdinalIgnoreCase);
+
+        if (double.TryParse(actualText, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var actualNum) &&
+            double.TryParse(expected, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var expectedNum))
+        {
+            return op switch
+            {
+                "==" or "=" => Math.Abs(actualNum - expectedNum) <= 1e-9,
+                "!=" => Math.Abs(actualNum - expectedNum) > 1e-9,
+                ">" => actualNum > expectedNum,
+                ">=" => actualNum >= expectedNum,
+                "<" => actualNum < expectedNum,
+                "<=" => actualNum <= expectedNum,
+                _ => false
+            };
+        }
+
+        return op switch
+        {
+            "==" or "=" => string.Equals(actualText, expected, StringComparison.OrdinalIgnoreCase),
+            "!=" => !string.Equals(actualText, expected, StringComparison.OrdinalIgnoreCase),
+            _ => false
+        };
     }
 
     /// <summary>Forces the next observation of <paramref name="nodeId"/> to execute (debug-session run-node).</summary>

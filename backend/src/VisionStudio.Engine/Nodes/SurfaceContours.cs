@@ -18,11 +18,10 @@ internal sealed partial class SurfaceRun
         }
         // Track a ridge across its long axis. A weighted centroid gives fractional pixel positions.
         using var binary = new Mat();
-        double background = Cv2.Mean(gray).Val0;
-        Cv2.Threshold(gray, binary, background + (light ? 1 : -1) * p["contrast"], 255,
-            light ? ThresholdTypes.Binary : ThresholdTypes.BinaryInv);
+        double background = SurfaceDetectionAlgorithms.MeanVal0(gray);
+        SurfaceDetectionAlgorithms.ThresholdBinary(gray, binary, background + (light ? 1 : -1) * p["contrast"], 255, !light);
         using var labels = new Mat();
-        int n = Cv2.ConnectedComponents(binary, labels) - 1;
+        int n = SurfaceDetectionAlgorithms.CountComponents(binary, labels);
         if (n > 10000) throw new ArgumentException("Too many line candidates.");
         int w = gray.Width, h = gray.Height;
         var bounds = Enumerable.Repeat((x0:w, y0:h, x1:-1, y1:-1), n + 1).ToArray();
@@ -367,7 +366,7 @@ internal sealed partial class SurfaceRun
         double length = 0;
         for (int i = 1; i < points.Count; i++) length += Dist(points[i-1],points[i]);
         double x=points.Min(q=>q.X), y=points.Min(q=>q.Y);
-        Cv2.MinEnclosingCircle(points.Select(q=>new Point2f((float)q.X,(float)q.Y)), out Point2f center, out float radius);
+        SurfaceDetectionAlgorithms.MinEnclosingCircle(points.Select(q=>new Point2f((float)q.X,(float)q.Y)), out Point2f center, out float radius);
         return new(index,points,-1,false,0,length,0,new(x,y,points.Max(q=>q.X)-x,points.Max(q=>q.Y)-y),
             new(center.X,center.Y,radius)) { Closed=false };
     }

@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using OpenCvSharp;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
 
@@ -42,29 +43,7 @@ internal static class ImageExifOrientation
     }
 
     public static Mat ApplyOrientation(Mat source, int orientation)
-    {
-        if (orientation is <= 1 or > 8 || source.Empty()) return source;
-        var result = new Mat();
-        switch (orientation)
-        {
-            case 2: Cv2.Flip(source, result, FlipMode.Y); break;
-            case 3: Cv2.Rotate(source, result, RotateFlags.Rotate180); break;
-            case 4: Cv2.Flip(source, result, FlipMode.X); break;
-            case 5: Cv2.Transpose(source, result); break;
-            case 6: Cv2.Rotate(source, result, RotateFlags.Rotate90Clockwise); break;
-            case 7:
-                Cv2.Transpose(source, result);
-                using (var transposed = result)
-                {
-                    result = new Mat();
-                    Cv2.Flip(transposed, result, FlipMode.XY);
-                }
-                break;
-            case 8: Cv2.Rotate(source, result, RotateFlags.Rotate90Counterclockwise); break;
-        }
-        source.Dispose();
-        return result;
-    }
+        => ImageIoNodeAlgorithms.ApplyExifOrientation(source, orientation);
 
     private static int? ReadJpeg(Stream stream)
     {

@@ -160,7 +160,9 @@ public sealed class WorkflowDebugSessionService(
         ArgumentNullException.ThrowIfNull(options);
         if (options.Mode != DebugRunMode.Breakpoints)
             throw new InvalidOperationException("Debug sessions currently support Breakpoints mode only.");
-        if (options.Breakpoints is null || options.Breakpoints.Count == 0)
+        if ((options.Breakpoints is null || options.Breakpoints.Count == 0)
+            && !options.BreakOnNg
+            && (options.ConditionalBreakpoints is null || options.ConditionalBreakpoints.Count == 0))
             throw new InvalidOperationException("Breakpoint debug requires at least one breakpoint node.");
         if (VisionExecutionPolicy.HasIterativeOrRetryControl(workflow.Nodes))
             throw new InvalidOperationException("Breakpoint debug sessions are disabled for workflows containing flow.forEach or flow.try because cached node state cannot resume iteration or retry progress safely.");

@@ -223,7 +223,7 @@ internal static class NativeThresholdCore
             output = PreprocessImageHelpers.ApplyMask(canvas, domain.Mask, cancellationToken);
             var (validPixels, nonFinitePixels) = NativeThresholdOps.CountValidPixels(gray, domain.Mask, cancellationToken);
             RequireValidPixels(validPixels, nonFinitePixels);
-            var foregroundPixels = (long)Cv2.CountNonZero(output);
+            var foregroundPixels = VisionStudio.Algorithms.OpenCvNodeAlgorithms.CountNonZero(output);
             var fgRatio = (double)foregroundPixels / validPixels;
             var bounds = PreprocessP1Diagnostics.Roi(domain.Mask, gray.Size()).Bounds;
             var diagnostics = PreprocessP1Diagnostics.Diagnostics("image.threshold", "adaptive",

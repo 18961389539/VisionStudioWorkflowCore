@@ -48,12 +48,20 @@ internal sealed class RunTraceConfiguration : IEntityTypeConfiguration<RunTraceE
         b.Property(x => x.ReviewedBy).HasColumnName("reviewed_by");
         b.Property(x => x.ReviewNote).HasColumnName("review_note");
         b.Property(x => x.ReviewHistoryJson).HasColumnName("review_history_json").HasDefaultValue("[]");
+        b.Property(x => x.StationId).HasColumnName("station_id");
+        b.Property(x => x.ProductCode).HasColumnName("product_code");
+        b.Property(x => x.StorageTier).HasColumnName("storage_tier").HasDefaultValue("Hot");
+        b.Property(x => x.ArchivedAt).HasColumnName("archived_at");
+        b.Property(x => x.ArchiveLocation).HasColumnName("archive_location");
 
         b.HasIndex(x => x.StartedAt).HasDatabaseName("ix_run_traces_started").IsDescending();
         b.HasIndex(x => new { x.JobId, x.StartedAt }).HasDatabaseName("ix_run_traces_job_started").IsDescending(false, true);
         b.HasIndex(x => new { x.Disposition, x.StartedAt }).HasDatabaseName("ix_run_traces_disposition_started").IsDescending(false, true);
         b.HasIndex(x => new { x.HasPreview, x.StartedAt }).HasDatabaseName("ix_run_traces_preview_started");
         b.HasIndex(x => new { x.DependencyManifestHash, x.StartedAt }).HasDatabaseName("ix_run_traces_dependency_manifest").IsDescending(false, true);
+        b.HasIndex(x => new { x.StationId, x.StartedAt }).HasDatabaseName("ix_run_traces_station_started").IsDescending(false, true);
+        b.HasIndex(x => new { x.ProductCode, x.StartedAt }).HasDatabaseName("ix_run_traces_product_started").IsDescending(false, true);
+        b.HasIndex(x => new { x.StorageTier, x.StartedAt }).HasDatabaseName("ix_run_traces_tier_started").IsDescending(false, true);
         b.HasIndex(x => new { x.JobId, x.JobVersion, x.StartedAt, x.RunId })
             .HasDatabaseName("ix_run_traces_operator_ng_preview")
             .IsDescending(false, false, true, true)

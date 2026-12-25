@@ -251,7 +251,10 @@ public sealed class WorkflowCoreVisionRunner(
                 throw new InvalidOperationException($"Debug target '{options.TargetNodeId}' does not exist.");
         }
 
-        if (options.Mode == DebugRunMode.Breakpoints && (options.Breakpoints is null || options.Breakpoints.Count == 0))
+        if (options.Mode == DebugRunMode.Breakpoints
+            && (options.Breakpoints is null || options.Breakpoints.Count == 0)
+            && !options.BreakOnNg
+            && (options.ConditionalBreakpoints is null || options.ConditionalBreakpoints.Count == 0))
             throw new InvalidOperationException("Breakpoint debug requires at least one breakpoint node.");
 
         if (options.Mode is DebugRunMode.RunNode or DebugRunMode.RunFromNode && workflow.Nodes.Any(n => FlowSemantics.IsParallel(n.Type)))

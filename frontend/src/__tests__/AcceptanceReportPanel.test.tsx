@@ -133,7 +133,9 @@ describe('AcceptanceReportPanel', () => {
     const generateCall = apiJsonMock.mock.calls.find(
       ([url, init]) => url === '/api/acceptance-reports/generate' && (init as RequestInit | undefined)?.method === 'POST'
     );
-    const body = JSON.parse(String((generateCall?.[1] as RequestInit).body));
+    expect(generateCall).toBeDefined();
+    if (!generateCall) throw new Error('expected generate call');
+    const body = JSON.parse(String((generateCall[1] as RequestInit).body));
     expect(body.recipeVersion).toBe(1);
     expect(body.from).toMatch(/Z$/);
     expect(body.to).toMatch(/Z$/);

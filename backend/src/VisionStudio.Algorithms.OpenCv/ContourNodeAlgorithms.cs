@@ -75,6 +75,23 @@ internal static class ContourNodeAlgorithms
         return new ContourFilterMetrics(rectangularity, aspectRatio, convexity, angleDeg, holeCount, cx, cy);
     }
 
+    public static double ContourArea(Point[] contour, bool oriented = false) => Cv2.ContourArea(contour, oriented);
+
+    public static double ArcLength(Point[] contour, bool closed = true) => Cv2.ArcLength(contour, closed);
+
+    public static void MinEnclosingCircle(Point[] points, out Point2f center, out float radius)
+        => Cv2.MinEnclosingCircle(points, out center, out radius);
+
+    public static Rect BoundingRect(Point[] points) => Cv2.BoundingRect(points);
+
+    public static void FindContours(
+        Mat image,
+        out Point[][] contours,
+        out HierarchyIndex[] hierarchy,
+        RetrievalModes mode,
+        ContourApproximationModes method)
+        => Cv2.FindContours(image, out contours, out hierarchy, mode, method);
+
     public static double ComputePixelArea(IReadOnlyList<VisionPoint2D> points, double minX, double minY, double maxX, double maxY, double fallbackArea)
     {
         var w = (int)Math.Ceiling(maxX - minX) + 3;

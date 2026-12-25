@@ -26,7 +26,11 @@ public sealed partial class ReferenceCompareNode
         bool ValidationPass,
         string ValidationReportJson);
 
-    private static (List<float[]> KeptSamples, List<byte[]> KeptMasks, List<int> RejectedIndices) FilterOutlierTrainingSamples(
+    internal sealed record MinDiffReference(
+        float[] Values, float[] StdDev, int[] MatchIndex, double[] Contribution, double Consistency,
+        int MinValid, int MaxValid, long Fewer);
+
+    internal static (List<float[]> KeptSamples, List<byte[]> KeptMasks, List<int> RejectedIndices) FilterOutlierTrainingSamples(
         List<float[]> alignedSamples,
         List<byte[]> validMasks,
         byte[] domainMask,
@@ -96,7 +100,7 @@ public sealed partial class ReferenceCompareNode
         return (keptSamples, keptMasks, rejected);
     }
 
-    private static (float[] Center, float[] MadScale, int MinValid, int MaxValid, long Fewer) ComputeMadModel(
+    internal static (float[] Center, float[] MadScale, int MinValid, int MaxValid, long Fewer) ComputeMadModel(
         IReadOnlyList<float[]> alignedSamples,
         IReadOnlyList<byte[]> validMasks,
         float[] fallback,
@@ -152,7 +156,7 @@ public sealed partial class ReferenceCompareNode
         return (center, madScale, minValid == int.MaxValue ? 0 : minValid, maxValid, fewer);
     }
 
-    private static (float[] TexMean, float[] TexStd) BuildTextureModel(
+    internal static (float[] TexMean, float[] TexStd) BuildTextureModel(
         IReadOnlyList<float[]> alignedSamples, int width, int height, CancellationToken token)
     {
         var pixelCount = width * height;
@@ -185,20 +189,9 @@ public sealed partial class ReferenceCompareNode
     }
 
     private static float[] ComputeGradientMagnitude(float[] values, int width, int height)
-    {
-        using var mat = new Mat(height, width, MatType.CV_32FC1);
-        mat.SetArray(values);
-        using var gx = new Mat();
-        using var gy = new Mat();
-        using var mag = new Mat();
-        Cv2.Sobel(mat, gx, MatType.CV_32F, 1, 0, 3);
-        Cv2.Sobel(mat, gy, MatType.CV_32F, 0, 1, 3);
-        Cv2.Magnitude(gx, gy, mag);
-        mag.GetArray(out float[] result);
-        return result;
-    }
+        => ReferenceCompareOperations.ComputeGradientMagnitude(values, width, height);
 
-    private static (float[] ZMap, double MaxZ, double MeanZ) ComputeZScoreMap(
+    internal static (float[] ZMap, double MaxZ, double MeanZ) ComputeZScoreMap(
         float[] sourceValues,
         float[] modelMean,
         float[]? modelStd,
@@ -255,20 +248,16 @@ public sealed partial class ReferenceCompareNode
         return (zMap, maxZ, count > 0 ? sumZ / count : 0d, exceed);
     }
 
-    private static Mat BuildAnomalyHeatmap(float[] zMap, int width, int height, double maxScaleZ)
+    internal static Mat BuildAnomalyHeatmap(float[] zMap, int width, int height, double maxScaleZ)
     {
         var scale = (float)(255.0 / Math.Max(1.0, maxScaleZ));
         var scaled = new byte[zMap.Length];
         for (var i = 0; i < zMap.Length; i++)
             scaled[i] = (byte)Math.Clamp(Math.Round(zMap[i] * scale), 0, 255);
-        using var gray = new Mat(height, width, MatType.CV_8UC1);
-        gray.SetArray(scaled);
-        var color = new Mat();
-        Cv2.ApplyColorMap(gray, color, ColormapTypes.Inferno);
-        return color;
+        return ReferenceCompareOperations.BuildInfernoHeatmap(scaled, width, height);
     }
 
-    private static (string Version, string Hash, string ManifestJson) BuildModelManifest(
+    internal static (string Version, string Hash, string ManifestJson) BuildModelManifest(
         string referenceVersion,
         string aggregation,
         int width,
@@ -308,7 +297,7 @@ public sealed partial class ReferenceCompareNode
         return (version, hash, manifest);
     }
 
-    private static (int Count, double Fpr, double MaxZ, double MeanZ, bool Pass, string ReportJson) EvaluateValidationSet(
+    internal static (int Count, double Fpr, double MaxZ, double MeanZ, bool Pass, string ReportJson) EvaluateValidationSet(
         string validationPackagePath,
         int width,
         int height,
@@ -344,7 +333,7 @@ public sealed partial class ReferenceCompareNode
                 throw new InvalidOperationException($"Validation image '{path}' ({mat.Width}x{mat.Height}) does not match model ({width}x{height}).");
             using var vi = VisionImage.Own(mat.Clone());
             using var gray = DefectNodeHelpers.Gray(vi, true);
-            var vals = GrayValues(gray);
+            var vals = ReferenceAlignmentService.GrayValues(gray);
             var (_, maxZ, meanZ, exceedCount) = ComputeZScoreMapWithCount(vals, modelMean, modelStd, domainMask, width, height, zEpsilon, texMean, texStd, textureWeight, zThreshold);
             var isFp = exceedCount >= 5;
             if (isFp) failedCount++;
@@ -368,5 +357,125 @@ public sealed partial class ReferenceCompareNode
             samples = perImage
         });
         return (paths.Count, fpr, globalMaxZ, meanZAll, pass, reportJson);
+    }
+
+    internal static (float[] Mean, float[] StdDev, int MinValid, int MaxValid, long Fewer) ComputeMedianModel(
+        IReadOnlyList<float[]> alignedSamples,
+        IReadOnlyList<byte[]> validMasks,
+        float[] anchor,
+        int totalReferenceCount,
+        CancellationToken token)
+    {
+        var pixelCount = anchor.Length;
+        var mean = new float[pixelCount];
+        var modelStdDev = new float[pixelCount];
+        var minValid = int.MaxValue;
+        var maxValid = 0;
+        long fewer = 0;
+        var values = new List<float>(alignedSamples.Count);
+        for (var i = 0; i < pixelCount; i++)
+        {
+            if ((i & 0xFFFF) == 0) token.ThrowIfCancellationRequested();
+            values.Clear();
+            for (var s = 0; s < alignedSamples.Count; s++)
+                if (validMasks[s][i] != 0) values.Add(alignedSamples[s][i]);
+            if (values.Count == 0) values.Add(anchor[i]);
+            var count = values.Count;
+            minValid = Math.Min(minValid, count);
+            maxValid = Math.Max(maxValid, count);
+            if (count < totalReferenceCount) fewer++;
+            values.Sort();
+            mean[i] = count % 2 == 1 ? values[count / 2] : 0.5f * (values[count / 2 - 1] + values[count / 2]);
+            if (count > 1)
+            {
+                var sampleMean = 0d;
+                foreach (var v in values) sampleMean += v;
+                sampleMean /= count;
+                var sumSq = 0d;
+                foreach (var v in values) sumSq += (v - sampleMean) * (v - sampleMean);
+                modelStdDev[i] = (float)Math.Sqrt(sumSq / (count - 1));
+            }
+        }
+        return (mean, modelStdDev, minValid == int.MaxValue ? 0 : minValid, maxValid, fewer);
+    }
+
+    internal static MinDiffReference ComputeMinDiffReference(float[] source, List<float[]> samples,
+        List<byte[]> validMasks, int width, int height, byte[] domainMask, ReferenceCompareSettings settings, CancellationToken token)
+    {
+        var pixelCount = source.Length;
+        var values = new float[pixelCount];
+        var stdDev = new float[pixelCount];
+        var matchIndex = new int[pixelCount];
+        var contribution = new long[samples.Count];
+        var minValid = int.MaxValue; var maxValid = 0; long fewer = 0;
+
+        var buffer = new List<float>(samples.Count);
+        for (var i = 0; i < pixelCount; i++)
+        {
+            if ((i & 0xFFFF) == 0) token.ThrowIfCancellationRequested();
+            buffer.Clear();
+            var sum = 0d;
+            for (var s = 0; s < samples.Count; s++)
+                if (validMasks[s][i] != 0) { buffer.Add(samples[s][i]); sum += samples[s][i]; }
+            var count = buffer.Count;
+            if (count == 0) { values[i] = samples[0][i]; count = 1; }
+            else values[i] = (float)(sum / buffer.Count);
+            minValid = Math.Min(minValid, count); maxValid = Math.Max(maxValid, count);
+            if (count < samples.Count) fewer++;
+            if (buffer.Count > 1)
+            {
+                var mean = sum / buffer.Count;
+                var sumSq = 0d;
+                foreach (var v in buffer) sumSq += (v - mean) * (v - mean);
+                stdDev[i] = (float)Math.Sqrt(sumSq / (buffer.Count - 1));
+            }
+        }
+
+        var cap = Math.Max(1.0, settings.Threshold);
+        const int blockSize = 16;
+        for (var blockY = 0; blockY < height; blockY += blockSize)
+        for (var blockX = 0; blockX < width; blockX += blockSize)
+        {
+            token.ThrowIfCancellationRequested();
+            var y1 = Math.Min(height, blockY + blockSize);
+            var x1 = Math.Min(width, blockX + blockSize);
+            var bestSample = -1; var bestScore = double.MaxValue;
+            for (var s = 0; s < samples.Count; s++)
+            {
+                var score = 0d; var seen = 0;
+                for (var y = blockY; y < y1; y++)
+                for (var x = blockX; x < x1; x++)
+                {
+                    var index = y * width + x;
+                    if (domainMask[index] == 0 || validMasks[s][index] == 0) continue;
+                    var residual = Math.Abs((double)source[index] - samples[s][index]);
+                    if (residual > cap) residual = cap;
+                    score += residual; seen++;
+                }
+                if (seen > 0 && score < bestScore) { bestScore = score; bestSample = s; }
+            }
+            if (bestSample < 0) continue;
+            for (var y = blockY; y < y1; y++)
+            for (var x = blockX; x < x1; x++)
+            {
+                var index = y * width + x;
+                if (domainMask[index] == 0 || validMasks[bestSample][index] == 0) continue;
+                values[index] = samples[bestSample][index];
+                matchIndex[index] = bestSample + 1;
+                contribution[bestSample]++;
+            }
+        }
+
+        long assigned = 0;
+        foreach (var c in contribution) assigned += c;
+        var shares = new double[samples.Count];
+        long dominant = 0;
+        for (var s = 0; s < samples.Count; s++)
+        {
+            shares[s] = assigned > 0 ? (double)contribution[s] / assigned : 0;
+            if (contribution[s] > dominant) dominant = contribution[s];
+        }
+        var consistency = assigned > 0 ? (double)dominant / assigned : 0;
+        return new MinDiffReference(values, stdDev, matchIndex, shares, consistency, minValid, maxValid, fewer);
     }
 }

@@ -18,9 +18,38 @@ public sealed class StorageMaintenanceOptions
     public int MonitorIntervalSeconds { get; set; } = 30;
     public bool AutoCleanupOnCritical { get; set; } = true;
     public bool IncludeArtifactsInBackup { get; set; } = true;
+    public StorageBackpressurePolicy BackpressurePolicy { get; set; } = StorageBackpressurePolicy.TieredDegrade;
+    public int ThrottleCycleDelayMs { get; set; } = 500;
+    public int ForecastWindowHours { get; set; } = 24;
+    public int ForecastWarningHours { get; set; } = 24;
+    public int ForecastCriticalHours { get; set; } = 4;
 }
 
 public enum StorageCapacityLevel { Normal, Warning, Critical }
+
+public enum StorageBackpressurePolicy
+{
+    TieredDegrade = 0,
+    FailClosed = 1,
+    ThrottleCycle = 2
+}
+
+public enum StorageBackpressureDecision
+{
+    Allow = 0,
+    DropNonCriticalArtifacts = 1,
+    Throttle = 2,
+    Block = 3
+}
+
+public sealed record StorageCapacityForecast(
+    double BurnRateBytesPerHour,
+    double? EstimatedHoursToWarning,
+    double? EstimatedHoursToCritical,
+    double? EstimatedHoursToFull,
+    bool EarlyWarningActive,
+    int SampleCount,
+    DateTimeOffset ComputedAt);
 
 public sealed record StorageCapacityStatus(
     StorageCapacityLevel Level,
@@ -33,4 +62,6 @@ public sealed record StorageCapacityStatus(
     bool BackupQuotaExceeded,
     bool ProductionStartAllowed,
     bool ArtifactWritesAllowed,
-    DateTimeOffset SampledAt);
+    DateTimeOffset SampledAt,
+    StorageCapacityForecast? Forecast = null,
+    StorageBackpressureDecision BackpressureDecision = StorageBackpressureDecision.Allow);

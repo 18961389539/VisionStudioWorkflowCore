@@ -17,6 +17,8 @@ public partial class VisionStudioDbContext
     public DbSet<SecurityServiceTokenEntity> SecurityServiceTokens => Set<SecurityServiceTokenEntity>();
     public DbSet<AuditEventEntity> AuditEvents => Set<AuditEventEntity>();
     public DbSet<CriticalActionApprovalEntity> CriticalActionApprovals => Set<CriticalActionApprovalEntity>();
+    public DbSet<IdempotencyRecordEntity> IdempotencyRecords => Set<IdempotencyRecordEntity>();
+    public DbSet<ApiTaskEntity> ApiTasks => Set<ApiTaskEntity>();
 
     public DbSet<JobEntity> Jobs => Set<JobEntity>();
     public DbSet<JobVersionEntity> JobVersions => Set<JobVersionEntity>();

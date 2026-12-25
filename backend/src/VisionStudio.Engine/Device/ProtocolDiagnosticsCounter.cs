@@ -85,6 +85,8 @@ internal sealed class ProtocolDiagnosticsCounter
         if (batchWrite) Interlocked.Increment(ref _batchWrites);
         Volatile.Write(ref _lastError, success ? null : error?.Message);
         ObservabilitySignals.RecordPlc(_deviceId, _protocol, StopwatchTicksToMs(elapsed), success);
+        if (!success && error is TimeoutException)
+            ObservabilitySignals.RecordDeviceTimeout(_deviceId, _protocol);
     }
 
     private static double StopwatchTicksToMs(long ticks)

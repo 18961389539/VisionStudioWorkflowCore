@@ -21,7 +21,9 @@ public sealed record ObservabilityCameraSample(
     long DroppedFrames,
     long FramesPublished,
     long ReconnectCount,
-    string? Error);
+    string? Error,
+    long RingOverwrites = 0,
+    double LastAcquisitionDurationMs = 0);
 
 public sealed record ObservabilityWorkerSample(
     string Id,
@@ -43,7 +45,9 @@ public sealed record ObservabilitySample(
     long DiskFreeBytes,
     IReadOnlyList<ObservabilityDeviceSample> Devices,
     IReadOnlyList<ObservabilityCameraSample> Cameras,
-    IReadOnlyList<ObservabilityWorkerSample> Workers);
+    IReadOnlyList<ObservabilityWorkerSample> Workers,
+    double CpuUsagePercent = 0,
+    double TotalProcessorTimeSeconds = 0);
 
 public sealed record FieldReconnectRecord(
     DateTimeOffset At,
@@ -127,7 +131,8 @@ public sealed record FieldQualityCounts(
     long ManualReviewsSinceStart,
     int PersistedReviewCount,
     int PersistedNgCount,
-    int PersistedErrorCount);
+    int PersistedErrorCount,
+    long FalseNegativesSinceStart = 0);
 
 public sealed record FieldObservabilityReport(
     DateTimeOffset SampledAt,

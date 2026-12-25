@@ -10,6 +10,44 @@ internal static class JlVisionOperatorNodeAlgorithms
 {
     public static int CountNonZero(Mat mask) => Cv2.CountNonZero(mask);
 
+    public static Mat NormalizePreview8U(Mat source)
+    {
+        if (source.Depth() == MatType.CV_8U)
+            return source.Clone();
+        var target = source.Channels() == 1 ? MatType.CV_8UC1 : MatType.CV_8UC3;
+        using var scaled = new Mat();
+        var preview = new Mat();
+        try
+        {
+            Cv2.Normalize(source, scaled, 0, 255, NormTypes.MinMax);
+            scaled.ConvertTo(preview, target);
+            return preview;
+        }
+        catch
+        {
+            preview.Dispose();
+            throw;
+        }
+    }
+
+    public static Mat ToBgrOverlay(Mat background)
+    {
+        var bgr = new Mat();
+        try
+        {
+            if (background.Channels() == 1)
+                Cv2.CvtColor(background, bgr, ColorConversionCodes.GRAY2BGR);
+            else
+                background.CopyTo(bgr);
+            return bgr;
+        }
+        catch
+        {
+            bgr.Dispose();
+            throw;
+        }
+    }
+
     public static Mat? BuildCombinedDomainMask(Size canvas, Mat? roiMask, VisionRegion? domain)
     {
         if (roiMask is null && domain is null) return null;

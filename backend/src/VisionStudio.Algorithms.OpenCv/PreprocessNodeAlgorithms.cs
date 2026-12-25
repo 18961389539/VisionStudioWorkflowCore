@@ -258,6 +258,17 @@ internal static class PreprocessNodeAlgorithms
 
     public static Mat StructuringElement(MorphShapes shape, Size size) => Cv2.GetStructuringElement(shape, size);
 
+    public static void ApplyMorphology(Mat source, Mat destination, Mat element, string operation, int iterations)
+    {
+        switch (operation)
+        {
+            case "erode": Cv2.Erode(source, destination, element, iterations: iterations); break;
+            case "dilate": Cv2.Dilate(source, destination, element, iterations: iterations); break;
+            case "close": Cv2.MorphologyEx(source, destination, MorphTypes.Close, element, iterations: iterations); break;
+            default: Cv2.MorphologyEx(source, destination, MorphTypes.Open, element, iterations: iterations); break;
+        }
+    }
+
     /// <summary>形态学前景面积与连通域计数（含可选掩膜）：非单通道先转灰度，再二值化、按掩膜求与并计数。</summary>
     public static (long Area, int Components) MeasureForegroundAndComponents(Mat mat, Mat? mask)
     {
@@ -276,5 +287,139 @@ internal static class PreprocessNodeAlgorithms
         using var labels = new Mat();
         var totalLabels = Cv2.ConnectedComponents(bin, labels, PixelConnectivity.Connectivity8);
         return (area, Math.Max(0, totalLabels - 1));
+    }
+
+    public static void Threshold(Mat source, Mat destination, double threshold, double maxValue, ThresholdTypes type)
+        => Cv2.Threshold(source, destination, threshold, maxValue, type);
+
+    public static void AdaptiveThreshold(
+        Mat source, Mat destination, double maxValue,
+        AdaptiveThresholdTypes adaptiveMethod, ThresholdTypes thresholdType, int blockSize, double c)
+        => Cv2.AdaptiveThreshold(source, destination, maxValue, adaptiveMethod, thresholdType, blockSize, c);
+
+    public static bool IsBinary(Mat source)
+    {
+        if (source.Empty()) return false;
+        using var values = new Mat();
+        using var equal = new Mat();
+        for (var channel = 0; channel < source.Channels(); channel++)
+        {
+            if (source.Channels() == 1) source.CopyTo(values);
+            else Cv2.ExtractChannel(source, values, channel);
+            Cv2.MinMaxLoc(values, out double min, out double max);
+            if (!double.IsFinite(min) || !double.IsFinite(max) || min < 0) return false;
+            if (min == max) continue;
+            Cv2.Compare(values, min, equal, CmpTypes.EQ);
+            var atMin = Cv2.CountNonZero(equal);
+            Cv2.Compare(values, max, equal, CmpTypes.EQ);
+            if (atMin + Cv2.CountNonZero(equal) != values.Rows * values.Cols) return false;
+        }
+        return true;
+    }
+
+    public static (long Low, long High, double Ratio) CountSaturation(Mat mat, double maximum)
+    {
+        using var channel = new Mat();
+        using var low = new Mat();
+        using var high = new Mat();
+        long lowCount = 0;
+        long highCount = 0;
+        for (var index = 0; index < mat.Channels(); index++)
+        {
+            if (mat.Channels() == 1) mat.CopyTo(channel);
+            else Cv2.ExtractChannel(mat, channel, index);
+            Cv2.Compare(channel, Scalar.All(0), low, CmpTypes.LE);
+            Cv2.Compare(channel, Scalar.All(maximum), high, CmpTypes.GE);
+            lowCount += Cv2.CountNonZero(low);
+            highCount += Cv2.CountNonZero(high);
+        }
+        var samples = (long)mat.Total() * mat.Channels();
+        return (lowCount, highCount, samples == 0 ? 0 : (double)(lowCount + highCount) / samples);
+    }
+
+    public static (double Min, double Max) Range(Mat mat)
+    {
+        if (mat.Empty()) return (0, 0);
+        Cv2.MinMaxLoc(mat, out double min, out double max);
+        return (min, max);
+    }
+
+    public static Mat EnhanceDetectionImage(Mat source, string mode, double gamma)
+    {
+        var output = new Mat();
+        try
+        {
+            switch (mode)
+            {
+                case "gamma":
+                {
+                    var lut = new byte[256];
+                    for (var i = 0; i < 256; i++)
+                        lut[i] = (byte)Math.Clamp(Math.Round(255 * Math.Pow(i / 255d, 1d / gamma)), 0, 255);
+                    Cv2.LUT(source, lut, output);
+                    break;
+                }
+                case "autoContrast":
+                    Cv2.Normalize(source, output, 0, 255, NormTypes.MinMax);
+                    break;
+                case "clahe":
+                {
+                    using var clahe = Cv2.CreateCLAHE(2.0, new Size(8, 8));
+                    if (source.Channels() == 1) clahe.Apply(source, output);
+                    else if (source.Channels() == 3)
+                    {
+                        using var lab = new Mat();
+                        Cv2.CvtColor(source, lab, ColorConversionCodes.BGR2Lab);
+                        Cv2.Split(lab, out var planes);
+                        try
+                        {
+                            clahe.Apply(planes[0], planes[0]);
+                            Cv2.Merge(planes, lab);
+                            Cv2.CvtColor(lab, output, ColorConversionCodes.Lab2BGR);
+                        }
+                        finally { foreach (var plane in planes) plane.Dispose(); }
+                    }
+                    else throw new ArgumentException("Detection CLAHE enhancement supports 1 or 3 channel images.", nameof(source));
+                    break;
+                }
+                case "sharpen":
+                {
+                    using var blurred = new Mat();
+                    Cv2.GaussianBlur(source, blurred, new Size(0, 0), 1.0);
+                    Cv2.AddWeighted(source, 1.5, blurred, -0.5, 0, output);
+                    break;
+                }
+                default:
+                    throw new ArgumentOutOfRangeException(nameof(mode), mode, $"Detection enhance mode '{mode}' is not supported.");
+            }
+            return output;
+        }
+        catch
+        {
+            output.Dispose();
+            throw;
+        }
+    }
+
+    public static (double Brightness, double Min, double Max, double Contrast, double SaturationRatio, double DarkRatio, double Sharpness)
+        ComputeDetectionQuality(Mat source)
+    {
+        using var gray = new Mat();
+        if (source.Channels() == 1) source.CopyTo(gray);
+        else Cv2.CvtColor(source, gray, source.Channels() == 4 ? ColorConversionCodes.BGRA2GRAY : ColorConversionCodes.BGR2GRAY);
+        Cv2.MinMaxLoc(gray, out double min, out double max);
+        Cv2.MeanStdDev(gray, out var mean, out var std);
+        using var laplacian = new Mat();
+        Cv2.Laplacian(gray, laplacian, MatType.CV_64F);
+        Cv2.MeanStdDev(laplacian, out _, out var lapStd);
+        var sharpness = lapStd.Val0 * lapStd.Val0;
+        var pixels = Math.Max(1, gray.Rows * gray.Cols);
+        using var saturated = new Mat();
+        using var dark = new Mat();
+        Cv2.Threshold(gray, saturated, 249, 255, ThresholdTypes.Binary);
+        Cv2.Threshold(gray, dark, 5, 255, ThresholdTypes.BinaryInv);
+        var saturationRatio = Cv2.CountNonZero(saturated) / (double)pixels;
+        var darkRatio = Cv2.CountNonZero(dark) / (double)pixels;
+        return (mean.Val0, min, max, std.Val0, saturationRatio, darkRatio, sharpness);
     }
 }

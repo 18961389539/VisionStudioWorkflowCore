@@ -1,20 +1,25 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AutoComplete, Button, Empty, Input, InputNumber, Select, Switch, Tag, Tooltip } from 'antd';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Button, Empty, Input, Tooltip } from 'antd';
 import { parameterHelp } from '../i18n/labels/parameterHelp';
 import type { Node } from '@xyflow/react';
-import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, ParameterPreset, RobotDescriptor, VisionRoi } from '../domain/types';
+import type { CameraDescriptor, DeviceDescriptor, MediaSourceDescriptor, NodeCatalogItem, ParameterDescriptor, ParameterPreset, RobotDescriptor } from '../domain/types';
 import { parameterPresetText, readParameterPresets } from '../i18n/labels/parameterPresets';
 import { isParameterVisible, parameterPresentation, validateParameterValues } from '../domain/validation';
-import { MAX_ROI_POLYGON_POINTS, roiConfigurationIssue } from '../editor/nodeConfigurationState';
+import { roiConfigurationIssue } from '../editor/nodeConfigurationState';
 import { apiFetch, readJsonResponse } from '../services/apiClient';
 import { apiUrl } from '../services/endpoints';
-import MatrixEditor from './MatrixEditor';
-import JsonTextarea from './JsonTextarea';
-import { isJsonParameter, jsonExampleFor } from '../domain/jsonExamples';
 import type { ScriptPreviewReport } from './ScriptEditor';
 import { useI18n } from '../i18n/provider';
-
-const ScriptEditor = lazy(() => import('./ScriptEditor'));
+import { PropertyRoiEditor } from './PropertyRoiEditor';
+import { PropertyControlRenderer } from './PropertyControlRenderer';
+import {
+  buildSections,
+  cameraCapabilitySummary,
+  isRequiredParameter,
+  isVisionRoi,
+  presetIsActive,
+  sameValue
+} from './propertyPanelHelpers';
 
 type Props = {
   node?: Node;
@@ -45,184 +50,6 @@ type Props = {
 
 /** 参数表格超过这个数量才提供筛选框，短表单直接浏览更快。 */
 const PARAMETER_FILTER_THRESHOLD = 8;
-/** 选项达到这个数量时下拉框支持输入筛选；JLVision 算子表最多有 100+ 项。 */
-const SEARCHABLE_SELECT_THRESHOLD = 6;
-
-const polygonVertexPageSize = 50;
-
-function sameValue(a: unknown, b: unknown) {
-  if (typeof a === 'number' && typeof b === 'number') return a === b;
-  return String(a) === String(b);
-}
-
-function presetIsActive(preset: ParameterPreset, parameters: Record<string, unknown>, descriptors: ParameterDescriptor[]) {
-  return Object.entries(preset.values).every(([name, expected]) => {
-    const current = parameters[name] !== undefined
-      ? parameters[name]
-      : descriptors.find((parameter) => parameter.name === name)?.defaultValue;
-    if (typeof expected === 'boolean') return Boolean(current) === expected;
-    if (typeof expected === 'number') return Number(current) === expected;
-    return String(current ?? '') === String(expected);
-  });
-}
-
-function formatCameraRangeValue(value: number | string | null | undefined): string {
-  const numeric = Number(value);
-  if (!Number.isFinite(numeric)) return '—';
-  return Number.isInteger(numeric) ? String(numeric) : String(Number(numeric.toFixed(2)));
-}
-
-/** 相机下拉项附带的曝光/增益可设范围：不支持的能力显式标注，避免操作员误填后被设备拒绝。 */
-function cameraCapabilitySummary(capabilities: CameraDescriptor['capabilities'] | undefined, text: (zh: string, en: string) => string): string {
-  const exposure = capabilities?.exposure
-    ? `${text('曝光', 'Exposure')} ${formatCameraRangeValue(capabilities.minExposureUs)}–${formatCameraRangeValue(capabilities.maxExposureUs)} µs`
-    : text('曝光不可设', 'Exposure not adjustable');
-  const gain = capabilities?.gain
-    ? `${text('增益', 'Gain')} ${formatCameraRangeValue(capabilities.minGainDb)}–${formatCameraRangeValue(capabilities.maxGainDb)} dB`
-    : text('增益不可设', 'Gain not adjustable');
-  return `${exposure} · ${gain}`;
-}
-
-function isVisionRoi(value: unknown): value is VisionRoi {
-  if (!value || typeof value !== 'object') return false;
-  const type = (value as { type?: unknown }).type;
-  return type === 'Rectangle' || type === 'Circle' || type === 'Polygon' || type === 'Brush';
-}
-
-/** ROI 结构化编辑：形状 + 位置/尺寸数值；数值与图像查看器中的拖动互为镜像 */
-function RoiEditor({ roi, disabled, onChange }: { roi: VisionRoi; disabled?: boolean; onChange: (roi: VisionRoi) => void }) {
-  const { lang } = useI18n();
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-  const [polygonPage, setPolygonPage] = useState(0);
-  const polygonPointCount = roi.type === 'Polygon' ? roi.points.length : 0;
-  const polygonPageCount = Math.max(1, Math.ceil(polygonPointCount / polygonVertexPageSize));
-  const currentPolygonPage = Math.min(polygonPage, polygonPageCount - 1);
-  const polygonPageStart = currentPolygonPage * polygonVertexPageSize;
-  const visiblePolygonPoints = roi.type === 'Polygon'
-    ? roi.points.slice(polygonPageStart, polygonPageStart + polygonVertexPageSize) : [];
-  useEffect(() => { setPolygonPage(0); }, [roi.type]);
-  useEffect(() => {
-    if (polygonPage >= polygonPageCount) setPolygonPage(polygonPageCount - 1);
-  }, [polygonPage, polygonPageCount]);
-  const changePolygonPoint = (index: number, axis: 'x' | 'y', value: number | null) => {
-    if (roi.type !== 'Polygon') return;
-    const points = roi.points.slice();
-    const point = { ...points[index] };
-    if (axis === 'x') point.x = Number(value ?? 0); else point.y = Number(value ?? 0);
-    points[index] = point;
-    onChange({ ...roi, points });
-  };
-  const insertPolygonMidpoint = (index: number) => {
-    if (roi.type !== 'Polygon' || roi.points.length >= MAX_ROI_POLYGON_POINTS) return;
-    const current = roi.points[index];
-    const next = roi.points[(index + 1) % roi.points.length];
-    const midpoint = { x: (current.x + next.x) / 2, y: (current.y + next.y) / 2 };
-    onChange({ ...roi, points: [...roi.points.slice(0, index + 1), midpoint, ...roi.points.slice(index + 1)] });
-  };
-  const field = (label: string, value: number, apply: (next: number) => void) => (
-    <label className="roi-field" key={label}>
-      <span>{label}</span>
-      <InputNumber size="small" aria-label={label} disabled={disabled} value={Number(value.toFixed(2))} onChange={(next) => apply(Number(next ?? 0))} />
-    </label>
-  );
-  if (roi.type === 'Rectangle') {
-    return (
-      <div className="roi-grid">
-        <Tag color="red">{text('矩形', 'Rectangle')}</Tag>
-        {field('X', roi.x, (v) => onChange({ ...roi, x: v }))}
-        {field('Y', roi.y, (v) => onChange({ ...roi, y: v }))}
-        {field(text('宽', 'Width'), roi.width, (v) => onChange({ ...roi, width: Math.max(0, v) }))}
-        {field(text('高', 'Height'), roi.height, (v) => onChange({ ...roi, height: Math.max(0, v) }))}
-      </div>
-    );
-  }
-  if (roi.type === 'Circle') {
-    return (
-      <div className="roi-grid">
-        <Tag color="red">{text('圆形', 'Circle')}</Tag>
-        {field('X', roi.x, (v) => onChange({ ...roi, x: v }))}
-        {field('Y', roi.y, (v) => onChange({ ...roi, y: v }))}
-        {field(text('半径', 'Radius'), roi.radius, (v) => onChange({ ...roi, radius: Math.max(0, v) }))}
-      </div>
-    );
-  }
-  if (roi.type === 'Brush') {
-    let addCount = 0;
-    let eraseCount = 0;
-    let lastBrushWidth: number | undefined;
-    for (const stroke of roi.strokes) {
-      if (stroke.mode === 'Add') { addCount++; lastBrushWidth = stroke.width; }
-      else eraseCount++;
-    }
-    return <div className="roi-grid">
-      <Tag color="red">{text('笔刷', 'Brush')}</Tag>
-      <span className="roi-polygon-note">{text(`${addCount} 笔 · ${eraseCount} 次擦除`, `${addCount} stroke(s) · ${eraseCount} erase(s)`)}{lastBrushWidth !== undefined ? text(` · 笔宽 ${lastBrushWidth}px`, ` · width ${lastBrushWidth}px`) : ''}</span>
-    </div>;
-  }
-  return (
-    <div>
-      <div className="roi-grid">
-        <Tag color="red">{text('多边形', 'Polygon')}</Tag>
-        <span className="roi-polygon-note">{text(`${roi.points.length} 个顶点`, `${roi.points.length} vertices`)} · {roi.points.length > polygonVertexPageSize
-          ? text(`当前编辑 ${polygonPageStart + 1}–${Math.min(polygonPageStart + polygonVertexPageSize, roi.points.length)} · 可拖动控制点、插入顶点或输入坐标`, `Editing ${polygonPageStart + 1}–${Math.min(polygonPageStart + polygonVertexPageSize, roi.points.length)} · drag handles, insert vertices or type coordinates`)
-          : text('拖动图像控制点、插入顶点或输入坐标', 'Drag handles on the image, insert vertices or type coordinates')}</span>
-      </div>
-      {roi.points.length > polygonVertexPageSize && <div className="roi-polygon-pagination">
-        <Button size="small" disabled={disabled || currentPolygonPage <= 0} onClick={() => setPolygonPage(currentPolygonPage - 1)}>{text('上一组', 'Previous')}</Button>
-        <InputNumber size="small" aria-label={text('顶点组', 'Vertex page')} min={1} max={polygonPageCount} step={1} precision={0}
-          disabled={disabled} value={currentPolygonPage + 1}
-          onChange={(value) => {
-            if (value !== null && Number.isFinite(Number(value)))
-              setPolygonPage(Math.max(0, Math.min(polygonPageCount - 1, Math.round(Number(value)) - 1)));
-          }} />
-        <span className="roi-polygon-note">{text(`/ ${polygonPageCount} 组`, `/ ${polygonPageCount} pages`)}</span>
-        <Button size="small" disabled={disabled || currentPolygonPage >= polygonPageCount - 1}
-          onClick={() => setPolygonPage(currentPolygonPage + 1)}>{text('下一组', 'Next')}</Button>
-      </div>}
-      <div className="roi-polygon-vertices">
-        {visiblePolygonPoints.map((point, localIndex) => {
-          const index = polygonPageStart + localIndex;
-          return (
-            <div className="roi-vertex-row" key={index}>
-              <span>{text(`点 ${index + 1}`, `Point ${index + 1}`)}</span>
-              <InputNumber size="small" aria-label={text(`点 ${index + 1} X`, `Point ${index + 1} X`)} value={Number(point.x.toFixed(2))}
-                disabled={disabled} onChange={(value) => changePolygonPoint(index, 'x', value)} />
-              <InputNumber size="small" aria-label={text(`点 ${index + 1} Y`, `Point ${index + 1} Y`)} value={Number(point.y.toFixed(2))}
-                disabled={disabled} onChange={(value) => changePolygonPoint(index, 'y', value)} />
-              <Button type="text" size="small" aria-label={text(`在点 ${index + 1} 后插入顶点`, `Insert a vertex after point ${index + 1}`)}
-                title={text(`在点 ${index + 1} 与点 ${(index + 1) % roi.points.length + 1} 之间插入中点`, `Insert a midpoint between point ${index + 1} and point ${(index + 1) % roi.points.length + 1}`)}
-                disabled={disabled || roi.points.length >= MAX_ROI_POLYGON_POINTS}
-                onClick={() => insertPolygonMidpoint(index)}>+</Button>
-              <Button type="text" size="small" danger aria-label={text(`删除点 ${index + 1}`, `Delete point ${index + 1}`)} title={text('删除此顶点', 'Delete this vertex')} disabled={disabled || roi.points.length <= 3}
-                onClick={() => onChange({ ...roi, points: roi.points.filter((_, i) => i !== index) })}>×</Button>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}
-
-type Section = { title?: string; parameters: ParameterDescriptor[] };
-
-/** 无默认值且未声明可选：必须由用户填写的参数，排在组内最前，且不受"高级折叠"影响。 */
-function isRequiredParameter(parameter: ParameterDescriptor): boolean {
-  return parameter.defaultValue === undefined && !parameter.optional && !parameter.internal;
-}
-
-/** 只有出现 ≥2 个分组时才分区展示；组名沿用目录（已本地化），未分组参数归入“通用”。 */
-function buildSections(catalogItem: NodeCatalogItem | undefined, lang: string): Section[] {
-  const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
-  const parameters = catalogItem?.parameters ?? [];
-  const requiredFirst = (left: ParameterDescriptor, right: ParameterDescriptor) =>
-    Number(isRequiredParameter(right)) - Number(isRequiredParameter(left));
-  const groups = Array.from(new Set(parameters.map((p) => p.group).filter((group): group is string => Boolean(group))));
-  if (groups.length < 2) return [{ parameters: [...parameters].sort(requiredFirst) }];
-  const sections: Section[] = groups.map((title) => ({ title, parameters: parameters.filter((p) => p.group === title).sort(requiredFirst) }));
-  const ungrouped = parameters.filter((p) => !p.group).sort(requiredFirst);
-  if (ungrouped.length > 0) sections.push({ title: text('通用', 'General'), parameters: ungrouped });
-  return sections;
-}
 
 export default function PropertyPanel({ node, catalogItem, onChange, onChangeMany, disabled = false, onLocateRoi, roiFields, hiddenParameterNames, connectedInputPorts,
   onRunPreview, onOpenResourcePanel, previewBusy, scriptPreview, scriptPreviewBlockedReason, focusParameter,
@@ -421,114 +248,6 @@ export default function PropertyPanel({ node, catalogItem, onChange, onChangeMan
     setResetUndoSnapshot(undefined);
   };
 
-  const renderControl = (parameter: ParameterDescriptor) => {
-    if (catalogItem.type === 'script.csharp' && parameter.name === 'source')
-      return <Suspense fallback={<div className="script-editor-loading">{text('加载脚本编辑器…', 'Loading script editor…')}</div>}>
-        <ScriptEditor value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
-          disabled={disabled} connectedInputPorts={connectedInputPorts ?? []}
-          onRunPreview={onRunPreview} previewBusy={previewBusy} preview={scriptPreview}
-          previewBlockedReason={scriptPreviewBlockedReason}
-          onChange={next => onChange(parameter.name, next)} />
-      </Suspense>;
-    if (catalogItem.type === 'jlvision.matrixOp' && ['matrixA', 'matrixB'].includes(parameter.name))
-      return <MatrixEditor label={parameter.label} disabled={disabled} value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
-        onChange={value => onChange(parameter.name, value)} />;
-    const issue = paramIssues.get(parameter.name);
-    const status = issue ? ('error' as const) : undefined;
-    if (parameter.type === 'number') {
-      return (
-        <InputNumber
-          size="small"
-          aria-label={parameter.label}
-          placeholder={parameter.optional ? text('留空自动', 'Leave empty for auto') : undefined}
-          status={status}
-          disabled={disabled}
-          value={parameters[parameter.name] === null || parameter.optional && parameters[parameter.name] === undefined && parameter.defaultValue == null
-            ? null : Number(parameters[parameter.name] ?? parameter.defaultValue ?? 0)}
-          min={parameter.min ?? undefined}
-          max={parameter.max ?? undefined}
-          step={parameter.step ?? undefined}
-          onChange={(value) => onChange(parameter.name, value)}
-        />
-      );
-    }
-    if (parameter.type === 'text') {
-      const options = optionsForParameter(parameter);
-      if (parameter.options?.length || resourceForParameter(parameter) || parameter.name === 'tagId')
-        return <AutoComplete aria-label={parameter.label} disabled={disabled} status={status}
-          placeholder={resourceForParameter(parameter) ? text('选择或输入 ID / 路径', 'Select or type an ID / path') : undefined}
-          value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
-          options={[...(parameter.options ?? []).map(option => ({ label: option.label, value: option.value })), ...options]}
-          onChange={value => onChange(parameter.name, value)} />;
-      return (
-        <Input
-          size="small"
-          aria-label={parameter.label}
-          status={status}
-          disabled={disabled}
-          value={String(parameters[parameter.name] ?? '')}
-          onChange={(event) => onChange(parameter.name, event.target.value)}
-        />
-      );
-    }
-    if (parameter.type === 'textarea') {
-      const value = String(parameters[parameter.name] ?? parameter.defaultValue ?? '');
-      if (isJsonParameter(catalogItem.type, parameter.name))
-        return <JsonTextarea label={parameter.label} value={value} description={parameter.description ?? undefined}
-          example={jsonExampleFor(catalogItem.type, parameter.name)}
-          status={status} disabled={disabled} onChange={(next) => onChange(parameter.name, next)} />;
-      return (
-        <Input.TextArea
-          size="small"
-          aria-label={parameter.label}
-          status={status}
-          disabled={disabled}
-          autoSize={{ minRows: 3, maxRows: 12 }}
-          value={value}
-          onChange={(event) => onChange(parameter.name, event.target.value)}
-        />
-      );
-    }
-    if (parameter.type === 'boolean') {
-      return (
-        <Switch
-          size="small"
-          aria-label={parameter.label}
-          disabled={disabled}
-          checked={Boolean(parameters[parameter.name])}
-          onChange={(value) => onChange(parameter.name, value)}
-        />
-      );
-    }
-    return (
-      <Select
-        size="small"
-        aria-label={parameter.label}
-        status={status}
-        disabled={disabled}
-        showSearch={Boolean(parameter.options && parameter.options.length >= SEARCHABLE_SELECT_THRESHOLD)}
-        optionFilterProp="label"
-        filterOption={(input, option) => String(option?.label ?? '').toLowerCase().includes(input.toLowerCase())
-          || String(option?.value ?? '').toLowerCase().includes(input.toLowerCase())}
-        value={String(parameters[parameter.name] ?? parameter.defaultValue ?? '')}
-        options={parameter.options ?? undefined}
-        onChange={(value) => {
-          onChange(parameter.name, value);
-          if (parameter.variantParameter !== parameter.name) return;
-          const nextValues = { ...parameters, [parameter.name]: value };
-          for (const original of catalogItem.parameters) {
-            if (original.name === parameter.name || !isParameterVisible(original, catalogItem.parameters, nextValues)) continue;
-            const next = parameterPresentation(original, catalogItem.parameters, nextValues);
-            const before = parameterPresentation(original, catalogItem.parameters, parameters);
-            if (next.defaultValue !== undefined && (!isParameterVisible(original, catalogItem.parameters, parameters)
-              || parameters[original.name] === undefined || sameValue(parameters[original.name], before.defaultValue)))
-              onChange(original.name, next.defaultValue);
-          }
-        }}
-      />
-    );
-  };
-
   const renderRow = (parameter: ParameterDescriptor) => {
     const wide = parameter.type === 'textarea' || parameter.type === 'text';
     const resourceKind = resourceForParameter(parameter);
@@ -578,7 +297,22 @@ export default function PropertyPanel({ node, catalogItem, onChange, onChangeMan
           </span>
         </label>
         <div className="property-control">
-          {renderControl(parameter)}
+          <PropertyControlRenderer
+            parameter={parameter}
+            catalogItem={catalogItem}
+            parameters={parameters}
+            issue={issue}
+            disabled={disabled}
+            connectedInputPorts={connectedInputPorts}
+            onRunPreview={onRunPreview}
+            previewBusy={previewBusy}
+            scriptPreview={scriptPreview}
+            scriptPreviewBlockedReason={scriptPreviewBlockedReason}
+            resourceKind={resourceKind}
+            candidateOptions={optionsForParameter(parameter)}
+            onChange={onChange}
+            text={text}
+          />
           {resourceKind && resourceLoading[resourceKind] && <span className="property-context-loading" role="status">{text('正在加载候选项…', 'Loading candidates…')}</span>}
           {resourceKind && resourceErrors[resourceKind] && <div className="property-context-error" role="alert">
             <span>{resourceErrors[resourceKind]}</span>
@@ -676,7 +410,7 @@ export default function PropertyPanel({ node, catalogItem, onChange, onChangeMan
             {roiIssue ? <div role="alert" className="roi-invalid-state" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <span className="roi-polygon-note" style={{ color: 'var(--vs-text-danger)', flex: 1 }}>{roiIssue}</span>
               <Button size="small" danger disabled={disabled} onClick={() => onChange(field.key, undefined)}>{text('清除无效区域', 'Clear invalid region')}</Button>
-            </div> : roi ? <RoiEditor roi={roi} disabled={disabled} onChange={(next) => onChange(field.key, next)} />
+            </div> : roi ? <PropertyRoiEditor roi={roi} disabled={disabled} onChange={(next) => onChange(field.key, next)} />
               : value !== undefined ? <code>{JSON.stringify(value)}</code>
                 : <span className="roi-polygon-note">{field.emptyText ?? text('未设置', 'Not set')}</span>}
           </div>;

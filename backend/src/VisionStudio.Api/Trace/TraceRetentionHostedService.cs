@@ -17,13 +17,15 @@ public sealed class TraceRetentionHostedService : BackgroundService
     private readonly IOptionsMonitor<TraceRetentionOptions> _optionsSource;
     private readonly ILogger<TraceRetentionHostedService> _logger;
     private readonly StorageMaintenanceCoordinator _maintenance;
+    private readonly ArtifactTieringService? _tiering;
 
-    public TraceRetentionHostedService(TraceabilityStore traces, IOptionsMonitor<TraceRetentionOptions> options, ILogger<TraceRetentionHostedService> logger, StorageMaintenanceCoordinator maintenance)
+    public TraceRetentionHostedService(TraceabilityStore traces, IOptionsMonitor<TraceRetentionOptions> options, ILogger<TraceRetentionHostedService> logger, StorageMaintenanceCoordinator maintenance, ArtifactTieringService? tiering = null)
     {
         _traces = traces;
         _optionsSource = options;
         _logger = logger;
         _maintenance = maintenance;
+        _tiering = tiering;
     }
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -53,6 +55,13 @@ public sealed class TraceRetentionHostedService : BackgroundService
                 if (orphaned > 0) _logger.LogWarning("Marked {Count} orphaned run trace(s) as Unknown.", orphaned);
                 var changed = await _traces.CleanupAsync(stoppingToken);
                 if (changed > 0) _logger.LogInformation("Trace retention cleanup changed {Count} records/artifacts.", changed);
+                if (_tiering is not null)
+                {
+                    var tierSummary = await _tiering.MigrateAsync(stoppingToken);
+                    if (tierSummary.MovedToWarm > 0 || tierSummary.MovedToCold > 0)
+                        _logger.LogInformation("Artifact tiering migrated {Warm} to Warm and {Cold} to Cold ({Bytes} bytes).",
+                            tierSummary.MovedToWarm, tierSummary.MovedToCold, tierSummary.BytesMigrated);
+                }
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { break; }
             catch (Exception ex)

@@ -23,7 +23,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
         ctx.fail("Hybrid compiler does not fuse/register VisionPipeline segments")
     runner = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/WorkflowCoreVisionRunner.cs")
     pipeline = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionPipelineExecutor.cs")
-    node_runtime = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionNodeRuntime.cs")
+    node_runtime = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/*.cs")
     for token in ["AddSingleton<VisionNodeRuntime>()", "AddSingleton<VisionPipelineExecutor>()", "AddTransient<VisionPipelineStep>()"]:
         if token not in host_registration:
             ctx.fail(f"Hybrid runtime DI missing: {token}")
@@ -58,7 +58,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
     if "Category!=Soak" not in qsh or "check-coverage.py" not in qsh:
         ctx.fail("Quality gate missing fast/coverage split")
 
-    trace_store = ctx.read_family("backend/src/VisionStudio.Api/Trace/TraceabilityStore*.cs") + "\n" + ctx.read_safe("backend/src/VisionStudio.Api/Trace/TraceRetentionHostedService.cs")
+    trace_store = ctx.read_family("backend/src/VisionStudio.Api/Trace/Trace*.cs")
     job_store = ctx.read_safe("backend/src/VisionStudio.Api/Operations/JobStore.cs")
     cal_store = ctx.read_safe("backend/src/VisionStudio.Api/Calibration/CalibrationWorkspace.cs")
     sqlite_db = ctx.read_safe("backend/src/VisionStudio.Api/Storage/SqliteMetadataDatabase.cs")
@@ -386,7 +386,7 @@ def audit_storage_and_runtime(ctx: AuditContext, catalog_ctx: dict, host_ctx: di
 
     if 'SourceName = "VisionStudio.Engine"' not in ctx.read_safe("backend/src/VisionStudio.Engine/Diagnostics/EngineTelemetry.cs"):
         ctx.fail("Engine telemetry ActivitySource name changed; exporters registered by name will stop receiving spans")
-    dispatcher = ctx.read_safe("backend/src/VisionStudio.Engine/Runtime/VisionNodeDispatcher.cs")
+    dispatcher = ctx.read_family("backend/src/VisionStudio.Engine/Runtime/*.cs")
     for token in ['StartActivity("node.execute")', "vision.node.duration_ms", "vision.node.timed_out"]:
         if token not in dispatcher:
             ctx.fail(f"Node execution telemetry missing: {token}")

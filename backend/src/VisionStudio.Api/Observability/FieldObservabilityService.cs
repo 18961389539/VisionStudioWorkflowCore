@@ -65,7 +65,7 @@ public sealed class FieldObservabilityService(
                 .ThenBy(x => x.Key, StringComparer.Ordinal)
                 .Select(x => new FieldBackendCount(x.Key, x.Value))
                 .ToArray(),
-            new FieldQualityCounts(signals.FalsePositives, signals.ManualReviews, stats.Review, stats.Ng, stats.Errors),
+            new FieldQualityCounts(signals.FalsePositives, signals.ManualReviews, stats.Review, stats.Ng, stats.Errors, signals.FalseNegatives),
             signals);
     }
 

@@ -138,18 +138,12 @@ public sealed class MorphologyNode : IVisionNodeExecutor
             }
             var (fgBefore, ccBefore) = PreprocessNodeAlgorithms.MeasureForegroundAndComponents(effectiveSource, mask);
 
-            using var element = customElement ?? Cv2.GetStructuringElement(
+            using var element = customElement ?? PreprocessNodeAlgorithms.StructuringElement(
                 shape switch { "ellipse" => MorphShapes.Ellipse, "cross" => MorphShapes.Cross, _ => MorphShapes.Rect },
                 new Size(kernel.Width, kernel.Height));
             customElement = null;
             var target = morphed!;
-            switch (operation)
-            {
-                case "erode": Cv2.Erode(effectiveSource, target, element, iterations: kernel.Iterations); break;
-                case "dilate": Cv2.Dilate(effectiveSource, target, element, iterations: kernel.Iterations); break;
-                case "close": Cv2.MorphologyEx(effectiveSource, target, MorphTypes.Close, element, iterations: kernel.Iterations); break;
-                default: Cv2.MorphologyEx(effectiveSource, target, MorphTypes.Open, element, iterations: kernel.Iterations); break;
-            }
+            PreprocessNodeAlgorithms.ApplyMorphology(effectiveSource, target, element, operation, kernel.Iterations);
             output = PreprocessImageHelpers.ApplyMask(target, mask, cancellationToken);
             morphed = null;
             if (output.Empty()) throw new InvalidOperationException("image.morphology produced an empty image.");

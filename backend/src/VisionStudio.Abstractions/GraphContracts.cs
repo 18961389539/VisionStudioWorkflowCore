@@ -257,8 +257,39 @@ public enum NodeMaturity
 {
     Stable = 0,
     Preview = 1,
-    Experimental = 2
+    Experimental = 2,
+    ProductionRecommended = 3
 }
+
+/// <summary>经数据集验证的参数范围。</summary>
+public sealed record NodeParameterRange(
+    string Parameter,
+    string Range,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? Note = null);
+
+/// <summary>
+/// 节点成熟度附加元数据：推荐使用范围、参数范围、精度/稳定性/耗时/内存基线、
+/// 失败诊断指引及版本变更记录。
+/// </summary>
+public sealed record NodeMaturityMetadata(
+    string RecommendedScope,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? DatasetId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<NodeParameterRange>? ParameterRanges = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? AccuracyMetric = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? StabilityMetric = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? MaxRuntimeMs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    double? MaxMemoryDeltaMb = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    string? DiagnosticHint = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    IReadOnlyList<string>? VersionChangelog = null);
 
 public sealed record NodeCatalogItem(
     string Type,
@@ -332,6 +363,12 @@ public sealed record NodeCatalogItem(
     /// </summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public NodeContractMetadata? Contract { get; init; }
+
+    /// <summary>
+    /// 节点成熟度附加元数据（推荐使用范围、验证参数范围、数据集基线、失败诊断与版本变更记录）。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NodeMaturityMetadata? MaturityMetadata { get; init; }
 }
 
 /// <summary>参数默认值变化声明。</summary>

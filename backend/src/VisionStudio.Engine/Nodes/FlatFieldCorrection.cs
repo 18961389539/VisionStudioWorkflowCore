@@ -266,7 +266,7 @@ internal static class FlatFieldCorrection
                 if (maxStd > 0 && stats.Deviation > maxStd) throw new InvalidOperationException("Corrected output exceeds maxCorrectedStd.");
                 token.ThrowIfCancellationRequested();
 
-                var validPixelCount = (long)Cv2.CountNonZero(validMaskMat);
+                var validPixelCount = VisionStudio.Algorithms.OpenCvNodeAlgorithms.CountNonZero(validMaskMat);
                 var validRatio = pixelCount == 0 ? 0d : (double)validPixelCount / pixelCount;
                 var correctionResidual = stats.Deviation;
                 var saturationTolerance = maxSaturatedRatio > 0 ? maxSaturatedRatio : 0.005;

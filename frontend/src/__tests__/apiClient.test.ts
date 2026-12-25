@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   ApiError, apiFetch, apiJson, apiJsonResult, isAbortError, isTimeoutError,
   apiFetchDeduped, cancelDedupedRequest, cachedGet, invalidateCache, RequestToken, clearDedupedRequests,
-  DEFAULT_TIMEOUT_MS, DEFAULT_WRITE_TIMEOUT_MS, NO_TIMEOUT
+  createIdempotencyKey, DEFAULT_TIMEOUT_MS, DEFAULT_WRITE_TIMEOUT_MS, NO_TIMEOUT
 } from '../services/apiClient';
 
 function abortableFetch() {
@@ -408,5 +408,40 @@ describe('RequestToken', () => {
     const error = await pending.catch((reason) => reason);
 
     expect(isAbortError(error)).toBe(true);
+  });
+});
+
+describe('apiFetch retry & idempotency', () => {
+  it('retries 503 for GET and idempotent POST, but not unsafe POST without Idempotency-Key', async () => {
+    let attempts = 0;
+    const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      attempts += 1;
+      if (attempts === 1) {
+        return new Response('unavailable', { status: 503 });
+      }
+      return new Response(JSON.stringify({ ok: true, key: new Headers(init?.headers).get('Idempotency-Key') }), { status: 200 });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const idemKey = createIdempotencyKey();
+    const res = await apiFetch('/api/v1/production/stop', {
+      method: 'POST',
+      idempotencyKey: idemKey,
+      retry: { maxRetries: 2, baseDelayMs: 50 }
+    });
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    const body = await res.json() as { ok: boolean; key: string };
+    expect(body.key).toBe(idemKey);
+
+    // Unsafe POST without Idempotency-Key must NOT retry
+    attempts = 0;
+    fetchMock.mockClear();
+    const unsafeRes = await apiFetch('/api/v1/production/stop', {
+      method: 'POST',
+      retry: { maxRetries: 2, baseDelayMs: 50 }
+    });
+    expect(unsafeRes.status).toBe(503);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -6,7 +6,7 @@ import {
 import { apiJson } from '../services/apiClient';
 import { ai } from '../services/endpoints';
 import type {
-  SolutionApprovalResult, SolutionIterationRecord, SolutionProposalSession,
+  AiModificationPlan, SolutionApprovalResult, SolutionIterationRecord, SolutionProposalSession,
   SolutionRevisionEntry, SolutionSetMetrics
 } from '../domain/aiAssistant';
 import type { WorkflowPayload } from '../domain/types';
@@ -25,6 +25,8 @@ type Props = {
   datasets: Array<{ id: string; name: string; itemCount?: number }>;
   prepareWorkflowChange: PrepareWorkflowChange;
   onApplied: () => void;
+  currentWorkflow?: WorkflowPayload;
+  onPlanCreated?: (plan: AiModificationPlan) => void;
 };
 
 function readFileAsBase64(file: File): Promise<string> {
@@ -58,7 +60,7 @@ function statusTagColor(status: string): string {
   }
 }
 
-export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowChange, onApplied }: Props) {
+export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowChange, onApplied, currentWorkflow, onPlanCreated }: Props) {
   const [messageApi, holder] = message.useMessage();
   const [requirement, setRequirement] = useState(
     text('检测连接器是否存在缺针、歪针、针脚高度不一致以及塑料壳体破损。', 'Inspect connectors for missing pins, bent pins, inconsistent pin height, and damaged plastic housing.')
@@ -425,6 +427,29 @@ export default function AiSolutionProposalTab({ text, datasets, prepareWorkflowC
                   <Button type="primary" loading={running} onClick={() => void approveSolution()}>
                     {text('人工批准并生成配方版本', 'Approve & save recipe')}
                   </Button>
+                  {onPlanCreated && <Button loading={running} onClick={() => {
+                    void (async () => {
+                      setRunning(true);
+                      setError(undefined);
+                      try {
+                        const created = await apiJson<AiModificationPlan>(ai.planFromSolution(session.sessionId), {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            currentWorkflow,
+                            jobId: targetJobId.trim() || undefined
+                          }),
+                          errorLabel: text('生成修改计划失败', 'Failed to create modification plan')
+                        });
+                        onPlanCreated(created);
+                      } catch (err) {
+                        setError(err instanceof Error ? err.message : text('生成修改计划失败', 'Failed to create modification plan'));
+                      } finally {
+                        setRunning(false);
+                      }
+                    })();
+                  }}>
+                    {text('生成修改计划（安全审查）', 'Create safety plan')}
+                  </Button>}
                 </Space>
               </Card>
             )}

@@ -31,6 +31,7 @@ internal static class Program
                 "verify-backup" => CmdVerifyBackup(rest),
                 "restore-backup" => CmdRestoreBackup(rest),
                 "preflight" => CmdPreflight(rest),
+                "deploy-check" => CmdDeployCheck(rest),
                 "healthcheck" => CmdHealthCheck(rest),
                 "upgrade" => CmdUpgrade(rest),
                 "rollback" => CmdRollback(rest),
@@ -233,6 +234,57 @@ internal static class Program
         return result.Passed ? 0 : 2;
     }
 
+    private static int CmdDeployCheck(string[] args)
+    {
+        var installDir = GetOpt(args, "--install-dir") ?? Environment.CurrentDirectory;
+        var dataRoot = GetOpt(args, "--data-root") ?? Path.Combine(installDir, "data");
+        var portRaw = GetOpt(args, "--port");
+        var ports = new List<int>();
+        if (!string.IsNullOrWhiteSpace(portRaw))
+        {
+            foreach (var token in portRaw.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+            {
+                if (int.TryParse(token, out var p) && p > 0) ports.Add(p);
+            }
+        }
+        var licensePath = GetOpt(args, "--license");
+        var ntpServer = GetOpt(args, "--ntp-server");
+        var minFreeMb = long.TryParse(GetOpt(args, "--min-free-mb"), out var mb) ? mb : 512L;
+        var json = HasFlag(args, "--json");
+        var strict = HasFlag(args, "--strict");
+
+        var report = DeploymentDiagnosticsRunner.Run(new DeployCheckOptions(
+            InstallDir: installDir,
+            DataRoot: dataRoot,
+            Ports: ports,
+            LicensePath: licensePath,
+            NtpServer: ntpServer,
+            MinFreeMb: minFreeMb));
+
+        if (json)
+        {
+            Console.WriteLine(JsonSerializer.Serialize(report, OfflineJson.Options));
+        }
+        else
+        {
+            Console.WriteLine($"VisionStudio Deployment Preflight ({report.CheckedAt:yyyy-MM-dd HH:mm:ss} UTC)");
+            Console.WriteLine($"Host: {report.MachineName} | OS: {report.OsDescription}");
+            Console.WriteLine($"Overall: {report.OverallStatus} (Pass={report.Summary.Passed}, Warn={report.Summary.Warned}, Fail={report.Summary.Failed}, Skip={report.Summary.Skipped})");
+            Console.WriteLine(new string('-', 80));
+            foreach (var check in report.Checks)
+            {
+                var tag = check.Status.ToString().ToUpperInvariant().PadRight(4);
+                Console.WriteLine($"[{tag}] {check.Name,-26} {check.Summary}");
+                if (!string.IsNullOrWhiteSpace(check.Remediation))
+                    Console.WriteLine($"       -> Fix: {check.Remediation}");
+            }
+        }
+
+        if (!report.Ready || report.Summary.Failed > 0) return 1;
+        if (strict && report.Summary.Warned > 0) return 1;
+        return 0;
+    }
+
     private static int CmdHealthCheck(string[] args)
     {
         var baseUrl = GetOpt(args, "--base-url") ?? RequireArg(args, 0, "baseUrl");
@@ -330,6 +382,7 @@ Commands:
   verify-backup <backupDir>
   restore-backup --backup-dir <dir> --data-root <dir> [--install-dir <dir>] [--no-config] [--no-data] [--force]
   preflight --install-dir <dir> --data-root <dir> [--bundle-dir <dir>] [--base-url <url>] [--service-token <tok>] [--trusted-thumbprint <hex>] [--allow-unsigned]
+  deploy-check [--install-dir <dir>] [--data-root <dir>] [--port <p1,p2>] [--license <path>] [--ntp-server <host>] [--min-free-mb <n>] [--json] [--strict]
   healthcheck --base-url <url> [--timeout <sec>] [--service-token <tok>] [--log-dir <dir>] [--skip-frontend] [--check-auth-401]
   upgrade --bundle-dir <dir> --install-dir <dir> --data-root <dir> [--base-url <url>] [--stop-cmd <cmd>] [--start-cmd <cmd>] [--trusted-thumbprint <hex>] [--allow-unsigned]
   rollback --install-dir <dir> --data-root <dir> --backup-dir <dir> [--stop-cmd <cmd>] [--start-cmd <cmd>] [--base-url <url>]

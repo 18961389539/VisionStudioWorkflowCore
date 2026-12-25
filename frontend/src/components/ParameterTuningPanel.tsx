@@ -21,6 +21,19 @@ import {
 } from '../domain/tuningPreviewInsights';
 import { diffWorkflowPayloads } from '../domain/workflowDiff';
 import { WorkflowVersionDiffPanel } from './WorkflowVersionDiffPanel';
+import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
+
+type WorkflowBaselineSnapshot = {
+  id: string;
+  label: string;
+  savedAt: number;
+  workflow: WorkflowPayload;
+  disposition?: string;
+  qualityScore?: number;
+  durationMs?: number;
+  edgePointCount?: number;
+  previewUrl?: string;
+};
 
 type Props = {
   open: boolean;
@@ -55,11 +68,36 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
   const [autoPreview, setAutoPreview] = useState(true);
   const [revision, setRevision] = useState(0);
   const [comparison, setComparison] = useState<{ datasetId?: string; baseline?: string; candidate?: string }>({});
-  const [history, setHistory] = useState<PreviewHistoryEntry[]>([]);
-  const historyRef = useRef<PreviewHistoryEntry[]>([]);
+  const [history, setHistory] = useState<PreviewHistoryEntry[]>(() =>
+    readStoredJson<PreviewHistoryEntry[]>(
+      STORAGE_KEYS.debugParameterHistory,
+      (v) => (Array.isArray(v) ? v as PreviewHistoryEntry[] : undefined),
+      []
+    ));
+  const historyRef = useRef<PreviewHistoryEntry[]>(history);
   const lastRecordedPreview = useRef<string | undefined>(undefined);
+  const [baselines, setBaselines] = useState<WorkflowBaselineSnapshot[]>(() =>
+    readStoredJson<WorkflowBaselineSnapshot[]>(
+      STORAGE_KEYS.debugVersionBaselines,
+      (v) => (Array.isArray(v) ? v as WorkflowBaselineSnapshot[] : undefined),
+      []
+    ));
+  const [selectedBaselineId, setSelectedBaselineId] = useState<string>('designer');
   const [diffOpen, setDiffOpen] = useState(false);
-  const workflowDiff = useMemo(() => diffWorkflowPayloads(currentWorkflow, workflow), [currentWorkflow, workflow]);
+  const activeBaseline = useMemo(
+    () => baselines.find((b) => b.id === selectedBaselineId),
+    [baselines, selectedBaselineId]
+  );
+  const workflowDiff = useMemo(
+    () => diffWorkflowPayloads(activeBaseline?.workflow ?? currentWorkflow, workflow),
+    [activeBaseline, currentWorkflow, workflow]
+  );
+  useEffect(() => {
+    writeStoredJson(STORAGE_KEYS.debugParameterHistory, history.slice(0, 12));
+  }, [history]);
+  useEffect(() => {
+    writeStoredJson(STORAGE_KEYS.debugVersionBaselines, baselines.slice(0, 10));
+  }, [baselines]);
   const [messageApi, holder] = message.useMessage();
   const sourceChange = useRef<PreparedWorkflowChange | undefined>(undefined);
   const data = useTuningData(open);
@@ -120,8 +158,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
       const meta = catalog.find((x) => x.type === n.type); return Boolean(meta?.parameters.length || meta?.capabilities?.supportsRoi);
     })?.id ?? fresh.nodes[0]?.id);
     setRevision((value) => value + 1);
-    historyRef.current = []; lastRecordedPreview.current = undefined;
-    setHistory([]);
+    lastRecordedPreview.current = undefined;
   });
   useEffect(() => {
     if (!open) return;
@@ -166,6 +203,25 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
       return next;
     });
   }, [preview, nodeId, selectedNode, currentWorkflow.nodes, previewControl.roundTripMs]);
+
+  const saveCurrentBaseline = () => {
+    const id = `baseline-${Date.now()}`;
+    const label = `V${baselines.length + 1} · ${new Date().toLocaleTimeString()}`;
+    const snap: WorkflowBaselineSnapshot = {
+      id,
+      label,
+      savedAt: Date.now(),
+      workflow: clone(workflow),
+      disposition: previewMetrics.disposition,
+      qualityScore: previewMetrics.qualityScore,
+      durationMs: nodeReport?.durationMs,
+      edgePointCount: previewMetrics.edgePointCount,
+      previewUrl: previewUrl ?? undefined,
+    };
+    setBaselines((current) => [snap, ...current].slice(0, 10));
+    setSelectedBaselineId(id);
+    void messageApi.success(text(`已保存版本基线：${label}`, `Saved version baseline: ${label}`));
+  };
 
   const restoreHistory = (entry: PreviewHistoryEntry) => {
     const nodes = restoreHistoryParameters(workflow.nodes, entry);
@@ -274,6 +330,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
               if (change) void change.apply(clone(workflow)).then((applied) => { if (applied && sourceChange.current === change) onApplied(); });
             }}>{text('应用到设计器', 'Apply to designer')}</Button>
             <Button type="primary" ghost loading={validationBusy} disabled={!dataset || Boolean(data.errors.detail) || Boolean(data.loading.detail) || !dataset.items.length || actions.validatingCurrent || actions.uncertain} onClick={() => void actions.startValidation()}>{text('验证数据集', 'Validate dataset')}</Button>
+            <Button onClick={saveCurrentBaseline}>{text('保存为基线', 'Save baseline')}</Button>
             <Button onClick={() => setDiffOpen(true)}>{text('版本差异对比', 'Version diff')}</Button>
           </Space>
           {progressRun && <div style={{ marginTop: 10 }}><Typography.Text>{text(`验证进度 ${progressRun.completedCount}/${progressRun.requestedCount}`, `Validation progress ${progressRun.completedCount}/${progressRun.requestedCount}`)}</Typography.Text><Progress percent={progressRun.requestedCount ? Math.round(progressRun.completedCount / progressRun.requestedCount * 100) : 0} /></div>}
@@ -300,7 +357,7 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
         <Card size="small" title={text('已保存的验证候选项', 'Saved validation candidates')} style={{ marginTop: 10 }}>
           <Table size="small" pagination={{ pageSize: 6 }} rowKey="runId" dataSource={runs} columns={[
             { title: text('状态', 'Status'), dataIndex: 'status', width: 88, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : 'red'}>{localizeStatus(v)}</Tag> },
-            { title: text('准确率', 'Accuracy'), render: (_: unknown, r: ValidationRunRecord) => r.summary ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-' },
+            { title: text('准确率', 'Accuracy'), render: (_: unknown, r: ValidationRunRecord) => typeof r.summary?.accuracy === 'number' ? `${(r.summary.accuracy * 100).toFixed(1)}%` : '-' },
             { title: text('误判 OK', 'False OK'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseOk ?? '-' },
             { title: text('误判 NG', 'False NG'), render: (_: unknown, r: ValidationRunRecord) => r.summary?.falseNg ?? '-' },
             { title: text('P95 耗时', 'P95 duration'), render: (_: unknown, r: ValidationRunRecord) => r.summary ? text(`${r.summary.p95DurationMs.toFixed(1)} 毫秒`, `${r.summary.p95DurationMs.toFixed(1)} ms`) : '-' },
@@ -308,12 +365,12 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
           ]} />
         </Card>
         <Card size="small" title={text('5 · A/B 回归对比', '5 · A/B regression comparison')} style={{ marginTop: 10 }}>
-          <Select placeholder={text('选择基线运行', 'Select baseline run')} style={{ width: '100%', marginBottom: 6 }} aria-label={text('基线验证运行', 'Baseline validation run')} value={baselineRunId} onChange={(runId) => chooseComparison('baseline', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
-          <Select placeholder={text('选择候选运行', 'Select candidate run')} style={{ width: '100%' }} aria-label={text('候选验证运行', 'Candidate validation run')} value={candidateRunId} onChange={(runId) => chooseComparison('candidate', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+          <Select placeholder={text('选择基线运行', 'Select baseline run')} style={{ width: '100%', marginBottom: 6 }} aria-label={text('基线验证运行', 'Baseline validation run')} value={baselineRunId} onChange={(runId) => chooseComparison('baseline', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${typeof x.summary?.accuracy === 'number' ? `${(x.summary.accuracy * 100).toFixed(1)}%` : '-'}` }))} />
+          <Select placeholder={text('选择候选运行', 'Select candidate run')} style={{ width: '100%' }} aria-label={text('候选验证运行', 'Candidate validation run')} value={candidateRunId} onChange={(runId) => chooseComparison('candidate', runId)} options={completedRuns.map((x) => ({ value: x.runId, label: `${x.runId.slice(-8)} · ${typeof x.summary?.accuracy === 'number' ? `${(x.summary.accuracy * 100).toFixed(1)}%` : '-'}` }))} />
           {baseline && candidate && <>
             <Divider style={{ margin: '10px 0' }} />
             <Row gutter={6}>
-              <Col span={12}><Statistic title={text('准确率变化', 'Accuracy change')} precision={2} suffix={text('百分点', 'pp')} value={(candidate.accuracy - baseline.accuracy) * 100} /></Col>
+              <Col span={12}><Statistic title={text('准确率变化', 'Accuracy change')} precision={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? 2 : undefined} suffix={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? text('百分点', 'pp') : undefined} value={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? (candidate.accuracy - baseline.accuracy) * 100 : '-'} /></Col>
               <Col span={12}><Statistic title={text('P95 耗时变化', 'P95 duration change')} precision={2} suffix={text('毫秒', 'ms')} value={candidate.p95DurationMs - baseline.p95DurationMs} /></Col>
               <Col span={12}><Statistic title={text('误判 OK 变化', 'False OK change')} value={candidate.falseOk - baseline.falseOk} /></Col>
               <Col span={12}><Statistic title={text('误判 NG 变化', 'False NG change')} value={candidate.falseNg - baseline.falseNg} /></Col>
@@ -323,7 +380,49 @@ export default function ParameterTuningPanel({ open, onClose, currentWorkflow, c
       </Col>
     </Row>
     </Modal>
-    <Modal open={open && diffOpen} width="min(1040px, calc(100vw - 32px))" title={text('候选参数 vs 设计器版本差异', 'Candidate parameters vs designer version')} footer={null} onCancel={() => setDiffOpen(false)} destroyOnHidden>
+    <Modal open={open && diffOpen} width="min(1040px, calc(100vw - 32px))" title={text('版本基线与结果对比', 'Version baseline & result comparison')} footer={null} onCancel={() => setDiffOpen(false)} destroyOnHidden>
+      <Space wrap style={{ marginBottom: 12, width: '100%', justifyContent: 'space-between' }}>
+        <Space wrap>
+          <Typography.Text strong>{text('对比基线：', 'Baseline:')}</Typography.Text>
+          <Select style={{ minWidth: 260 }} aria-label={text('选择对比基线', 'Select baseline')} value={selectedBaselineId} onChange={setSelectedBaselineId}
+            options={[
+              { value: 'designer', label: text('当前设计器版本', 'Current designer version') },
+              ...baselines.map((b) => ({ value: b.id, label: `${b.label}${b.qualityScore !== undefined ? ` · 质量 ${formatQualityScore(b.qualityScore)}` : ''}` }))
+            ]} />
+          {activeBaseline && <Button size="small" danger onClick={() => {
+            setBaselines((cur) => cur.filter((b) => b.id !== activeBaseline.id));
+            setSelectedBaselineId('designer');
+          }}>{text('删除基线', 'Delete baseline')}</Button>}
+        </Space>
+      </Space>
+      {activeBaseline && <Card size="small" title={text('测量与图像结果对比（基线 vs 当前）', 'Measurement & image comparison (baseline vs current)')} style={{ marginBottom: 12 }}>
+        <Row gutter={12}>
+          <Col span={12}>
+            <Typography.Text type="secondary">{text('基线结果', 'Baseline')} ({activeBaseline.label})</Typography.Text>
+            <div style={{ marginTop: 4 }}>
+              <Space wrap size={4}>
+                {activeBaseline.disposition && <Tag>{activeBaseline.disposition}</Tag>}
+                {activeBaseline.qualityScore !== undefined && <Tag color="blue">{text('质量 ', 'Quality ')}{formatQualityScore(activeBaseline.qualityScore)}</Tag>}
+                {activeBaseline.durationMs !== undefined && <Tag>{activeBaseline.durationMs.toFixed(2)} ms</Tag>}
+                {activeBaseline.edgePointCount !== undefined && <Tag>{text('点 ', 'points ')}{activeBaseline.edgePointCount}</Tag>}
+              </Space>
+            </div>
+            {activeBaseline.previewUrl && <img src={activeBaseline.previewUrl} alt="Baseline preview" style={{ marginTop: 8, maxWidth: '100%', maxHeight: 180, objectFit: 'contain' }} />}
+          </Col>
+          <Col span={12}>
+            <Typography.Text type="secondary">{text('当前候选结果', 'Current candidate')}</Typography.Text>
+            <div style={{ marginTop: 4 }}>
+              <Space wrap size={4}>
+                {previewMetrics.disposition && <Tag>{previewMetrics.disposition}</Tag>}
+                {previewMetrics.qualityScore !== undefined && <Tag color="blue">{text('质量 ', 'Quality ')}{formatQualityScore(previewMetrics.qualityScore)}</Tag>}
+                {nodeReport?.durationMs !== undefined && <Tag>{nodeReport.durationMs.toFixed(2)} ms</Tag>}
+                {previewMetrics.edgePointCount !== undefined && <Tag>{text('点 ', 'points ')}{previewMetrics.edgePointCount}</Tag>}
+              </Space>
+            </div>
+            {previewUrl && <img src={previewUrl} alt="Current preview" style={{ marginTop: 8, maxWidth: '100%', maxHeight: 180, objectFit: 'contain' }} />}
+          </Col>
+        </Row>
+      </Card>}
       <WorkflowVersionDiffPanel diff={workflowDiff} title={text('参数与连接变化（高亮修改前 → 修改后）', 'Parameter and edge changes (before → after highlighted)')} />
     </Modal>
   </>;

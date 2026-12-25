@@ -371,6 +371,7 @@ public sealed class CameraAcquisitionWorker : IAsyncDisposable
                     // Q03：迟到帧丢弃——若本代次已被作废（停止未确认隔离/新循环接管），
                     // 这把旧帧不得进入帧环、也不得更新统计。
                     if (!TryPublishFrame(generation, frame)) return;
+                    VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordCameraAcquisition(_device.Id, sw.Elapsed.TotalMilliseconds, success: true);
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -380,11 +381,13 @@ public sealed class CameraAcquisitionWorker : IAsyncDisposable
                 {
                     // No external/software-triggered frame arrived during this wait. This is not a disconnect.
                     Interlocked.Increment(ref _timeouts);
+                    VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordCameraAcquisition(_device.Id, sw.Elapsed.TotalMilliseconds, success: false);
                     continue;
                 }
                 catch (Exception ex)
                 {
                     Interlocked.Increment(ref _errors);
+                    VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordCameraAcquisition(_device.Id, sw.Elapsed.TotalMilliseconds, success: false);
                     SetStateIfCurrent(generation, CameraAcquisitionState.Reconnecting, ex.Message);
                     await ReconnectAsync(generation, cancellationToken);
                     continue;

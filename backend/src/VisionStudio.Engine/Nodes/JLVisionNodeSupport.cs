@@ -1,5 +1,6 @@
 using OpenCvSharp;
 using VisionStudio.Abstractions;
+using VisionStudio.Algorithms;
 
 namespace VisionStudio.Engine.Nodes;
 
@@ -61,22 +62,7 @@ public static class JLVisionNodeSupport
     {
         if (source.Empty())
             throw new InvalidOperationException("Cannot render a preview for an empty image.");
-        if (source.Depth() == MatType.CV_8U)
-            return source.Clone();
-        var target = source.Channels() == 1 ? MatType.CV_8UC1 : MatType.CV_8UC3;
-        using var scaled = new Mat();
-        var preview = new Mat();
-        try
-        {
-            Cv2.Normalize(source, scaled, 0, 255, NormTypes.MinMax);
-            scaled.ConvertTo(preview, target);
-            return preview;
-        }
-        catch
-        {
-            preview.Dispose();
-            throw;
-        }
+        return JlVisionOperatorNodeAlgorithms.NormalizePreview8U(source);
     }
 
     /// <summary>Create a black BGR canvas used to draw overlay visuals for scalar-only nodes.</summary>
@@ -92,12 +78,7 @@ public static class JLVisionNodeSupport
     {
         if (background.Empty())
             throw new InvalidOperationException("Overlay background must be non-empty.");
-        var bgr = new Mat();
-        if (background.Channels() == 1)
-            Cv2.CvtColor(background, bgr, ColorConversionCodes.GRAY2BGR);
-        else
-            background.CopyTo(bgr);
-        return bgr;
+        return JlVisionOperatorNodeAlgorithms.ToBgrOverlay(background);
     }
 
     /// <summary>Draw a platform region as filled run rectangles onto a BGR canvas.</summary>

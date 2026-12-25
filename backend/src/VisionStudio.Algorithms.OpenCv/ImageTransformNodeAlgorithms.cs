@@ -37,6 +37,12 @@ internal static class ImageTransformNodeAlgorithms
         }
     }
 
+    internal static Mat GetRotationMatrix2D(Point2f center, double angle, double scale)
+        => Cv2.GetRotationMatrix2D(center, angle, scale);
+
+    internal static void WarpAffine(Mat source, Mat destination, Mat matrix, Size size, InterpolationFlags interpolation, BorderTypes borderType, Scalar borderValue)
+        => Cv2.WarpAffine(source, destination, matrix, size, interpolation, borderType, borderValue);
+
     internal static Mat CreateRotatedValidMask(Mat source, Mat matrix, Size size)
     {
         return ImageTransformOutput.Create(mat =>
@@ -45,4 +51,7 @@ internal static class ImageTransformNodeAlgorithms
             Cv2.WarpAffine(ones, mat, matrix, size, InterpolationFlags.Nearest, BorderTypes.Constant, Scalar.All(0));
         });
     }
+
+    internal static void RemapLinear(Mat source, Mat destination, Mat mapX, Mat mapY)
+        => Cv2.Remap(source, destination, mapX, mapY, InterpolationFlags.Linear);
 }

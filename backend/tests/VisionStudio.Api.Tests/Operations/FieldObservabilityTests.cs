@@ -49,17 +49,45 @@ public sealed class FieldObservabilityTests : IClassFixture<VisionStudioApiFacto
     {
         var metrics = await _client.GetStringAsync("/api/diagnostics/metrics");
         Assert.Contains("visionstudio_process_memory_bytes", metrics);
+        Assert.Contains("visionstudio_process_cpu_percent", metrics);
         Assert.Contains("visionstudio_sqlite_wal_bytes", metrics);
         Assert.Contains("visionstudio_disk_free_bytes", metrics);
         Assert.Contains("visionstudio_camera_fps", metrics);
         Assert.Contains("visionstudio_device_connected", metrics);
         Assert.Contains("visionstudio_plugin_worker_up", metrics);
         Assert.Contains("visionstudio_quality_false_positives_total", metrics);
+        Assert.Contains("visionstudio_quality_false_negatives_total", metrics);
         Assert.Contains("visionstudio_quality_manual_reviews_total", metrics);
         Assert.Contains("# TYPE visionstudio_workflow_executions_total counter", metrics);
         Assert.Contains("# TYPE visionstudio_node_failures_total counter", metrics);
         Assert.Contains("# TYPE visionstudio_algorithm_backend_executions_total counter", metrics);
         Assert.Contains("# TYPE visionstudio_recipe_publishes_total counter", metrics);
         Assert.Contains("# TYPE visionstudio_plc_transactions_total counter", metrics);
+    }
+
+    [Fact]
+    public async Task LogLevelEndpoint_CanReadAndDynamicallyUpdateLevelAndFormat()
+    {
+        var initial = await _client.GetAsync("/api/diagnostics/log-level");
+        Assert.Equal(HttpStatusCode.OK, initial.StatusCode);
+
+        var updatePayload = new StringContent(
+            """{"defaultLevel":"Debug","format":"Json","categoryOverrides":{"VisionStudio.Engine":"Trace"}}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        var updated = await _client.PutAsync("/api/diagnostics/log-level", updatePayload);
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        using var doc = JsonDocument.Parse(await updated.Content.ReadAsStringAsync());
+        Assert.Equal("Debug", doc.RootElement.GetProperty("defaultLevel").GetString());
+        Assert.Equal("Json", doc.RootElement.GetProperty("format").GetString());
+        Assert.Equal("Trace", doc.RootElement.GetProperty("categoryOverrides").GetProperty("VisionStudio.Engine").GetString());
+
+        // Restore defaults
+        var restorePayload = new StringContent(
+            """{"defaultLevel":"Information","format":"Text","categoryOverrides":{"VisionStudio.Engine":null}}""",
+            System.Text.Encoding.UTF8,
+            "application/json");
+        var restored = await _client.PutAsync("/api/diagnostics/log-level", restorePayload);
+        Assert.Equal(HttpStatusCode.OK, restored.StatusCode);
     }
 }

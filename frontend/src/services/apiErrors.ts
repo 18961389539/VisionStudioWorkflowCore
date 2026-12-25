@@ -19,6 +19,7 @@ export interface ProblemDetailsLike {
   title?: unknown;
   code?: unknown;
   correlationId?: unknown;
+  retryable?: unknown;
 }
 
 export type Bilingual = { zh: string; en: string };
@@ -32,6 +33,7 @@ export type ApiProblem = {
   code?: string;
   correlationId?: string;
   status?: number;
+  retryable?: boolean;
 };
 
 const text = (zh: string, en: string): Bilingual => ({ zh, en });
@@ -72,7 +74,17 @@ const guidanceByCode: Record<string, Bilingual> = {
   restart_required: maintenance,
   runtime_only: maintenance,
   csrf_origin_rejected: csrf,
-  internal_error: internal
+  internal_error: internal,
+  idempotency_key_required: validation,
+  idempotency_key_invalid: validation,
+  idempotency_key_conflict: conflict,
+  idempotency_in_progress: unavailable,
+  critical_action_confirm_required: conflict,
+  critical_action_approval_required: conflict,
+  critical_action_denied: forbidden,
+  unsupported_api_version: validation,
+  task_not_found: notFound,
+  rate_limited: unavailable
 };
 
 const guidanceByStatus: Record<number, Bilingual> = {
@@ -110,13 +122,15 @@ export function problemFromPayload(payload: unknown, fallback: string, status?: 
   const title = pick(p.title);
   const code = pick(p.code);
   const correlationId = pick(p.correlationId);
+  const retryable = typeof p.retryable === 'boolean' ? p.retryable : undefined;
   return {
     whatHappened: text(detail, detail),
     nextStep: guidanceFor(code, status) ?? genericNextStep,
     technical: title && title !== detail ? title : undefined,
     code,
     correlationId,
-    status
+    status,
+    retryable
   };
 }
 

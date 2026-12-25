@@ -1,4 +1,5 @@
-﻿using VisionStudio.Api.Security;
+﻿using VisionStudio.Api.Infrastructure;
+using VisionStudio.Api.Security;
 using VisionStudio.Engine.ExternalTrain;
 
 namespace VisionStudio.Api.Endpoints;
@@ -21,7 +22,8 @@ public static class ModelPackageEndpoints
         app.MapPost("/api/model-packages/import", (ModelPackageImportRequest request, ModelPackageService packages) =>
             Results.Ok(packages.Import(request)))
             .Produces<ModelPackageDetail>()
-            .RequireEngineer("model-package.import", "model-package");
+            .RequireEngineer("model-package.import", "model-package")
+            .WithIdempotency();
 
         app.MapPost("/api/model-packages/{id}/smoke", (string id, ModelPackageSmokeRequest? request, ModelPackageService packages) =>
             Results.Ok(packages.Smoke(id, request?.OpenOnnxSession ?? false)))
@@ -32,7 +34,8 @@ public static class ModelPackageEndpoints
         {
             packages.Delete(id);
             return Results.NoContent();
-        }).RequireEngineer("model-package.delete", "model-package");
+        }).RequireEngineer("model-package.delete", "model-package")
+          .WithIdempotency();
 
         return app;
     }

@@ -1,3 +1,4 @@
+using VisionStudio.Api.Infrastructure;
 using VisionStudio.Api.Security;
 using VisionStudio.Api.Storage.EfCore;
 
@@ -24,7 +25,8 @@ public static class WorkflowStoreEndpoints
             CancellationToken ct) =>
             Results.Ok(await LegacyNodeMigrationService.ExecuteAsync(store, db, request?.Write == true, ct)))
             .Produces<LegacyNodeMigrationReport>()
-            .RequireAdministrator("workflow.legacy-nodes.migrate", "workflow");
+            .RequireAdministrator("workflow.legacy-nodes.migrate", "workflow")
+            .WithIdempotency();
 
         app.MapPut("/api/workflows/{id}", async (
             string id,
@@ -34,32 +36,17 @@ public static class WorkflowStoreEndpoints
             HttpContext http,
             CancellationToken ct) =>
         {
-            // Q05（2026-10-13 审查）：交互保存必须携带并发基线。旧实现把 expectedRevision 设为
-            // 可选查询参数——普通工程师路由上省略它即可无基线覆盖（探针复现：省略参数 PUT 得到
-            // 204 并实际覆盖了文档）。缺基线 ⇒ 明确 400；强制覆盖走管理员专用端点（授权 + 原因
-            // + 审计），普通保存不能通过"省参数"切换语义。
             if (expectedRevision is null)
             {
-                return Results.BadRequest(new
-                {
-                    error = "expectedRevision is required for interactive saves. " +
-                            "Load the latest version to obtain the baseline, or use the administrator force-overwrite endpoint with a reason."
-                });
+                throw new Infrastructure.ApiValidationException(
+                    "expectedRevision is required for interactive saves. " +
+                    "Load the latest version to obtain the baseline, or use the administrator force-overwrite endpoint with a reason.");
             }
-            try
-            {
-                // R07：expectedRevision 显式提供时做乐观并发校验（不一致 ⇒ 409）；
-                // 响应头返回写入后的新修订，供客户端作为下一次保存的并发基线。
-                var outcome = await store.SaveAsync(id, workflow, ct, expectedRevision);
-                http.Response.Headers["X-Workflow-Revision"] = outcome.Revision;
-                return Results.NoContent();
-            }
-            catch (ArgumentException ex)
-            {
-                // ID 含非法字符等校验失败：明确 400，而不是让参数异常冒泡成 500
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        }).RequireEngineer("workflow.save", "workflow");
+            var outcome = await store.SaveAsync(id, workflow, ct, expectedRevision);
+            http.Response.Headers["X-Workflow-Revision"] = outcome.Revision;
+            return Results.NoContent();
+        }).RequireEngineer("workflow.save", "workflow")
+          .WithIdempotency();
 
         // Q05：强制覆盖专用入口——仅管理员、必须给出原因、全程审计。语义上等价于
         // "无基线覆盖"，但从普通保存路径剥离：工程师角色不再能通过省略参数获得该能力。
@@ -71,19 +58,13 @@ public static class WorkflowStoreEndpoints
             CancellationToken ct) =>
         {
             if (string.IsNullOrWhiteSpace(request.Reason))
-                return Results.BadRequest(new { error = "A non-empty reason is required for a forced overwrite." });
+                throw new Infrastructure.ApiValidationException("A non-empty reason is required for a forced overwrite.");
             AuditContext.SetTarget(http, $"force-overwrite: {request.Reason.Trim()}");
-            try
-            {
-                var outcome = await store.SaveAsync(id, request.Workflow, ct, expectedRevision: null);
-                http.Response.Headers["X-Workflow-Revision"] = outcome.Revision;
-                return Results.NoContent();
-            }
-            catch (ArgumentException ex)
-            {
-                return Results.BadRequest(new { error = ex.Message });
-            }
-        }).RequireAdministrator("workflow.force-overwrite", "workflow");
+            var outcome = await store.SaveAsync(id, request.Workflow, ct, expectedRevision: null);
+            http.Response.Headers["X-Workflow-Revision"] = outcome.Revision;
+            return Results.NoContent();
+        }).RequireAdministrator("workflow.force-overwrite", "workflow")
+          .WithIdempotency();
 
         app.MapGet("/api/workflows/{id}", async (string id, WorkflowStore store, HttpContext http, CancellationToken ct) =>
         {
@@ -107,6 +88,39 @@ public static class WorkflowStoreEndpoints
                 return Results.BadRequest(new { error = ex.Message });
             }
         }).RequireEngineer("workflow.delete", "workflow");
+
+        app.MapGet("/api/workflows/{id}/versions", async (string id, WorkflowStore store, CancellationToken ct) =>
+        {
+            try
+            {
+                return Results.Ok(await store.ListVersionsAsync(id, ct));
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).Produces<IReadOnlyList<WorkflowStore.WorkflowVersionSummary>>()
+          .RequireAuthorization(SecurityPolicies.Engineer);
+
+        app.MapPost("/api/workflows/{id}/versions/{versionId}/restore", async (
+            string id,
+            string versionId,
+            WorkflowStore store,
+            HttpContext http,
+            CancellationToken ct) =>
+        {
+            try
+            {
+                var outcome = await store.RestoreVersionAsync(id, versionId, ct);
+                AuditContext.SetTarget(http, $"{id}@{versionId}");
+                http.Response.Headers["X-Workflow-Revision"] = outcome.Revision;
+                return Results.Ok(new { workflowId = id, restoredVersionId = versionId, revision = outcome.Revision });
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
+        }).RequireEngineer("workflow.version.restore", "workflow");
 
         return app;
     }

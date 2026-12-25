@@ -3,6 +3,7 @@ import { Alert, Button, Checkbox, Col, Input, Modal, Row, Space, Table, Tag, Typ
 import type { NodeRunReport, OfflineReplayContext, OfflineReplayResult, WorkflowPayload } from '../domain/types';
 import { apiJson, apiJsonResult, NO_TIMEOUT } from '../services/apiClient';
 import { runs, traces } from '../services/endpoints';
+import { useI18n } from '../i18n/provider';
 
 type Props = { open: boolean; runId?: string; initialNodeId?: string; onClose: () => void };
 type DebugMode = 'Full' | 'RunNode' | 'RunFromNode' | 'Breakpoints';
@@ -12,6 +13,7 @@ function cloneWorkflow(workflow: WorkflowPayload): WorkflowPayload {
 }
 
 export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClose }: Props) {
+  const { t } = useI18n();
   const [context, setContext] = useState<OfflineReplayContext>();
   const [workflow, setWorkflow] = useState<WorkflowPayload>();
   const [result, setResult] = useState<OfflineReplayResult>();
@@ -139,7 +141,7 @@ export default function ReplayDebuggerPanel({ open, runId, initialNodeId, onClos
         <Alert
           type={context.replayable ? 'success' : 'warning'} showIcon
           title={context.replayable
-            ? `回放已就绪 · 输入${context.hasReplayFrameSet ? '（同步帧组已保存）' : context.hasReplayInput ? '已保存' : '非必需'}`
+            ? t(context.hasReplayFrameSet ? 'replay.readyWithFrameSet' : context.hasReplayInput ? 'replay.readyWithInput' : 'replay.readyOptionalInput')
             : '此追溯记录无法离线回放'}
           description={context.blockReason ?? context.executionModel}
           style={{ marginBottom: 12 }}

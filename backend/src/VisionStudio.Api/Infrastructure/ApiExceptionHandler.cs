@@ -26,7 +26,9 @@ public sealed class ApiExceptionHandler(
             logger.LogWarning(exception, "API request failed with {Status}. CorrelationId={CorrelationId}", classification.Status, correlationId);
 
         httpContext.Response.StatusCode = classification.Status;
-        httpContext.Response.Headers["X-Correlation-ID"] = correlationId;
+        httpContext.Response.Headers[RequestCorrelation.HeaderName] = correlationId;
+        if (classification.RetryAfterSeconds is { } retryAfter && !httpContext.Response.Headers.ContainsKey("Retry-After"))
+            httpContext.Response.Headers["Retry-After"] = retryAfter.ToString(System.Globalization.CultureInfo.InvariantCulture);
 
         var details = new ProblemDetails
         {
@@ -38,6 +40,8 @@ public sealed class ApiExceptionHandler(
         };
         details.Extensions["code"] = classification.Code;
         details.Extensions["correlationId"] = correlationId;
+        details.Extensions["retryable"] = classification.Retryable;
+        details.Extensions["timestamp"] = DateTimeOffset.UtcNow;
         // InvalidOperationException 在本系统同时承载两类语义（2026-12-01 复核）：
         //   1) 业务冲突——配方发布门禁、资产被引用、工位硬件租约，前端确实按 409 分支处理；
         //   2) 接线/状态缺陷——"Required input is not connected" 这类本应是 5xx 的编程错误。
@@ -53,27 +57,47 @@ public sealed class ApiExceptionHandler(
         });
     }
 
+    public static void CustomizeProblemDetails(ProblemDetailsContext context)
+    {
+        var httpContext = context.HttpContext;
+        var details = context.ProblemDetails;
+        var status = details.Status ?? httpContext.Response.StatusCode;
+        details.Status = status;
+        details.Type ??= $"https://httpstatuses.com/{status}";
+        details.Instance ??= httpContext.Request.Path;
+
+        var correlationId = RequestCorrelation.Get(httpContext);
+        if (!details.Extensions.ContainsKey("code"))
+            details.Extensions["code"] = ApiErrorCodes.FromStatusCode(status);
+        if (!details.Extensions.ContainsKey("correlationId"))
+            details.Extensions["correlationId"] = correlationId;
+        if (!details.Extensions.ContainsKey("retryable"))
+            details.Extensions["retryable"] = ApiErrorCodes.IsRetryableStatus(status);
+        if (!details.Extensions.ContainsKey("timestamp"))
+            details.Extensions["timestamp"] = DateTimeOffset.UtcNow;
+    }
+
     private static ApiProblemClassification Classify(Exception exception)
     {
         if (exception is ApiProblemException api)
-            return new(api.StatusCode, api.Title, api.Code, true);
+            return new(api.StatusCode, api.Title, api.Code, true, api.Retryable, api.RetryAfterSeconds);
 
         return exception switch
         {
-            KeyNotFoundException => new(StatusCodes.Status404NotFound, "Resource not found", "not_found", true),
-            DeviceDisconnectedException => new(StatusCodes.Status503ServiceUnavailable, "Device unavailable", "device_unavailable", true),
-            TimeoutException => new(StatusCodes.Status503ServiceUnavailable, "Operation timed out", "timeout", true),
-            SocketException => new(StatusCodes.Status503ServiceUnavailable, "Network dependency unavailable", "network_unavailable", true),
-            HttpRequestException => new(StatusCodes.Status503ServiceUnavailable, "External dependency unavailable", "dependency_unavailable", true),
-            SqliteException { SqliteErrorCode: 5 or 6 } => new(StatusCodes.Status503ServiceUnavailable, "Metadata store busy", "storage_busy", true),
-            SqliteException { SqliteErrorCode: 19 } => new(StatusCodes.Status409Conflict, "Metadata conflict", "storage_conflict", true),
-            ArgumentException => new(StatusCodes.Status400BadRequest, "Invalid request", "invalid_argument", true),
-            FormatException => new(StatusCodes.Status400BadRequest, "Invalid request format", "invalid_format", true),
-            JsonException => new(StatusCodes.Status400BadRequest, "Invalid JSON payload", "invalid_json", true),
-            InvalidOperationException => new(StatusCodes.Status409Conflict, "Operation conflicts with current state", "invalid_state", true),
-            _ => new(StatusCodes.Status500InternalServerError, "Internal server error", "internal_error", false)
+            KeyNotFoundException => new(StatusCodes.Status404NotFound, "Resource not found", ApiErrorCodes.NotFound, true, false, null),
+            DeviceDisconnectedException => new(StatusCodes.Status503ServiceUnavailable, "Device unavailable", "device_unavailable", true, true, 2),
+            TimeoutException => new(StatusCodes.Status503ServiceUnavailable, "Operation timed out", "timeout", true, true, 2),
+            SocketException => new(StatusCodes.Status503ServiceUnavailable, "Network dependency unavailable", "network_unavailable", true, true, 2),
+            HttpRequestException => new(StatusCodes.Status503ServiceUnavailable, "External dependency unavailable", ApiErrorCodes.DependencyUnavailable, true, true, 2),
+            SqliteException { SqliteErrorCode: 5 or 6 } => new(StatusCodes.Status503ServiceUnavailable, "Metadata store busy", "storage_busy", true, true, 1),
+            SqliteException { SqliteErrorCode: 19 } => new(StatusCodes.Status409Conflict, "Metadata conflict", "storage_conflict", true, false, null),
+            ArgumentException => new(StatusCodes.Status400BadRequest, "Invalid request", "invalid_argument", true, false, null),
+            FormatException => new(StatusCodes.Status400BadRequest, "Invalid request format", "invalid_format", true, false, null),
+            JsonException => new(StatusCodes.Status400BadRequest, "Invalid JSON payload", "invalid_json", true, false, null),
+            InvalidOperationException => new(StatusCodes.Status409Conflict, "Operation conflicts with current state", "invalid_state", true, false, null),
+            _ => new(StatusCodes.Status500InternalServerError, "Internal server error", ApiErrorCodes.InternalError, false, false, null)
         };
     }
 
-    private sealed record ApiProblemClassification(int Status, string Title, string Code, bool ExposeDetail);
+    private sealed record ApiProblemClassification(int Status, string Title, string Code, bool ExposeDetail, bool Retryable, int? RetryAfterSeconds);
 }

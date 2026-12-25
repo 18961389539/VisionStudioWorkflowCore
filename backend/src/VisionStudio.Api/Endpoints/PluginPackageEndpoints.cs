@@ -19,7 +19,7 @@ public static class PluginPackageEndpoints
             return Results.Ok(await packages.PreflightAsync(bytes, fileName, ct));
         }).Produces<PluginPackagePreflightResult>().RequireEngineer("plugin.package.preflight", "plugin-package");
 
-        app.MapPost("/api/plugin-packages/install", async (HttpRequest request, ClaimsPrincipal user, PluginPackageService packages, PluginManager plugins, ProductionRuntimeService production, CancellationToken ct) =>
+        app.MapPost("/api/plugin-packages/install", async (HttpRequest request, HttpContext http, ClaimsPrincipal user, TaskStatusService tasks, PluginPackageService packages, PluginManager plugins, ProductionRuntimeService production, CancellationToken ct) =>
         {
             var installer = user.Identity?.Name;
             if (string.IsNullOrWhiteSpace(installer))
@@ -27,12 +27,17 @@ public static class PluginPackageEndpoints
             if (production.AnyStationProductionLocked)
                 throw new ApiConflictException("Stop Production Runtime before installing or activating plugin packages.");
             var (bytes, fileName) = await ReadSingleFileAsync(request, packages, ct);
-            var result = await packages.InstallAsync(bytes, fileName, installer, ct);
-            if (result.ActivatedImmediately) plugins.Rescan();
+            var result = await tasks.TrackAsync("plugin.install", http, fileName, async () =>
+            {
+                var installResult = await packages.InstallAsync(bytes, fileName, installer, ct);
+                if (installResult.ActivatedImmediately) plugins.Rescan();
+                return installResult;
+            }, ct);
             return Results.Ok(result);
         }).Produces<PluginPackageInstallResult>().RequireAdministrator("plugin.package.install", "plugin-package")
           .WithAudit("plugin.package.install", "plugin-package")
-          .WithCriticalAction(CriticalActionCatalog.PluginInstall);
+          .WithCriticalAction(CriticalActionCatalog.PluginInstall)
+          .WithIdempotency();
 
         app.MapPost("/api/plugin-packages/{id}/versions/{version}/select", (string id, string version, PluginPackageService packages, PluginManager plugins, ProductionRuntimeService production) =>
         {
@@ -42,7 +47,8 @@ public static class PluginPackageEndpoints
             if (!result.RestartRequired) plugins.Rescan();
             return Results.Ok(result);
         }).Produces<PluginPackageSelectionResult>().RequireAdministrator("plugin.package.select-version", "plugin-package")
-          .WithCriticalAction(CriticalActionCatalog.PluginInstall);
+          .WithCriticalAction(CriticalActionCatalog.PluginInstall)
+          .WithIdempotency();
 
         app.MapPost("/api/plugin-packages/{id}/rollback", (string id, PluginRollbackRequest request, PluginPackageService packages, ProductionRuntimeService production) =>
         {
@@ -50,7 +56,8 @@ public static class PluginPackageEndpoints
                 throw new ApiConflictException("Stop Production Runtime before staging a plugin rollback.");
             return Results.Ok(packages.Rollback(id, request.TargetVersion));
         }).Produces<PluginPackageSelectionResult>().RequireAdministrator("plugin.package.rollback", "plugin-package")
-          .WithCriticalAction(CriticalActionCatalog.PluginInstall);
+          .WithCriticalAction(CriticalActionCatalog.PluginInstall)
+          .WithIdempotency();
 
         app.MapDelete("/api/plugin-packages/{id}/versions/{version}", (string id, string version, PluginPackageService packages, ProductionRuntimeService production) =>
         {

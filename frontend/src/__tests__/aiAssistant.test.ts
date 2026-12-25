@@ -77,4 +77,18 @@ describe('AI assistant response validators', () => {
     expect(isAiSuggestionUndoResult({ suggestionId: 'x', status: 'Undone', differences: [] })).toBe(false);
     expect(isAiSuggestionUndoResult(null)).toBe(false);
   });
+
+  it('defines safety plan and audit endpoints in endpoints.ts', async () => {
+    const { ai } = await import('../services/endpoints');
+    expect(ai.plans).toBe('/api/ai/plans');
+    expect(ai.planFromSuggestion('sug-1')).toBe('/api/ai/plans/from-suggestion/sug-1');
+    expect(ai.planFromOptimization('opt-1')).toBe('/api/ai/plans/from-optimization/opt-1');
+    expect(ai.planFromSolution('sol-1')).toBe('/api/ai/plans/from-solution/sol-1');
+    expect(ai.executePlan('p-1')).toBe('/api/ai/plans/p-1/execute');
+    expect(ai.rollbackPlan('p-1')).toBe('/api/ai/plans/p-1/rollback');
+    expect(ai.auditTraces(50)).toBe('/api/ai/audit/traces?take=50');
+    expect(ai.investigate).toBe('/api/ai/investigate');
+    expect(ai.cases('圆拟合', 'measure.caliperCircle', 10)).toContain('/api/ai/cases?');
+    expect(ai.workflowRefactor).toBe('/api/ai/workflows/refactor');
+  });
 });

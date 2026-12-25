@@ -1,4 +1,6 @@
 // 由 scripts/generate-type-bindings.mjs 生成，不要手改。
+// 来源：frontend/src/generated/openapi.json + frontend/src/domain/types.ts
+// 更新时间：2026-12-25T02:08:26.577Z
 // 重新生成：npm run generate:type-bindings（改了 openapi.json 或 types.ts 之后）。
 //
 // 手写 UI 视图与后端契约的编译期绑定：每个断言要求「手写类型的键集是后端键集的子集」。
@@ -34,9 +36,7 @@ import type {
   ValidationResultRecord,
   ValidationRunRecord,
   ParameterTuningPreviewResult,
-  VisionTransform2D,
   CalibrationWorkspaceRequest,
-  CalibrationScaleCheckPair,
   ProductionRuntimeStatus,
   ProductionSynchronizationGuardSnapshot,
   DiagnosticsSummary,
@@ -45,10 +45,6 @@ import type {
   CameraSynchronizationMemberStatus,
   CameraSynchronizationGroupStatus,
   CameraSynchronizationRunRecord,
-  WorkflowModulePort,
-  WorkflowModuleVersion,
-  WorkflowModuleDescriptor,
-  ExtractWorkflowModuleResult,
 } from '../domain/types';
 
 type Assert<T extends true> = T;
@@ -112,12 +108,8 @@ type B_ValidationRunRecord = components['schemas']['ValidationRunRecord'];
 export type K_ValidationRunRecord = Assert<KeysOf<ValidationRunRecord> extends KeysOf<B_ValidationRunRecord> ? true : false>;
 type B_ParameterTuningPreviewResult = components['schemas']['ParameterTuningPreviewResult'];
 export type K_ParameterTuningPreviewResult = Assert<KeysOf<ParameterTuningPreviewResult> extends KeysOf<B_ParameterTuningPreviewResult> ? true : false>;
-type B_VisionTransform2D = components['schemas']['VisionTransform2D'];
-export type K_VisionTransform2D = Assert<KeysOf<VisionTransform2D> extends KeysOf<B_VisionTransform2D> ? true : false>;
 type B_CalibrationWorkspaceRequest = components['schemas']['CalibrationWorkspaceRequest'];
 export type K_CalibrationWorkspaceRequest = Assert<KeysOf<CalibrationWorkspaceRequest> extends KeysOf<B_CalibrationWorkspaceRequest> ? true : false>;
-type B_CalibrationScaleCheckPair = components['schemas']['CalibrationScaleCheckPair'];
-export type K_CalibrationScaleCheckPair = Assert<KeysOf<CalibrationScaleCheckPair> extends KeysOf<B_CalibrationScaleCheckPair> ? true : false>;
 type B_ProductionRuntimeStatus = components['schemas']['ProductionRuntimeStatus'];
 export type K_ProductionRuntimeStatus = Assert<KeysOf<ProductionRuntimeStatus> extends KeysOf<B_ProductionRuntimeStatus> ? true : false>;
 type B_ProductionSynchronizationGuardSnapshot = components['schemas']['ProductionSynchronizationGuardSnapshot'];
@@ -134,16 +126,7 @@ type B_CameraSynchronizationGroupStatus = components['schemas']['CameraSynchroni
 export type K_CameraSynchronizationGroupStatus = Assert<KeysOf<CameraSynchronizationGroupStatus> extends KeysOf<B_CameraSynchronizationGroupStatus> ? true : false>;
 type B_CameraSynchronizationRunRecord = components['schemas']['CameraSynchronizationRunRecord'];
 export type K_CameraSynchronizationRunRecord = Assert<KeysOf<CameraSynchronizationRunRecord> extends KeysOf<B_CameraSynchronizationRunRecord> ? true : false>;
-type B_WorkflowModulePort = components['schemas']['WorkflowModulePort'];
-export type K_WorkflowModulePort = Assert<KeysOf<WorkflowModulePort> extends KeysOf<B_WorkflowModulePort> ? true : false>;
-type B_WorkflowModuleVersion = components['schemas']['WorkflowModuleVersion'];
-export type K_WorkflowModuleVersion = Assert<KeysOf<WorkflowModuleVersion> extends KeysOf<B_WorkflowModuleVersion> ? true : false>;
-type B_WorkflowModuleDescriptor = components['schemas']['WorkflowModuleDescriptor'];
-export type K_WorkflowModuleDescriptor = Assert<KeysOf<WorkflowModuleDescriptor> extends KeysOf<B_WorkflowModuleDescriptor> ? true : false>;
-type B_ExtractWorkflowModuleResult = components['schemas']['ExtractWorkflowModuleResult'];
-export type K_ExtractWorkflowModuleResult = Assert<KeysOf<ExtractWorkflowModuleResult> extends KeysOf<B_ExtractWorkflowModuleResult> ? true : false>;
 
 // 以下类型刻意不绑定（键集不是后端子集），原因见 scripts/generate-type-bindings.mjs 的 EXEMPT：
 //  - PortDescriptor: UI 注入 label（localizeCatalog 渲染时填显示名，后端不返回）
 //  - OfflineReplayResult: 交叉类型 RunResult & {...}，继承的视图字段（errorCode/engine 等）不在该 schema 内
-//  - WorkflowModuleParameter: 交叉类型 ParameterDescriptor & {...}，继承的视图字段（advanced/variants 等）不在该 schema 内

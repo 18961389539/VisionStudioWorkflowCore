@@ -16,6 +16,8 @@ export const defaultProductionConfig: ProductionRuntimeConfig = {
   synchronizationGuardUnhealthyChecksToFault: 2, synchronizationGuardHealthyChecksToRecover: 3,
   synchronizationGuardRecoveryTimeoutMs: 30000,
   triggerMode: 'Continuous', triggerTimeoutMs: 30000,
+  consecutiveNgWarningThreshold: 5, consecutiveNgStopThreshold: 0, consecutiveErrorWarningThreshold: 3,
+  ngRecoveryPolicy: 'OnlyOk', consecutiveOkRecoveryCount: 1, requiresRecoveryPolicyConfirmation: false,
 };
 
 export function isProductionConfig(value: unknown): value is ProductionRuntimeConfig {

@@ -21,6 +21,8 @@ internal static class MaskToVisionAlgorithms
         return Cv2.CountNonZero(scratch) == source.Total();
     }
 
+    public static int CountNonZero(Mat source) => Cv2.CountNonZero(source);
+
     public static double ContourArea(Point[] contour) => Cv2.ContourArea(contour);
 
     public static void ThresholdBinary(Mat source, Mat destination, double threshold, double maxValue)

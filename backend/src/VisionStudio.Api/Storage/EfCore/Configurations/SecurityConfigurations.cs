@@ -104,6 +104,12 @@ internal sealed class AuditEventConfiguration : IEntityTypeConfiguration<AuditEv
         b.Property(x => x.ClientIp).HasColumnName("client_ip");
         b.Property(x => x.PrevHash).HasColumnName("prev_hash");
         b.Property(x => x.Hash).HasColumnName("hash");
+        b.Property(x => x.DeviceId).HasColumnName("device_id");
+        b.Property(x => x.DeviceName).HasColumnName("device_name");
+        b.Property(x => x.ServiceTokenId).HasColumnName("service_token_id");
+        b.Property(x => x.ApiVersion).HasColumnName("api_version");
+        b.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        b.Property(x => x.HashVersion).HasColumnName("hash_version").HasDefaultValue(1);
 
         b.HasIndex(x => x.At).HasDatabaseName("ix_audit_events_at").IsDescending();
         b.HasIndex(x => new { x.Username, x.At }).HasDatabaseName("ix_audit_events_user_at").IsDescending(false, true);
@@ -142,5 +148,57 @@ internal sealed class CriticalActionApprovalConfiguration : IEntityTypeConfigura
             .IsUnique()
             .HasDatabaseName("ux_critical_action_approvals_pending")
             .HasFilter("status = 'Pending'");
+    }
+}
+
+internal sealed class IdempotencyRecordConfiguration : IEntityTypeConfiguration<IdempotencyRecordEntity>
+{
+    public void Configure(EntityTypeBuilder<IdempotencyRecordEntity> b)
+    {
+        b.ToTable("idempotency_records");
+        b.HasKey(x => new { x.Scope, x.IdempotencyKey });
+        b.Property(x => x.Scope).HasColumnName("scope");
+        b.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        b.Property(x => x.ActorId).HasColumnName("actor_id");
+        b.Property(x => x.RequestSha256).HasColumnName("request_sha256");
+        b.Property(x => x.Status).HasColumnName("status");
+        b.Property(x => x.ResponseStatus).HasColumnName("response_status");
+        b.Property(x => x.ResponseContentType).HasColumnName("response_content_type");
+        b.Property(x => x.ResponseBody).HasColumnName("response_body");
+        b.Property(x => x.CorrelationId).HasColumnName("correlation_id");
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.ExpiresAt).HasColumnName("expires_at");
+
+        b.HasIndex(x => x.ExpiresAt).HasDatabaseName("ix_idempotency_records_expires_at");
+    }
+}
+
+internal sealed class ApiTaskConfiguration : IEntityTypeConfiguration<ApiTaskEntity>
+{
+    public void Configure(EntityTypeBuilder<ApiTaskEntity> b)
+    {
+        b.ToTable("api_tasks");
+        b.HasKey(x => x.TaskId);
+        b.Property(x => x.TaskId).HasColumnName("task_id");
+        b.Property(x => x.TaskType).HasColumnName("task_type");
+        b.Property(x => x.Status).HasColumnName("status");
+        b.Property(x => x.Progress).HasColumnName("progress");
+        b.Property(x => x.Message).HasColumnName("message");
+        b.Property(x => x.Target).HasColumnName("target");
+        b.Property(x => x.CorrelationId).HasColumnName("correlation_id");
+        b.Property(x => x.IdempotencyKey).HasColumnName("idempotency_key");
+        b.Property(x => x.Actor).HasColumnName("actor");
+        b.Property(x => x.DeviceId).HasColumnName("device_id");
+        b.Property(x => x.ResultJson).HasColumnName("result_json");
+        b.Property(x => x.ErrorCode).HasColumnName("error_code");
+        b.Property(x => x.ErrorDetail).HasColumnName("error_detail");
+        b.Property(x => x.CreatedAt).HasColumnName("created_at");
+        b.Property(x => x.StartedAt).HasColumnName("started_at");
+        b.Property(x => x.CompletedAt).HasColumnName("completed_at");
+        b.Property(x => x.UpdatedAt).HasColumnName("updated_at");
+
+        b.HasIndex(x => x.CreatedAt).HasDatabaseName("ix_api_tasks_created_at").IsDescending();
+        b.HasIndex(x => new { x.Status, x.CreatedAt }).HasDatabaseName("ix_api_tasks_status_created").IsDescending(false, true);
+        b.HasIndex(x => x.CorrelationId).HasDatabaseName("ix_api_tasks_correlation");
     }
 }

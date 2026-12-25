@@ -27,7 +27,11 @@ export const STORAGE_KEYS = {
   autoLoginSkipped: 'auto-login-skipped',
   onboardingDone: 'onboarding-done',
   canvasAnnotations: 'canvas-annotations',
-  draftWorkflow: 'draft.workflow'
+  draftWorkflow: 'draft.workflow',
+  debugBreakpoints: 'debug-breakpoints',
+  debugLockedResult: 'debug-locked-result',
+  debugParameterHistory: 'debug-parameter-history',
+  debugVersionBaselines: 'debug-version-baselines'
 } as const;
 
 export type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS];

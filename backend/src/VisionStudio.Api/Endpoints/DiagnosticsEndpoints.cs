@@ -63,6 +63,11 @@ public static class DiagnosticsEndpoints
             .Produces<NodeSpanSnapshot>()
             .RequireOperator("diagnostics.node-spans", "diagnostics");
 
+        app.MapGet("/api/diagnostics/deployment-preflight", (bool? probeBrowserVersion, string? ntpServer, DeploymentPreflightService preflight) =>
+            Results.Ok(preflight.Run(probeBrowserVersion ?? false, ntpServer)))
+            .Produces<VisionStudio.Abstractions.DeploymentPreflightReport>()
+            .RequireOperator("diagnostics.deployment_preflight", "diagnostics");
+
         // 一键诊断包（2026-11-12）：现场排障不再要求"把整个数据根拷回来"。管理员专属——
         // 包含审计尾部与日志尾部，里面会出现用户名、路径和设备地址。
         app.MapGet("/api/diagnostics/bundle", async (DiagnosticBundleService bundle, CancellationToken ct) =>
@@ -79,6 +84,28 @@ public static class DiagnosticsEndpoints
             var (bytes, _) = await package.CreateAsync(request, ct);
             return Results.File(bytes, "application/zip", $"VisionStudio-Diagnostic-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip");
         }).RequireAdministrator("diagnostics.field-package", "diagnostics").Produces<byte[]>();
+
+        app.MapPost("/api/diagnostics/repro-package", async (
+            FieldReproPackageRequest? request, FieldReproPackageService repro, CancellationToken ct) =>
+        {
+            var (bytes, runId) = await repro.CreateAsync(request, ct);
+            return Results.File(bytes, "application/zip", $"VisionStudio-Repro-{runId}-{DateTimeOffset.Now:yyyyMMdd-HHmmss}.zip");
+        }).RequireAdministrator("diagnostics.repro_package", "diagnostics")
+            .WithAudit("diagnostics.repro_package", "diagnostics")
+            .Produces<byte[]>();
+
+        app.MapGet("/api/diagnostics/log-level", (VisionStudio.Api.Infrastructure.RollingFileLoggerProvider logs) =>
+            Results.Ok(logs.GetConfiguration()))
+            .Produces<VisionStudio.Api.Infrastructure.LogLevelConfiguration>()
+            .RequireOperator("diagnostics.log_level.read", "diagnostics");
+
+        app.MapPut("/api/diagnostics/log-level", (
+            VisionStudio.Api.Infrastructure.UpdateLogLevelRequest request,
+            VisionStudio.Api.Infrastructure.RollingFileLoggerProvider logs) =>
+            Results.Ok(logs.UpdateConfiguration(request)))
+            .Produces<VisionStudio.Api.Infrastructure.LogLevelConfiguration>()
+            .RequireAdministrator("diagnostics.log_level.update", "diagnostics")
+            .WithAudit("diagnostics.log_level.update", "diagnostics");
 
         return app;
     }

@@ -169,9 +169,10 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
       : run.status === 'Cancelled'
         ? text('批量验证已取消', 'Batch validation cancelled')
         : text('批量验证失败', 'Batch validation failed');
+    const accuracyText = typeof summary?.accuracy === 'number' ? `${(summary.accuracy * 100).toFixed(1)}%` : '-';
     const description = summary
-      ? text(`${datasetName} · 准确率 ${(summary.accuracy * 100).toFixed(1)}% · 误判 OK ${summary.falseOk} · 误判 NG ${summary.falseNg} · 错误 ${summary.errors}`,
-        `${datasetName} · accuracy ${(summary.accuracy * 100).toFixed(1)}% · false OK ${summary.falseOk} · false NG ${summary.falseNg} · errors ${summary.errors}`)
+      ? text(`${datasetName} · 准确率 ${accuracyText} · 误判 OK ${summary.falseOk} · 误判 NG ${summary.falseNg} · 错误 ${summary.errors}`,
+        `${datasetName} · accuracy ${accuracyText} · false OK ${summary.falseOk} · false NG ${summary.falseNg} · errors ${summary.errors}`)
       : text(`${datasetName} · ${run.error ?? '未生成汇总'}`, `${datasetName} · ${run.error ?? 'No summary'}`);
     const notice = { title, description, duration: 0, placement: 'topRight' as const, onClick: () => setSelectedRunId(run.runId) };
     if (run.status === 'Completed') notify.success(notice); else notify.warning(notice);
@@ -444,7 +445,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
               <Table size="small" pagination={{ pageSize: 5 }} rowKey="runId" dataSource={runs} onRow={(row) => ({ onClick: () => { setSelectedRunId(row.runId); setSelectedRun(undefined); } })} columns={[
                 { title: text('状态', 'Status'), dataIndex: 'status', width: 95, render: (v: string) => <Tag color={v === 'Completed' ? 'green' : v === 'Running' ? 'blue' : v === 'Failed' ? 'red' : 'gold'}>{localizeStatus(v)}</Tag> },
                 { title: text('进度', 'Progress'), width: 160, render: (_: unknown, row) => <Progress size="small" percent={row.requestedCount ? Math.round(100 * row.completedCount / row.requestedCount) : 0} /> },
-                { title: text('准确率', 'Accuracy'), width: 90, render: (_: unknown, row) => row.summary ? `${(row.summary.accuracy * 100).toFixed(1)}%` : '-' },
+                { title: text('准确率', 'Accuracy'), width: 90, render: (_: unknown, row) => typeof row.summary?.accuracy === 'number' ? `${(row.summary.accuracy * 100).toFixed(1)}%` : '-' },
                 { title: text('误判为 OK', 'False OK'), width: 85, render: (_: unknown, row) => row.summary?.falseOk ?? '-' },
                 { title: text('误判为 NG', 'False NG'), width: 85, render: (_: unknown, row) => row.summary?.falseNg ?? '-' },
                 { title: text('耗时 P95', 'P95 duration'), width: 85, render: (_: unknown, row) => row.summary ? text(`${row.summary.p95DurationMs.toFixed(1)} 毫秒`, `${row.summary.p95DurationMs.toFixed(1)} ms`) : '-' },
@@ -456,7 +457,7 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
 
         {selectedRun && <Card size="small" title={text(`结果 · ${selectedRun.runId.slice(0, 16)}`, `Results · ${selectedRun.runId.slice(0, 16)}`)} style={{ marginTop: 12 }}>
           {selectedRun.summary && <Row gutter={8} style={{ marginBottom: 10 }}>
-            <Col span={4}><Statistic title={text('准确率', 'Accuracy')} value={selectedRun.summary.accuracy * 100} precision={1} suffix="%" /></Col>
+            <Col span={4}><Statistic title={text('准确率', 'Accuracy')} value={typeof selectedRun.summary.accuracy === 'number' ? selectedRun.summary.accuracy * 100 : '-'} precision={typeof selectedRun.summary.accuracy === 'number' ? 1 : undefined} suffix={typeof selectedRun.summary.accuracy === 'number' ? '%' : undefined} /></Col>
             <Col span={4}><Statistic title={text('误判为 OK', 'False OK')} value={selectedRun.summary.falseOk} /></Col>
             <Col span={4}><Statistic title={text('误判为 NG', 'False NG')} value={selectedRun.summary.falseNg} /></Col>
             <Col span={4}><Statistic title={text('错误数', 'Errors')} value={selectedRun.summary.errors} /></Col>
@@ -502,11 +503,11 @@ export default function DatasetValidationPanel({ open, onClose, currentWorkflow,
 
         <Card size="small" title={text('A/B 验证对比', 'A/B validation comparison')} style={{ marginTop: 12 }}>
           <Space style={{ marginBottom: 10 }}>
-            <Select style={{ width: 250 }} placeholder={text('选择基线运行', 'Select baseline run')} value={baselineRunId} onChange={setBaselineRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
-            <Select style={{ width: 250 }} placeholder={text('选择候选运行', 'Select candidate run')} value={candidateRunId} onChange={setCandidateRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${(x.summary!.accuracy * 100).toFixed(1)}%` }))} />
+            <Select style={{ width: 250 }} placeholder={text('选择基线运行', 'Select baseline run')} value={baselineRunId} onChange={setBaselineRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${typeof x.summary?.accuracy === 'number' ? `${(x.summary.accuracy * 100).toFixed(1)}%` : '-'}` }))} />
+            <Select style={{ width: 250 }} placeholder={text('选择候选运行', 'Select candidate run')} value={candidateRunId} onChange={setCandidateRunId} options={runs.filter((x) => x.summary).map((x) => ({ value: x.runId, label: `${x.runId.slice(0, 12)} · ${typeof x.summary?.accuracy === 'number' ? `${(x.summary.accuracy * 100).toFixed(1)}%` : '-'}` }))} />
           </Space>
           {baseline && candidate ? <Row gutter={8}>
-            <Col span={6}><Statistic title={text('准确率变化', 'Accuracy change')} value={(candidate.accuracy - baseline.accuracy) * 100} precision={1} suffix={text('百分点', 'pp')} /></Col>
+            <Col span={6}><Statistic title={text('准确率变化', 'Accuracy change')} value={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? (candidate.accuracy - baseline.accuracy) * 100 : '-'} precision={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? 1 : undefined} suffix={typeof candidate.accuracy === 'number' && typeof baseline.accuracy === 'number' ? text('百分点', 'pp') : undefined} /></Col>
             <Col span={6}><Statistic title={text('误判为 OK 变化', 'False OK change')} value={candidate.falseOk - baseline.falseOk} /></Col>
             <Col span={6}><Statistic title={text('误判为 NG 变化', 'False NG change')} value={candidate.falseNg - baseline.falseNg} /></Col>
             <Col span={6}><Statistic title={text('耗时 P95 变化', 'P95 duration change')} value={candidate.p95DurationMs - baseline.p95DurationMs} precision={1} suffix={text('毫秒', 'ms')} /></Col>

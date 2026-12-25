@@ -93,15 +93,22 @@ public sealed class ProductionTriggerQueue
 
     public ProductionTriggerEvent? TryBeginNext()
     {
+        ProductionTriggerEvent? processing = null;
+        double waitMs = 0;
+        int pendingCount = 0;
         lock (_sync)
         {
             var index = _events.FindIndex(item => item.State == ProductionTriggerState.Pending);
             if (index < 0) return null;
-            var processing = _events[index] with { State = ProductionTriggerState.Processing, StartedAt = DateTimeOffset.UtcNow };
+            var startedAt = DateTimeOffset.UtcNow;
+            processing = _events[index] with { State = ProductionTriggerState.Processing, StartedAt = startedAt };
             _events[index] = processing;
             AppendJournalEntry(processing);
-            return processing;
+            waitMs = Math.Max(0, (startedAt - processing.AcceptedAt).TotalMilliseconds);
+            pendingCount = _events.Count(x => x.State == ProductionTriggerState.Pending);
         }
+        VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordQueueWait("production-trigger", waitMs, pendingCount);
+        return processing;
     }
 
     public void Complete(string eventId, string runId)

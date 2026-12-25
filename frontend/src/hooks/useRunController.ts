@@ -9,6 +9,21 @@ import { apiFetch, readJsonResponse } from '../services/apiClient';
 import { computeNodeHeatLevels } from '../domain/nodeDurationHeatmap';
 import { debug as debugEndpoints, apiUrl } from '../services/endpoints';
 import { useI18n } from '../i18n/provider';
+import { STORAGE_KEYS, readStoredJson, writeStoredJson } from '../services/storage';
+
+export type BreakpointCondition = { nodeId: string; field: string; operator: string; value: string };
+export type PersistedDebugBreakpoints = {
+  nodeIds?: string[];
+  breakOnNg?: boolean;
+  conditionalBreakpoints?: BreakpointCondition[];
+};
+
+const readPersistedDebugBreakpoints = (): PersistedDebugBreakpoints =>
+  readStoredJson<PersistedDebugBreakpoints>(
+    STORAGE_KEYS.debugBreakpoints,
+    (v) => (v && typeof v === 'object' ? (v as PersistedDebugBreakpoints) : undefined),
+    {}
+  );
 
 export type BottomTab = 'result' | 'issues' | 'observability';
 
@@ -148,7 +163,19 @@ export function useRunController({
   const [debugSession, setDebugSession] = useState<DebugSessionView>();
   const [debugBusy, setDebugBusy] = useState(false);
   const [allowSideEffects, setAllowSideEffects] = useState(false);
-  const [breakOnNg, setBreakOnNg] = useState(false);
+  const [breakOnNg, setBreakOnNg] = useState(() => Boolean(readPersistedDebugBreakpoints().breakOnNg));
+  const [conditionalBreakpoints, setConditionalBreakpoints] = useState<BreakpointCondition[]>(
+    () => readPersistedDebugBreakpoints().conditionalBreakpoints ?? []
+  );
+  useEffect(() => {
+    const prev = readPersistedDebugBreakpoints();
+    writeStoredJson(STORAGE_KEYS.debugBreakpoints, {
+      ...prev,
+      nodeIds: breakpoints,
+      breakOnNg,
+      conditionalBreakpoints,
+    });
+  }, [breakpoints, breakOnNg, conditionalBreakpoints]);
   const debugSessionRef = useRef<DebugSessionView | undefined>(undefined);
   const updateSession = (value: DebugSessionView | undefined) => {
     debugSessionRef.current = value;
@@ -400,12 +427,15 @@ export function useRunController({
     if (operationRef.current) return;
     if (debugSessionRef.current) { messageApi.warning(text('请先结束当前调试会话。', 'End the current debug session first.')); return; }
     if (hasModuleCalls) { messageApi.warning(text('含复用模块的流程暂不支持会话调试，请先在“可复用模块”中调试模块内部节点', 'Session debugging is not supported for workflows containing reusable modules; debug the inner nodes under “Reusable modules” first')); return; }
-    if (breakpoints.length === 0) { messageApi.warning(text('请先为至少一个节点设置断点', 'Set a breakpoint on at least one node first')); return; }
+    if (breakpoints.length === 0 && !breakOnNg && conditionalBreakpoints.length === 0) {
+      messageApi.warning(text('请先为至少一个节点设置断点', 'Set a breakpoint on at least one node first'));
+      return;
+    }
     const operation = begin('debug');
     if (!operation) return;
     detachedSessionRef.current = false;
     const sessionFingerprint = JSON.stringify(workflowPayload);
-    const options = { mode: 'Breakpoints', breakpoints, allowSideEffects, breakOnNg };
+    const options = { mode: 'Breakpoints', breakpoints, allowSideEffects, breakOnNg, conditionalBreakpoints };
     setNodes((current) => current.map((node) => ({ ...node, data: {
       ...node.data, status: 'pending', durationMs: undefined, heatLevel: undefined, heatPercent: undefined, summary: undefined,
       error: undefined, disposition: undefined, stale: false,
@@ -629,6 +659,8 @@ export function useRunController({
     setAllowSideEffects,
     breakOnNg,
     setBreakOnNg,
+    conditionalBreakpoints,
+    setConditionalBreakpoints,
     anyBusy,
     hasSideEffectNodes,
     hasModuleCalls,

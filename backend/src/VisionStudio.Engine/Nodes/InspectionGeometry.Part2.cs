@@ -30,15 +30,7 @@ internal sealed partial class InspectionRun
         }
         else
         {
-            using var edges = new Mat();
-            for (int i = 0; i < levels; i++)
-            {
-                token.ThrowIfCancellationRequested();
-                using var level = new Mat();
-                Cv2.Resize(gray, level, new Size(gray.Width >> i, gray.Height >> i), 0, 0, InterpolationFlags.Area);
-                Cv2.Canny(level, edges, p["contrast"], 2 * p["contrast"]);
-                ratios.Add(Cv2.CountNonZero(edges) / (double)level.Total());
-            }
+            ratios.AddRange(InspectionNodeAlgorithms.ComputePyramidEdgeRatios(gray, levels, p["contrast"], token));
         }
         var usable = ratios.Count(r => r > 0 && r >= p["minCoverage"]);
         Found(usable > 0);

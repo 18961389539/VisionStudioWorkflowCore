@@ -105,6 +105,24 @@ export type NodeMaturity = ContractSchema<'NodeMaturity'>;
 
 type BackendNodeCatalogItem = ContractSchema<'NodeCatalogItem'>;
 
+export type NodeParameterRange = {
+  parameter: string;
+  range: string;
+  note?: string | null;
+};
+
+export type NodeMaturityMetadata = {
+  recommendedScope: string;
+  datasetId?: string | null;
+  parameterRanges?: NodeParameterRange[] | null;
+  accuracyMetric?: string | null;
+  stabilityMetric?: string | null;
+  maxRuntimeMs?: number | null;
+  maxMemoryDeltaMb?: number | null;
+  diagnosticHint?: string | null;
+  versionChangelog?: string[] | null;
+};
+
 /**
  * 节点目录：标识/分组/描述等字段来自后端 schema；参数、端口与能力位保留前端更窄的类型
  * （表单渲染与校验依赖封闭联合），其余声明字段（frames / actions / resources / declares*）直接继承。
@@ -131,8 +149,10 @@ export type NodeCatalogItem =
     outputFrames?: NodeOutputFrameRule[] | null;
     /** ROI 输入绑定的图像输入端口（ROI 帧校验用）。 */
     roiImageBindings?: { roiPort: string; imagePort: string }[] | null;
-    /** 节点成熟度：Stable 不写入 JSON，缺省即 Stable。见 src/nodeMaturity.ts。 */
+    /** 节点成熟度：Stable 不写入 JSON，缺省即 Stable。见 src/domain/nodeMaturity.ts。 */
     maturity?: NodeMaturity | null;
+    /** 节点成熟度附加元数据（推荐使用范围、参数范围、数据集基线等）。 */
+    maturityMetadata?: NodeMaturityMetadata | null;
   };
 
 /**
@@ -883,52 +903,7 @@ export type CameraSynchronizationRunRecord = {
 };
 
 
-/** UI 视图：dataType 保留宽 string（模块端口允许任意数据类型）。 */
-export type WorkflowModulePort = {
-  name: string;
-  dataType: string;
-  required: boolean;
-  internalNodeId: string;
-  internalPort: string;
-};
-
-/** UI 视图：交叉 ParameterDescriptor 以复用节点参数渲染字段（type 为封闭联合）。 */
-export type WorkflowModuleParameter = ParameterDescriptor & {
-  defaultValue: unknown;
-  internalNodeId: string;
-  internalParameter: string;
-};
-
-/** UI 视图：workflow/parameters 复用 WorkflowPayload 与模块参数视图。 */
-export type WorkflowModuleVersion = {
-  moduleId: string;
-  version: number;
-  moduleHash: string;
-  createdAt: string;
-  note: string;
-  workflow: WorkflowPayload;
-  inputs: WorkflowModulePort[];
-  outputs: WorkflowModulePort[];
-  parameters: WorkflowModuleParameter[];
-};
-
-/** UI 视图：versions 复用上面的模块版本视图。 */
-export type WorkflowModuleDescriptor = {
-  id: string;
-  name: string;
-  description: string;
-  createdAt: string;
-  updatedAt: string;
-  latestVersion: number;
-  versions: WorkflowModuleVersion[];
-};
-
-/** UI 视图：module/version/replacementWorkflow 均复用前端视图。 */
-export type ExtractWorkflowModuleResult = {
-  module: WorkflowModuleDescriptor;
-  version: WorkflowModuleVersion;
-  replacementWorkflow: WorkflowPayload;
-};
+export type * from './workflowModuleTypes';
 
 export type InvestigationCaseSummary = ContractDto<'InvestigationCaseSummary'>;
 export type InvestigationCaseRun = ContractDto<'InvestigationCaseRun'>;
@@ -952,6 +927,39 @@ export type NodeSpanRecord = ContractDto<'NodeSpanRecord'>;
  */
 export type NodeSpanSnapshot = ContractDto<'NodeSpanSnapshot'>;
 
+export type DeploymentCheckStatus = 'Pass' | 'Warn' | 'Fail' | 'Skip';
+
+export type DeploymentCheckItem = {
+  id: string;
+  name: string;
+  category: string;
+  status: DeploymentCheckStatus;
+  blocking: boolean;
+  summary: string;
+  detail?: string;
+  remediation?: string;
+  metrics?: Record<string, string>;
+};
+
+export type DeploymentPreflightSummary = {
+  total: number;
+  passed: number;
+  warned: number;
+  failed: number;
+  skipped: number;
+};
+
+export type DeploymentPreflightReport = {
+  checkedAt: string;
+  mode: string;
+  machineName: string;
+  osDescription: string;
+  overallStatus: DeploymentCheckStatus;
+  ready: boolean;
+  summary: DeploymentPreflightSummary;
+  checks: DeploymentCheckItem[];
+};
+
 /**
  * SPC 数据集摘要（`spc/datasets`）。
  * 数据集就是结果记录表里的 `dataset` 列；记录数与时间范围用于选择分析窗口。
@@ -966,3 +974,36 @@ export type SpcAnalysis = ContractDto<'SpcAnalysis'>;
 
 /** 单张控制图：主图（I / X̄）与波动图（MR / R / S）共用此视图。 */
 export type SpcControlChart = SpcAnalysis['primaryChart'];
+
+export type LogLevelName = 'Trace' | 'Debug' | 'Information' | 'Warning' | 'Error' | 'Critical' | 'None';
+export type RollingLogFormat = 'Text' | 'Json';
+
+export type LogLevelConfiguration = {
+  defaultLevel: LogLevelName;
+  format: RollingLogFormat;
+  categoryOverrides: Record<string, LogLevelName>;
+};
+
+export type FieldObservabilityReport = {
+  sampledAt: string;
+  resources: {
+    memoryBytes: number;
+    managedHeapBytes: number;
+    cpuUsagePercent?: number;
+    totalProcessorTimeSeconds?: number;
+    sqliteWalBytes: number;
+    diskFreeBytes: number;
+  };
+  quality: {
+    falsePositivesSinceStart: number;
+    falseNegativesSinceStart?: number;
+    manualReviewsSinceStart: number;
+  };
+  signals: {
+    deviceTimeouts?: Record<string, number>;
+    traceWriteFailures?: Record<string, number>;
+    aiOperations?: Record<string, number>;
+    queueLastWaitMs?: Record<string, number>;
+    queueDepths?: Record<string, number>;
+  };
+};

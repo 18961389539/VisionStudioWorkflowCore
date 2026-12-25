@@ -58,6 +58,9 @@ describe('endpoints', () => {
     expect(alarms.summary()).toBe('/api/alarms/summary');
     expect(alarms.summary('station-1')).toBe('/api/alarms/summary?stationId=station-1');
     expect(diagnostics.events).toBe('/api/diagnostics/events?take=250');
+    expect(diagnostics.logLevel).toBe('/api/diagnostics/log-level');
+    expect(diagnostics.reproPackage).toBe('/api/diagnostics/repro-package');
+    expect(diagnostics.fieldObservability(20)).toBe('/api/observability/field?take=20');
     expect(spc.datasets).toBe('/api/spc/datasets');
     expect(spc.series('dataset=a&subgroupSize=5')).toBe('/api/spc/series?dataset=a&subgroupSize=5');
   });

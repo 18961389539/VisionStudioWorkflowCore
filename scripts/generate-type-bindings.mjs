@@ -19,7 +19,7 @@
  *
  * 用法：`npm run generate:type-bindings`（改了 openapi.json 或 types.ts 之后跑）。
  */
-import { readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -83,31 +83,51 @@ for (const { name, body } of declarations) {
   bound.push(name);
 }
 
-const lines = [
+const buildHeader = (updatedAt) => [
   '// 由 scripts/generate-type-bindings.mjs 生成，不要手改。',
+  '// 来源：frontend/src/generated/openapi.json + frontend/src/domain/types.ts',
+  `// 更新时间：${updatedAt}`,
   '// 重新生成：npm run generate:type-bindings（改了 openapi.json 或 types.ts 之后）。',
   '//',
   '// 手写 UI 视图与后端契约的编译期绑定：每个断言要求「手写类型的键集是后端键集的子集」。',
   '// 后端新增字段不会红；后端删除/改名字段而手写还在用会红——这正是镜像漂移最贵的形态。',
+];
+
+const bodyLines = [
   "import type { components } from './api-types';",
   "import type {"
 ];
-for (const name of bound) lines.push(`  ${name},`);
-lines.push("} from '../domain/types';");
-lines.push('');
-lines.push('type Assert<T extends true> = T;');
-lines.push('type KeysOf<T> = keyof T;');
-lines.push('');
+for (const name of bound) bodyLines.push(`  ${name},`);
+bodyLines.push("} from '../domain/types';");
+bodyLines.push('');
+bodyLines.push('type Assert<T extends true> = T;');
+bodyLines.push('type KeysOf<T> = keyof T;');
+bodyLines.push('');
 for (const name of bound) {
-  lines.push(`type B_${name} = components['schemas']['${name}'];`);
+  bodyLines.push(`type B_${name} = components['schemas']['${name}'];`);
   // 必须 export：oxlint 的 no-unused-vars 会把未被引用的 type alias 判成死声明。
   // 这些别名本身就是"被 tsc 使用"的断言，没有运行时引用点。
-  lines.push(`export type K_${name} = Assert<KeysOf<${name}> extends KeysOf<B_${name}> ? true : false>;`);
+  bodyLines.push(`export type K_${name} = Assert<KeysOf<${name}> extends KeysOf<B_${name}> ? true : false>;`);
 }
-lines.push('');
-lines.push('// 以下类型刻意不绑定（键集不是后端子集），原因见 scripts/generate-type-bindings.mjs 的 EXEMPT：');
-for (const name of exempted) lines.push(`//  - ${name}: ${EXEMPT[name]}`);
-lines.push('');
+bodyLines.push('');
+bodyLines.push('// 以下类型刻意不绑定（键集不是后端子集），原因见 scripts/generate-type-bindings.mjs 的 EXEMPT：');
+for (const name of exempted) bodyLines.push(`//  - ${name}: ${EXEMPT[name]}`);
+bodyLines.push('');
 
-writeFileSync(outputPath, lines.join('\n'), 'utf8');
-console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union`);
+const stripTimestamp = (text) =>
+  text.replace(/\r\n/g, '\n').replace(/^\/\/ 更新时间：.*$/m, '// 更新时间：<TIMESTAMP>');
+
+const candidatePlaceholder = [...buildHeader('<TIMESTAMP>'), ...bodyLines].join('\n');
+if (existsSync(outputPath)) {
+  const existing = readFileSync(outputPath, 'utf8').replace(/\r\n/g, '\n');
+  const hasTimestamp = /^\/\/ 更新时间：.+$/m.test(existing);
+  if (hasTimestamp && stripTimestamp(existing) === stripTimestamp(candidatePlaceholder)) {
+    console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union (unchanged)`);
+    process.exit(0);
+  }
+}
+
+const updatedAt = new Date().toISOString();
+const content = [...buildHeader(updatedAt), ...bodyLines].join('\n');
+writeFileSync(outputPath, content, 'utf8');
+console.log(`type bindings: ${bound.length} bound, ${exempted.length} exempt, ${skipped.length} already ContractSchema/union (updated ${updatedAt})`);

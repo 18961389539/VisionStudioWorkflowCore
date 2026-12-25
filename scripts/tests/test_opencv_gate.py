@@ -63,6 +63,17 @@ class OpenCvNodeGateTests(unittest.TestCase):
             ["OpenCV algorithm call remains in node: HandEye3DCalibrationNode.cs: Cv2.CalibrateHandEye"],
         )
 
+    def test_helper_file_without_executor_interface_is_also_checked(self) -> None:
+        (self.nodes / "NodeHelper.cs").write_text(
+            "internal static class NodeHelper { static void Prep() { Cv2.Threshold(); } }",
+            encoding="utf-8",
+        )
+        audit_opencv_node_calls(self.ctx)
+        self.assertEqual(
+            self.ctx.errors,
+            ["OpenCV algorithm call remains in node: NodeHelper.cs: Cv2.Threshold"],
+        )
+
     def test_node_layer_budget_is_frozen_and_only_shrinks(self) -> None:
         # 架构分离 ratchet：节点层 OpenCV 直调的“历史登记”上限被冻结，只允许随迁移下降。
         # 任何人新增例外使 len 超过预算，静态审计都会失败——强制把新实现放进算法包。

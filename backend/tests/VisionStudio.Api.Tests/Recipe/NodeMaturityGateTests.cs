@@ -45,7 +45,7 @@ public sealed class NodeMaturityGateTests
     [Fact]
     public void Scan_IgnoresStableNodes_AndEmptyWorkflows()
     {
-        Assert.Empty(NodeMaturityGate.Scan(Workflow(("source", "image.synthetic"), ("crop", "image.crop"))));
+        Assert.Empty(NodeMaturityGate.Scan(Workflow(("source", "image.synthetic"), ("crop", "image.crop"), ("caliper", "measure.caliper"))));
         Assert.Empty(NodeMaturityGate.Scan(null));
         Assert.Empty(NodeMaturityGate.Scan(new WorkflowDefinition("w", "W", [], [])));
     }
@@ -97,7 +97,7 @@ public sealed class NodeMaturityGateTests
         Assert.Equal(HttpStatusCode.Conflict, publish.StatusCode);
 
         var body = await publish.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("NODE_MATURITY_ACK_REQUIRED", body.GetProperty("code").GetString());
+        Assert.Equal("NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED", body.GetProperty("code").GetString());
         var findings = body.GetProperty("findings");
         Assert.Equal(1, findings.GetArrayLength());
         Assert.Equal("inference.obb", findings[0].GetProperty("nodeType").GetString());
@@ -105,7 +105,7 @@ public sealed class NodeMaturityGateTests
     }
 
     [Fact]
-    public async Task Publish_WithAcknowledgement_PassesTheMaturityGate()
+    public async Task Publish_ExperimentalWithAcknowledgement_StillBlockedWithoutAdminOverride()
     {
         using var factory = new RecipeApiFactory();
         using var client = factory.CreateClient();
@@ -113,10 +113,40 @@ public sealed class NodeMaturityGateTests
             new[] { new { id = "source", type = "image.synthetic" }, new { id = "detect", type = "inference.obb" } });
 
         var publish = await client.PostAsync($"/api/jobs/{jobId}/versions/1/publish?acknowledgeMaturityNodes=true", null);
-        // 仍然可能是 Conflict（本版本没有通过数据集验证），但不能是成熟度门禁：
-        // 这正是本用例要锁住的"确认之后门禁必须放行"。
+        Assert.Equal(HttpStatusCode.Conflict, publish.StatusCode);
+        var body = await publish.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED", body.GetProperty("code").GetString());
+    }
+
+    [Fact]
+    public async Task Publish_PreviewWithAcknowledgement_PassesTheMaturityGate()
+    {
+        using var factory = new RecipeApiFactory();
+        using var client = factory.CreateClient();
+        var jobId = await CreateJobWithVersionAsync(client,
+            new[] { new { id = "source", type = "image.synthetic" }, new { id = "count", type = "value.counter" } });
+
+        var publish = await client.PostAsync($"/api/jobs/{jobId}/versions/1/publish?acknowledgeMaturityNodes=true", null);
         var text = await publish.Content.ReadAsStringAsync();
         Assert.DoesNotContain("NODE_MATURITY_ACK_REQUIRED", text);
+        Assert.DoesNotContain("NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED", text);
+    }
+
+    [Fact]
+    public async Task Publish_WithAdminOverrideAndAcknowledgement_PassesTheMaturityGate()
+    {
+        using var factory = new RecipeApiFactory();
+        using var client = factory.CreateClient();
+        var policyRes = await client.PostAsJsonAsync("/api/production/maturity-policy", new { allowUnapprovedNodesInProduction = true });
+        Assert.True(policyRes.IsSuccessStatusCode, await policyRes.Content.ReadAsStringAsync());
+
+        var jobId = await CreateJobWithVersionAsync(client,
+            new[] { new { id = "source", type = "image.synthetic" }, new { id = "detect", type = "inference.obb" } });
+
+        var publish = await client.PostAsync($"/api/jobs/{jobId}/versions/1/publish?acknowledgeMaturityNodes=true", null);
+        var text = await publish.Content.ReadAsStringAsync();
+        Assert.DoesNotContain("NODE_MATURITY_ACK_REQUIRED", text);
+        Assert.DoesNotContain("NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED", text);
         Assert.DoesNotContain("inference.obb", text);
     }
 
@@ -135,7 +165,8 @@ public sealed class NodeMaturityGateTests
     private static async Task<string> CreateJobWithVersionAsync(HttpClient client, object[] nodes)
     {
         // 校验要求必填图像输入必须接线：source → 第一个带 image 输入的节点。
-        var edges = nodes.Length > 1
+        var hasDetect = nodes.Any(n => string.Equals(n.GetType().GetProperty("id")?.GetValue(n)?.ToString(), "detect", StringComparison.Ordinal));
+        var edges = hasDetect
             ? new object[] { new { id = "e1", sourceNodeId = "source", sourcePort = "image", targetNodeId = "detect", targetPort = "image" } }
             : Array.Empty<object>();
         var workflow = new { id = "inspection", name = "Inspection", nodes, edges };

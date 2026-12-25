@@ -40,7 +40,9 @@ public static class ProductionWorkstationEndpoints
         {
             AuditContext.SetTarget(http, $"{request.Action}:{string.Join(',', request.StationIds)}");
             return Results.Ok(await fleet.ControlAsync(request, ct));
-        }).Produces<StationProductionControlBatch>().RequireOperator("production.station-batch-control", "production");
+        }).Produces<StationProductionControlBatch>()
+          .RequireOperator("production.station-batch-control", "production")
+          .WithIdempotency();
 
         app.MapGet("/api/production/stations/local", async (IOptions<ProductionFleetOptions> options, ProductionRuntimeService production,
             JobStore jobs, AlarmStore alarms, CancellationToken ct) =>
@@ -105,7 +107,8 @@ public static class ProductionWorkstationEndpoints
             .Produces<ProductionRecipeSwitchResult>(StatusCodes.Status409Conflict)
             .RequireOperator("production.recipe.switch", "production")
             .WithAudit("production.recipe.switch", "production")
-            .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch);
+            .WithCriticalAction(CriticalActionCatalog.ProductionRecipeSwitch)
+            .WithIdempotency();
 
         return app;
     }

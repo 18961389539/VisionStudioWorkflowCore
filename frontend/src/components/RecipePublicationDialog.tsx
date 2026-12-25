@@ -10,8 +10,9 @@ const PublicationReadiness = lazy(() => import('./PublicationReadiness'));
 export type PublicationTarget = { jobId: string; name: string; version: number; rollback: boolean };
 /** 后端发布门禁返回的未成熟节点（2026-11-12）：字段与 NodeMaturityGate.Finding 对齐。 */
 type MaturityFinding = { nodeId: string; nodeType: string; nodeName: string; maturity: string; reason: string };
-type MaturityBlocked = { message: string; findings: MaturityFinding[] };
+type MaturityBlocked = { message: string; findings: MaturityFinding[]; adminOverrideRequired?: boolean };
 const MATURITY_CODE = 'NODE_MATURITY_ACK_REQUIRED';
+const MATURITY_ADMIN_CODE = 'NODE_MATURITY_ADMIN_OVERRIDE_REQUIRED';
 type Review = { job: JobDescriptor; diff?: JobVersionDiff; blockedReason?: string };
 type Props = { target: PublicationTarget; onCancel: () => void; onPublished: (job: JobDescriptor) => void };
 const REQUEST_TIMEOUT_MS = 20_000;
@@ -26,10 +27,10 @@ async function readJson<T>(url: string, signal: AbortSignal): Promise<T> {
  * 识别发布门禁响应。必须逐字段校验：把任意 409 当成"缺确认"会放行真正该拦下的发布，
  * 反过来把门禁当成"条件已变化"则会让工程师陷在重新核对的循环里。
  */
-function isMaturityBlocked(payload: unknown): payload is { message: string; findings: MaturityFinding[] } {
+function isMaturityBlocked(payload: unknown): payload is { code: string; message: string; findings: MaturityFinding[] } {
   if (payload == null || typeof payload !== 'object') return false;
   const candidate = payload as { code?: unknown; message?: unknown; findings?: unknown };
-  if (candidate.code !== MATURITY_CODE || typeof candidate.message !== 'string' || !Array.isArray(candidate.findings)) return false;
+  if ((candidate.code !== MATURITY_CODE && candidate.code !== MATURITY_ADMIN_CODE) || typeof candidate.message !== 'string' || !Array.isArray(candidate.findings)) return false;
   if (candidate.findings.length === 0) return false;
   return candidate.findings.every((item) => item != null && typeof item === 'object'
     && typeof (item as MaturityFinding).nodeId === 'string'
@@ -125,7 +126,11 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
         // 而不是让工程师在"重新核对"里循环——那样只会训练出"看到红字就再点一次"的习惯。
         if (response.status === 409 && isMaturityBlocked(payload)) {
           if (current()) {
-            setMaturity({ message: maturityMessage(payload), findings: payload.findings });
+            setMaturity({
+              message: maturityMessage(payload),
+              findings: payload.findings,
+              adminOverrideRequired: payload.code === MATURITY_ADMIN_CODE
+            });
             setMaturityAcknowledged(false);
             setError(undefined);
           }
@@ -165,14 +170,14 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
       <Button disabled={publishing} onClick={cancel}>取消</Button>
       <Button disabled={publishing || loading} onClick={() => { if (!publishingRef.current) setAttempt((value) => value + 1); }}>重新核对</Button>
       <Button type="primary" danger={target.rollback} loading={publishing}
-        disabled={loading || !review || Boolean(review.blockedReason) || requiresReload || (Boolean(maturity) && !maturityAcknowledged)} onClick={() => void confirm()}>确认{action}</Button>
+        disabled={loading || !review || Boolean(review.blockedReason) || requiresReload || Boolean(maturity?.adminOverrideRequired) || (Boolean(maturity) && !maturityAcknowledged)} onClick={() => void confirm()}>确认{action}</Button>
     </Space>}>
     <Typography.Paragraph>配方：{target.jobId} · 目标版本 V{target.version}</Typography.Paragraph>
     {loading && <Space><Spin size="small" />正在核对生效版本、验证结论和变更…</Space>}
     {error && <Alert type="error" showIcon title={error} style={{ marginBottom: 12 }} />}
     {review && <>
       <Typography.Paragraph>验证结论：{version?.validation?.accepted ? '通过' : '未通过'}{typeof accuracy === 'number' ? ` · 准确率 ${(accuracy * 100).toFixed(2)}%` : ''}</Typography.Paragraph>
-      <Suspense fallback={null}><PublicationReadiness validationAccepted={Boolean(version?.validation?.accepted)} accuracy={accuracy}
+      <Suspense fallback={null}><PublicationReadiness validationAccepted={Boolean(version?.validation?.accepted)} accuracy={accuracy ?? undefined}
         blockedReason={review.blockedReason} maturityCount={maturity?.findings.length ?? 0}
         unknown={requiresReload || Boolean(error)} /></Suspense>
       {review.blockedReason && <Alert type="warning" showIcon title={review.blockedReason} />}
@@ -186,9 +191,9 @@ export default function RecipePublicationDialog({ target, onCancel, onPublished 
               <div><Typography.Text type="secondary">{finding.reason}</Typography.Text></div>
             </li>)}
           </ul>} />
-        <Checkbox checked={maturityAcknowledged} onChange={(event) => setMaturityAcknowledged(event.target.checked)} style={{ marginTop: 8 }}>
+        {!maturity.adminOverrideRequired && <Checkbox checked={maturityAcknowledged} onChange={(event) => setMaturityAcknowledged(event.target.checked)} style={{ marginTop: 8 }}>
           我已了解上述节点尚未达到 Stable，确认由本配方承担现场验证责任
-        </Checkbox>
+        </Checkbox>}
       </div>}
       <Typography.Paragraph strong>{review.job.publishedVersion == null ? '首次发布：当前没有生效版本可比较。' : `当前生效 V${review.job.publishedVersion} → 目标 V${target.version}`}</Typography.Paragraph>
       {review.diff && <pre className="job-diff-pre">{review.diff.changes.length

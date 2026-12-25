@@ -107,7 +107,8 @@ public static class CameraEndpoints
             await cameras.ApplySettingsAsync(id, request, ct);
             return Results.Ok(cameras.Get(id));
         }).Produces<CameraDescriptor>().RequireDeviceEdit("camera.settings.update", "camera")
-          .WithCriticalAction(CriticalActionCatalog.CameraParameters);
+          .WithCriticalAction(CriticalActionCatalog.CameraParameters)
+          .WithIdempotency();
 
         api.MapPost("/api/cameras/{id}/trigger", async (string id, CameraManager cameras, DeviceLeaseRegistry leases, DeviceActionAuthorizationService auth, CancellationToken ct) =>
         {
