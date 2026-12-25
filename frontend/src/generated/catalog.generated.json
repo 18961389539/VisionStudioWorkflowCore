@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "hash": "4c07a714c47f4781da64ab4ebe402dc1587bc6e06e3949e1712d855be0dc7fbb",
+  "hash": "b2ce72626550a07168ba42ee095eef3530a8f80cb9e6ec150d2830dd297413c0",
   "items": [
     {
       "type": "image.acquire",
@@ -28918,6 +28918,21 @@
           "required": true
         },
         {
+          "name": "binaryImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "bridgedBinaryImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "componentImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
           "name": "responseImage",
           "dataType": "Image",
           "required": true
@@ -54519,6 +54534,11 @@
           "required": false
         },
         {
+          "name": "measuredDeformation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "algorithmBackend",
           "dataType": "String",
           "required": false
@@ -54776,6 +54796,56 @@
         {
           "name": "modelCacheHit",
           "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibratedScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scoreRangeMin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreRangeMax",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreDirection",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "expectedCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "countDelta",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "countChanged",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "countAlert",
+          "dataType": "String",
           "required": false
         },
         {

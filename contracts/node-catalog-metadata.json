@@ -22544,6 +22544,21 @@
           "required": true
         },
         {
+          "name": "binaryImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "bridgedBinaryImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
+          "name": "componentImage",
+          "dataType": "Image",
+          "required": true
+        },
+        {
           "name": "responseImage",
           "dataType": "Image",
           "required": true
@@ -61278,6 +61293,11 @@
           "required": false
         },
         {
+          "name": "measuredDeformation",
+          "dataType": "Double",
+          "required": false
+        },
+        {
           "name": "algorithmBackend",
           "dataType": "String",
           "required": false
@@ -61535,6 +61555,56 @@
         {
           "name": "modelCacheHit",
           "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "calibratedScore",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "releaseBlocked",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "verdict",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "scoreRangeMin",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreRangeMax",
+          "dataType": "Double",
+          "required": false
+        },
+        {
+          "name": "scoreDirection",
+          "dataType": "String",
+          "required": false
+        },
+        {
+          "name": "expectedCount",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "countDelta",
+          "dataType": "Integer",
+          "required": false
+        },
+        {
+          "name": "countChanged",
+          "dataType": "Boolean",
+          "required": false
+        },
+        {
+          "name": "countAlert",
+          "dataType": "String",
           "required": false
         },
         {

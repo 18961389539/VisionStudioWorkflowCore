@@ -1,7 +1,7 @@
 # API Audit Requirements (Generated)
 
-- Total routes: **600**
-- Audited routes: **408**
+- Total routes: **617**
+- Audited routes: **419**
 - Unaudited write routes: **13**
 
 ## Audited Routes
@@ -152,6 +152,9 @@
 | `POST` | `/api/cameras/{id}/trigger` | Camera | `Operator` | `camera.trigger` | `camera` | No |
 | `POST` | `/api/critical-actions/approvals/{id}/approve` | CriticalAction | `Engineer` | `critical.approval.approve` | `critical-approval` | No |
 | `POST` | `/api/critical-actions/approvals/{id}/reject` | CriticalAction | `Engineer` | `critical.approval.reject` | `critical-approval` | No |
+| `DELETE` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` | `workflow.debug.session.delete` | `workflow` | No |
+| `GET` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` | `workflow.debug.session.read` | `workflow` | No |
+| `PUT` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` | `workflow.debug.session.create` | `workflow` | No |
 | `POST` | `/api/debug/run` | WorkflowExecution | `Engineer` | `workflow.run.debug` | `workflow` | No |
 | `POST` | `/api/debug/sessions` | DebugSession | `Engineer` | `workflow.debug.session.create` | `workflow` | No |
 | `DELETE` | `/api/debug/sessions/{sessionId}` | DebugSession | `Engineer` | `workflow.debug.session.delete` | `workflow` | No |
@@ -161,7 +164,7 @@
 | `POST` | `/api/defect/reviews` | DefectGovernance | `Engineer` | `defect.review.create` | `defect-review` | No |
 | `POST` | `/api/defect/reviews/{id}/decide` | DefectGovernance | `Engineer` | `defect.review.decide` | `defect-review` | No |
 | `POST` | `/api/defect/thresholds` | DefectGovernance | `Engineer` | `defect.threshold.create` | `defect-threshold` | No |
-| `POST` | `/api/defect/thresholds/{id}/activate` | DefectGovernance | `Engineer` | `defect.threshold.activate` | `defect-threshold` | No |
+| `POST` | `/api/defect/thresholds/{id}/activate` | DefectGovernance | `Engineer` | `defect.threshold.activate` | `defect-threshold` | Yes |
 | `POST` | `/api/devices/register/modbus-tcp` | Device | `Engineer` | `device.register.modbus` | `device` | No |
 | `POST` | `/api/devices/register/s7` | Device | `Engineer` | `device.register.s7` | `device` | No |
 | `DELETE` | `/api/devices/{id}` | Device | `Engineer` | `device.delete` | `device` | No |
@@ -254,9 +257,11 @@
 | `POST` | `/api/model-assets/{id}/versions` | ModelAsset | `Engineer` | `model-asset.version.create` | `model-assets` | No |
 | `POST` | `/api/model-packages/import` | ModelPackage | `Engineer` | `model-package.import` | `model-package` | No |
 | `POST` | `/api/model-packages/preflight` | ModelPackage | `Engineer` | `model-package.preflight` | `model-package` | No |
-| `POST` | `/api/model-packages/versions` | ModelGovernance | `Engineer` | `model-package.version.create` | `model-package` | No |
+| `POST` | `/api/model-packages/versions` | ModelPackage | `Engineer` | `model-package.version.create` | `model-package` | No |
 | `DELETE` | `/api/model-packages/{id}` | ModelPackage | `Engineer` | `model-package.delete` | `model-package` | No |
-| `POST` | `/api/model-packages/{id}/rollback` | ModelGovernance | `Engineer` | `model-package.rollback` | `model-package` | No |
+| `POST` | `/api/model-packages/{id}/compare` | ModelPackage | `Engineer` | `model-package.compare` | `model-package` | No |
+| `POST` | `/api/model-packages/{id}/promote` | ModelPackage | `Engineer` | `model-package.promote` | `model-package` | Yes |
+| `POST` | `/api/model-packages/{id}/rollback` | ModelPackage | `Engineer` | `model-package.rollback` | `model-package` | No |
 | `POST` | `/api/model-packages/{id}/smoke` | ModelPackage | `Engineer` | `model-package.smoke` | `model-package` | No |
 | `POST` | `/api/modules/extract` | WorkflowModule | `Engineer` | `module.extract` | `workflow-module` | No |
 | `POST` | `/api/modules/{id}/versions` | WorkflowModule | `Engineer` | `module.version.create` | `workflow-module` | No |
@@ -267,7 +272,8 @@
 | `GET` | `/api/observability/traces/{runId}` | Observability | `Operator` | `observability.trace` | `observability` | No |
 | `POST` | `/api/ocr/templates` | OcrTemplate | `Engineer` | `ocr.template.create` | `ocr-template` | No |
 | `POST` | `/api/ocr/templates/{id}/activate` | OcrTemplate | `Engineer` | `ocr.template.activate` | `ocr-template` | No |
-| `POST` | `/api/onnx/shadow-comparisons` | ModelGovernance | `Engineer` | `onnx.shadow.record` | `onnx-shadow` | No |
+| `PUT` | `/api/ocr/templates/{id}/rules` | OcrTemplate | `Engineer` | `ocr.template.update_rules` | `ocr-template` | No |
+| `POST` | `/api/onnx/shadow-comparisons` | ModelPackage | `Engineer` | `onnx.shadow.record` | `onnx-shadow` | No |
 | `POST` | `/api/optical-tuning/sessions` | OpticalTuning | `DeviceEdit` | `optical.debug.start` | `camera` | No |
 | `DELETE` | `/api/optical-tuning/sessions/{sessionId}` | OpticalTuning | `DeviceEdit` | `optical.debug.close` | `camera` | No |
 | `POST` | `/api/optical-tuning/sessions/{sessionId}/auto-optimize` | OpticalTuning | `DeviceEdit` | `optical.debug.autoOptimize` | `camera` | No |
@@ -289,9 +295,11 @@
 | `POST` | `/api/plugin-workers/{pluginId}/performance/reset` | PluginWorker | `Engineer` | `plugin-worker.performance.reset` | `plugin-worker` | No |
 | `POST` | `/api/plugin-workers/{pluginId}/restart` | PluginWorker | `Engineer` | `plugin-worker.restart` | `plugin-worker` | No |
 | `POST` | `/api/plugins/rescan` | Plugin | `Engineer` | `plugin.rescan` | `plugin-registry` | No |
+| `GET` | `/api/production/batches/{batchId}/frame-stats` | Production | `StationRead` | `production.frame-stats.read` | `production` | No |
 | `PUT` | `/api/production/config` | Production | `Engineer` | `production.config.update` | `production` | No |
 | `GET` | `/api/production/device-actions/pending` | Production | `Administrator` | `production.device-actions.read` | `production` | No |
 | `POST` | `/api/production/device-actions/resolve` | Production | `Administrator` | `production.device-actions.resolve` | `production` | No |
+| `GET` | `/api/production/frame-drops` | Production | `StationRead` | `production.frame-drops.read` | `production` | No |
 | `GET` | `/api/production/handoff-notes` | Production | `StationRead` | `handoff.read` | `production` | No |
 | `POST` | `/api/production/handoff-notes` | Production | `Operator` | `handoff.create` | `production` | No |
 | `POST` | `/api/production/maturity-policy` | Production | `Administrator` | `production.maturity-policy.update` | `production` | No |
@@ -357,8 +365,8 @@
 | `GET` | `/api/shadow/report/export` | Shadow | `Operator` | `shadow.report.export` | `shadow` | No |
 | `POST` | `/api/shadow/start` | Shadow | `Engineer` | `shadow.start` | `shadow` | No |
 | `POST` | `/api/shadow/stop` | Shadow | `Engineer` | `shadow.stop` | `shadow` | No |
-| `GET` | `/api/spc/datasets` | Spc | `ResultsRead` | `spc.read` | `spc` | No |
-| `GET` | `/api/spc/series` | Spc | `ResultsRead` | `spc.read` | `spc` | No |
+| `GET` | `/api/spc/datasets` | Metrology | `ResultsRead` | `spc.read` | `spc` | No |
+| `GET` | `/api/spc/series` | Metrology | `ResultsRead` | `spc.read` | `spc` | No |
 | `POST` | `/api/station-handshake/{stationId}/ack` | StationHandshake | `StationControl` | `station.handshake.ack` | `production` | No |
 | `POST` | `/api/station-handshake/{stationId}/cancel` | StationHandshake | `StationControl` | `station.handshake.cancel` | `production` | No |
 | `POST` | `/api/station-handshake/{stationId}/complete` | StationHandshake | `StationControl` | `station.handshake.complete` | `production` | No |
@@ -374,13 +382,13 @@
 | `POST` | `/api/station-handshake/{stationId}/reset` | StationHandshake | `Engineer` | `station.handshake.reset` | `production` | No |
 | `POST` | `/api/station-handshake/{stationId}/resync` | StationHandshake | `StationRead` | `station.handshake.resync` | `production` | No |
 | `POST` | `/api/station-handshake/{stationId}/trigger` | StationHandshake | `StationControl` | `station.handshake.trigger` | `production` | No |
-| `POST` | `/api/storage/backups` | Trace | `Administrator` | `storage.backup.create` | `storage` | No |
-| `DELETE` | `/api/storage/backups/{backupId}` | Trace | `Administrator` | `storage.backup.delete` | `storage` | Yes |
-| `POST` | `/api/storage/backups/{backupId}/drill` | Trace | `Administrator` | `storage.backup.drill` | `storage` | No |
-| `POST` | `/api/storage/cleanup` | Trace | `Administrator` | `storage.cleanup` | `storage` | Yes |
-| `POST` | `/api/storage/maintenance/recover` | Trace | `Administrator` | `storage.maintenance.recover` | `storage` | No |
-| `POST` | `/api/storage/restore` | Trace | `Administrator` | `storage.restore` | `storage` | Yes |
-| `POST` | `/api/storage/tiering/run` | Trace | `Administrator` | `storage.tiering.run` | `storage` | No |
+| `POST` | `/api/storage/backups` | Storage | `Administrator` | `storage.backup.create` | `storage` | No |
+| `DELETE` | `/api/storage/backups/{backupId}` | Storage | `Administrator` | `storage.backup.delete` | `storage` | Yes |
+| `POST` | `/api/storage/backups/{backupId}/drill` | Storage | `Administrator` | `storage.backup.drill` | `storage` | No |
+| `POST` | `/api/storage/cleanup` | Storage | `Administrator` | `storage.cleanup` | `storage` | Yes |
+| `POST` | `/api/storage/maintenance/recover` | Storage | `Administrator` | `storage.maintenance.recover` | `storage` | No |
+| `POST` | `/api/storage/restore` | Storage | `Administrator` | `storage.restore` | `storage` | Yes |
+| `POST` | `/api/storage/tiering/run` | Storage | `Administrator` | `storage.tiering.run` | `storage` | No |
 | `POST` | `/api/template-assets` | TemplateAsset | `Engineer` | `template-asset.create` | `template-assets` | No |
 | `DELETE` | `/api/template-assets/{id}` | TemplateAsset | `Engineer` | `template-asset.delete` | `template-assets` | No |
 | `POST` | `/api/template-assets/{id}/versions` | TemplateAsset | `Engineer` | `template-asset.version.create` | `template-assets` | No |
@@ -398,6 +406,9 @@
 | `GET` | `/api/traces/{runId}/integrity` | Trace | `ResultsRead` | `trace.read` | `trace` | No |
 | `POST` | `/api/traces/{runId}/replay` | Replay | `Engineer` | `trace.replay.execute` | `trace` | No |
 | `GET` | `/api/traces/{runId}/repro-package` | Replay | `Engineer` | `trace.repro_package` | `trace` | No |
+| `DELETE` | `/api/tuning/history/{workflowId}` | ParameterTuning | `Engineer` | `tuning.preview` | `parameter-tuning` | No |
+| `GET` | `/api/tuning/history/{workflowId}` | ParameterTuning | `Engineer` | `tuning.preview` | `parameter-tuning` | No |
+| `POST` | `/api/tuning/history/{workflowId}` | ParameterTuning | `Engineer` | `tuning.preview` | `parameter-tuning` | No |
 | `POST` | `/api/tuning/preview` | ParameterTuning | `Engineer` | `tuning.preview` | `parameter-tuning` | No |
 | `POST` | `/api/upgrade/preflight` | UpgradeCompatibility | `Administrator` | `upgrade.preflight` | `upgrade` | No |
 | `GET` | `/api/upgrade/reports` | UpgradeCompatibility | `Administrator` | `upgrade.reports.list` | `upgrade` | No |

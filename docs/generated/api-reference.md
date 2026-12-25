@@ -1,6 +1,6 @@
 # API Reference (Generated)
 
-Total routes: **600**
+Total routes: **617**
 
 ## AcceptanceReport (6)
 
@@ -240,27 +240,32 @@ Total routes: **600**
 | `POST` | `/api/validation/runs/{runId}/cancel` | `Engineer` | Yes | No | No | - | - |
 | `GET` | `/api/validation/runs/{runId}/workflow` | `Engineer` | No | Yes | No | - | `WorkflowDefinition` |
 
-## DebugSession (5)
+## DebugSession (8)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
+| `DELETE` | `/api/debug/result-lock/{workflowId}` | `Engineer` | Yes | Yes | No | - | - |
+| `GET` | `/api/debug/result-lock/{workflowId}` | `Engineer` | Yes | Yes | No | - | `ResultLockRecord` |
+| `PUT` | `/api/debug/result-lock/{workflowId}` | `Engineer` | Yes | Yes | No | `SetResultLockRequest` | `ResultLockRecord` |
 | `POST` | `/api/debug/sessions` | `Engineer` | Yes | No | No | `DebugSessionCreateRequest` | `DebugSessionRunResponse` |
 | `DELETE` | `/api/debug/sessions/{sessionId}` | `Engineer` | Yes | Yes | No | - | - |
 | `GET` | `/api/debug/sessions/{sessionId}` | `Engineer` | Yes | Yes | No | - | `DebugSessionSnapshotResponse` |
 | `POST` | `/api/debug/sessions/{sessionId}/continue` | `Engineer` | Yes | No | No | - | `DebugSessionRunResponse` |
 | `POST` | `/api/debug/sessions/{sessionId}/run-node` | `Engineer` | Yes | No | No | `DebugSessionRunNodeRequest` | `DebugSessionRunResponse` |
 
-## DefectGovernance (7)
+## DefectGovernance (9)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
+| `GET` | `/api/defect/drift` | `Engineer` | No | Yes | No | - | `ModelDriftReport` |
+| `GET` | `/api/defect/metrics/error-rates` | `Engineer` | No | Yes | No | - | `DefectErrorRateSummary` |
 | `GET` | `/api/defect/reviews` | `Engineer` | No | Yes | No | - | `IReadOnlyList<DefectReviewItemEntity>` |
 | `POST` | `/api/defect/reviews` | `Engineer` | Yes | No | No | `CreateDefectReviewItemRequest` | `DefectReviewItemEntity` |
 | `POST` | `/api/defect/reviews/{id}/decide` | `Engineer` | Yes | No | No | `DecideDefectReviewRequest` | `DefectReviewItemEntity` |
 | `GET` | `/api/defect/thresholds` | `Engineer` | No | Yes | No | - | `IReadOnlyList<DefectThresholdVersionEntity>` |
 | `POST` | `/api/defect/thresholds` | `Engineer` | Yes | No | No | `CreateDefectThresholdRequest` | `DefectThresholdVersionEntity` |
 | `GET` | `/api/defect/thresholds/audits` | `Engineer` | No | Yes | No | - | `IReadOnlyList<DefectThresholdAuditEntity>` |
-| `POST` | `/api/defect/thresholds/{id}/activate` | `Engineer` | Yes | No | No | - | `DefectThresholdVersionEntity` |
+| `POST` | `/api/defect/thresholds/{id}/activate` | `Engineer` | Yes | No | Yes | `ActivateDefectThresholdRequest` | `DefectThresholdVersionEntity` |
 
 ## Device (14)
 
@@ -423,7 +428,7 @@ Total routes: **600**
 |---|---|---|---|---|---|---|---|
 | `GET` | `/api/diagnostics/metrics` | `Operator` | Yes | Yes | No | - | - |
 
-## Metrology (9)
+## Metrology (11)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
@@ -436,6 +441,8 @@ Total routes: **600**
 | `GET` | `/api/metrology/studies/{id}/report.html` | `ResultsRead` | Yes | Yes | No | - | - |
 | `GET` | `/api/metrology/studies/{id}/report.md` | `ResultsRead` | Yes | Yes | No | - | - |
 | `GET` | `/api/metrology/studies/{id}/report.pdf` | `ResultsRead` | Yes | Yes | No | - | - |
+| `GET` | `/api/spc/datasets` | `ResultsRead` | Yes | Yes | No | - | `IReadOnlyList<SpcDatasetSummary>` |
+| `GET` | `/api/spc/series` | `ResultsRead` | Yes | Yes | No | - | `SpcAnalysis` |
 
 ## ModelAsset (14)
 
@@ -456,27 +463,25 @@ Total routes: **600**
 | `GET` | `/api/model-assets/{id}/versions/{version:int}/blob` | `Authenticated` | No | Yes | No | - | - |
 | `GET` | `/api/model-assets/{id}/versions/{version:int}/export` | `Authenticated` | No | Yes | No | - | - |
 
-## ModelGovernance (6)
-
-| Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
-|---|---|---|---|---|---|---|---|
-| `GET` | `/api/model-packages/versions` | `Engineer` | No | Yes | No | - | `IReadOnlyList<OnnxModelVersionEntity>` |
-| `POST` | `/api/model-packages/versions` | `Engineer` | Yes | No | No | `RegisterOnnxModelVersionRequest` | `OnnxModelVersionEntity` |
-| `POST` | `/api/model-packages/{id}/rollback` | `Engineer` | Yes | No | No | - | `OnnxModelVersionEntity` |
-| `GET` | `/api/model-packages/{id}/verify-sha256` | `Engineer` | No | Yes | No | - | `ModelSha256VerificationResult` |
-| `GET` | `/api/onnx/shadow-comparisons` | `Engineer` | No | Yes | No | - | `IReadOnlyList<OnnxShadowComparisonEntity>` |
-| `POST` | `/api/onnx/shadow-comparisons` | `Engineer` | Yes | No | No | `CreateOnnxShadowComparisonRequest` | `OnnxShadowComparisonEntity` |
-
-## ModelPackage (6)
+## ModelPackage (15)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
 | `GET` | `/api/model-packages` | `Engineer` | No | Yes | No | - | `IReadOnlyList<ModelPackageSummary>` |
 | `POST` | `/api/model-packages/import` | `Engineer` | Yes | Yes | No | `ModelPackageImportRequest` | `ModelPackageDetail` |
 | `POST` | `/api/model-packages/preflight` | `Engineer` | Yes | No | No | `ModelPackageImportRequest` | `ExternalTrainManifest` |
+| `GET` | `/api/model-packages/versions` | `Engineer` | No | Yes | No | - | `IReadOnlyList<OnnxModelVersionEntity>` |
+| `POST` | `/api/model-packages/versions` | `Engineer` | Yes | No | No | `RegisterOnnxModelVersionRequest` | `OnnxModelVersionEntity` |
 | `DELETE` | `/api/model-packages/{id}` | `Engineer` | Yes | Yes | No | - | - |
 | `GET` | `/api/model-packages/{id}` | `Engineer` | No | Yes | No | - | `ModelPackageDetail` |
+| `POST` | `/api/model-packages/{id}/compare` | `Engineer` | Yes | No | No | `CompareOnnxModelRequest` | `DefectModelComparisonReportEntity` |
+| `GET` | `/api/model-packages/{id}/comparisons` | `Engineer` | No | Yes | No | - | `IReadOnlyList<DefectModelComparisonReportEntity>` |
+| `POST` | `/api/model-packages/{id}/promote` | `Engineer` | Yes | No | Yes | - | `OnnxModelVersionEntity` |
+| `POST` | `/api/model-packages/{id}/rollback` | `Engineer` | Yes | No | No | - | `OnnxModelVersionEntity` |
 | `POST` | `/api/model-packages/{id}/smoke` | `Engineer` | Yes | No | No | `ModelPackageSmokeRequest` | `ExternalTrainSmokeResult` |
+| `GET` | `/api/model-packages/{id}/verify-sha256` | `Engineer` | No | Yes | No | - | `ModelSha256VerificationResult` |
+| `GET` | `/api/onnx/shadow-comparisons` | `Engineer` | No | Yes | No | - | `IReadOnlyList<OnnxShadowComparisonEntity>` |
+| `POST` | `/api/onnx/shadow-comparisons` | `Engineer` | Yes | No | No | `CreateOnnxShadowComparisonRequest` | `OnnxShadowComparisonEntity` |
 
 ## Notification (3)
 
@@ -493,13 +498,14 @@ Total routes: **600**
 | `GET` | `/api/observability/field` | `Operator` | Yes | Yes | No | - | `FieldObservabilityReport` |
 | `GET` | `/api/observability/traces/{runId}` | `Operator` | Yes | Yes | No | - | `ResultTraceChain` |
 
-## OcrTemplate (3)
+## OcrTemplate (4)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
 | `GET` | `/api/ocr/templates` | `Engineer` | No | Yes | No | - | `IReadOnlyList<OcrTemplateVersionEntity>` |
 | `POST` | `/api/ocr/templates` | `Engineer` | Yes | No | No | `CreateOcrTemplateRequest` | `OcrTemplateVersionEntity` |
 | `POST` | `/api/ocr/templates/{id}/activate` | `Engineer` | Yes | No | No | - | `OcrTemplateVersionEntity` |
+| `PUT` | `/api/ocr/templates/{id}/rules` | `Engineer` | Yes | Yes | No | `UpdateOcrTemplateRulesRequest` | `OcrTemplateVersionEntity` |
 
 ## OpticalTuning (8)
 
@@ -514,10 +520,13 @@ Total routes: **600**
 | `POST` | `/api/optical-tuning/sessions/{sessionId}/evaluate` | `DeviceEdit` | Yes | No | No | `OpticalEvaluateCandidateRequest` | `OpticalTrialOutcome` |
 | `POST` | `/api/optical-tuning/sessions/{sessionId}/restore-baseline` | `DeviceEdit` | Yes | No | No | - | `OpticalDebugSessionInfo` |
 
-## ParameterTuning (1)
+## ParameterTuning (4)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
+| `DELETE` | `/api/tuning/history/{workflowId}` | `Engineer` | Yes | Yes | No | - | - |
+| `GET` | `/api/tuning/history/{workflowId}` | `Engineer` | Yes | Yes | No | - | `IReadOnlyList<ParameterHistoryEntry>` |
+| `POST` | `/api/tuning/history/{workflowId}` | `Engineer` | Yes | No | No | `AppendParameterHistoryRequest` | `ParameterHistoryEntry` |
 | `POST` | `/api/tuning/preview` | `Engineer` | Yes | No | No | `ParameterTuningPreviewRequest` | `ParameterTuningPreviewResult` |
 
 ## Plugin (3)
@@ -574,7 +583,7 @@ Total routes: **600**
 | `GET` | `/api/jobs/{id}/versions/{version:int}/validation-candidates` | `Engineer` | No | Yes | No | - | `IReadOnlyList<ValidationCandidateInfo>` |
 | `POST` | `/api/recipes` | `ProcessEdit` | Yes | No | No | `CreateRecipeRequest` | `JobDescriptor` |
 
-## Production (36)
+## Production (38)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
@@ -584,10 +593,12 @@ Total routes: **600**
 | `GET` | `/api/alarms/summary` | `StationRead` | Yes | Yes | No | - | `AlarmSummary` |
 | `POST` | `/api/alarms/{id}/ack` | `Operator` | Yes | No | No | - | `AlarmRecord` |
 | `POST` | `/api/alarms/{id}/unack` | `Operator` | Yes | No | No | - | `AlarmRecord` |
+| `GET` | `/api/production/batches/{batchId}/frame-stats` | `StationRead` | Yes | Yes | No | - | `BatchFrameLifecycleStats` |
 | `GET` | `/api/production/config` | `Authenticated` | No | Yes | No | - | `ProductionRuntimeConfig` |
 | `PUT` | `/api/production/config` | `Engineer` | Yes | Yes | No | `ProductionRuntimeConfig` | `ProductionRuntimeConfig` |
 | `GET` | `/api/production/device-actions/pending` | `Administrator` | Yes | Yes | No | - | - |
 | `POST` | `/api/production/device-actions/resolve` | `Administrator` | Yes | No | No | `DeviceActionResolutionRequest` | `ProductionRuntimeStatus` |
+| `GET` | `/api/production/frame-drops` | `StationRead` | Yes | Yes | No | - | `FrameDropQueryResult` |
 | `GET` | `/api/production/handoff-notes` | `StationRead` | Yes | Yes | No | - | `IReadOnlyList<OperatorHandoffNoteRecord>` |
 | `POST` | `/api/production/handoff-notes` | `Operator` | Yes | No | No | `HandoffNoteRequest` | `OperatorHandoffNoteRecord` |
 | `POST` | `/api/production/maturity-policy` | `Administrator` | Yes | Yes | No | `ProductionMaturityPolicyRequest` | `ProductionRuntimeConfig` |
@@ -727,13 +738,6 @@ Total routes: **600**
 | `POST` | `/api/shadow/start` | `Engineer` | Yes | No | No | `StartShadowRunRequest` | `ShadowValidationReport` |
 | `POST` | `/api/shadow/stop` | `Engineer` | Yes | No | No | - | `ShadowValidationReport` |
 
-## Spc (2)
-
-| Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
-|---|---|---|---|---|---|---|---|
-| `GET` | `/api/spc/datasets` | `ResultsRead` | Yes | Yes | No | - | `IReadOnlyList<SpcDatasetSummary>` |
-| `GET` | `/api/spc/series` | `ResultsRead` | Yes | Yes | No | - | `SpcAnalysis` |
-
 ## StationHandshake (17)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
@@ -756,7 +760,25 @@ Total routes: **600**
 | `POST` | `/api/station-handshake/{stationId}/resync` | `StationRead` | Yes | No | No | - | `VisionStationHandshakeDecision` |
 | `POST` | `/api/station-handshake/{stationId}/trigger` | `StationControl` | Yes | No | No | `StationHandshakeTriggerRequest` | `VisionStationHandshakeDecision` |
 
-## System (8)
+## Storage (13)
+
+| Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
+|---|---|---|---|---|---|---|---|
+| `GET` | `/api/storage/backups` | `Administrator` | No | Yes | No | - | `IReadOnlyList<StorageBackupDescriptor>` |
+| `POST` | `/api/storage/backups` | `Administrator` | Yes | No | No | `StorageBackupCreateRequest` | `StorageBackupDescriptor` |
+| `DELETE` | `/api/storage/backups/{backupId}` | `Administrator` | Yes | Yes | Yes | - | - |
+| `POST` | `/api/storage/backups/{backupId}/drill` | `Administrator` | Yes | Yes | No | - | `BackupRestoreDrillReport` |
+| `GET` | `/api/storage/capacity` | `Authenticated` | No | Yes | No | - | `StorageCapacityStatus` |
+| `POST` | `/api/storage/cleanup` | `Administrator` | Yes | Yes | Yes | - | `StorageCleanupResponse` |
+| `GET` | `/api/storage/deletion-audits` | `Engineer` | No | Yes | No | - | `IReadOnlyList<TraceDeletionAuditRecord>` |
+| `POST` | `/api/storage/maintenance/recover` | `Administrator` | Yes | No | No | - | - |
+| `POST` | `/api/storage/restore` | `Administrator` | Yes | Yes | Yes | `StorageRestoreRequest` | `StorageRestoreResult` |
+| `GET` | `/api/storage/retention/policies` | `Engineer` | No | Yes | No | - | - |
+| `GET` | `/api/storage/schema` | `Engineer` | No | Yes | No | - | `SchemaMigrationStatus` |
+| `GET` | `/api/storage/status` | `Authenticated` | No | Yes | No | - | `TraceStorageStatus` |
+| `POST` | `/api/storage/tiering/run` | `Administrator` | Yes | Yes | No | - | `TieringMigrationSummary` |
+
+## System (11)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
@@ -767,6 +789,9 @@ Total routes: **600**
 | `GET` | `/api/host-mode` | `Authenticated` | No | Yes | No | - | `HostModeStatus` |
 | `POST` | `/api/leases/{kind}/{id}/release` | `Administrator` | Yes | No | No | - | - |
 | `GET` | `/api/system/components` | `Operator` | No | Yes | No | - | `SystemComponentsManifestDto` |
+| `GET` | `/health/live` | `Anonymous` | No | Yes | No | - | - |
+| `GET` | `/health/production-ready` | `Anonymous` | No | Yes | No | - | - |
+| `GET` | `/health/ready` | `Anonymous` | No | Yes | No | - | - |
 | `GET` | `/healthz` | `Anonymous` | No | Yes | No | - | - |
 
 ## Task (2)
@@ -795,23 +820,10 @@ Total routes: **600**
 | `GET` | `/api/metrology/studies/{id}/3d-heatmap` | `ResultsRead` | Yes | Yes | No | - | `SurfaceHeatmapPayload` |
 | `GET` | `/api/metrology/studies/{id}/3d-report` | `ResultsRead` | Yes | Yes | No | - | - |
 
-## Trace (35)
+## Trace (22)
 
 | Method | Path | Auth Policy | Audit | Idempotent | Approval | Input | Output |
 |---|---|---|---|---|---|---|---|
-| `GET` | `/api/storage/backups` | `Administrator` | No | Yes | No | - | `IReadOnlyList<StorageBackupDescriptor>` |
-| `POST` | `/api/storage/backups` | `Administrator` | Yes | No | No | `StorageBackupCreateRequest` | `StorageBackupDescriptor` |
-| `DELETE` | `/api/storage/backups/{backupId}` | `Administrator` | Yes | Yes | Yes | - | - |
-| `POST` | `/api/storage/backups/{backupId}/drill` | `Administrator` | Yes | Yes | No | - | `BackupRestoreDrillReport` |
-| `GET` | `/api/storage/capacity` | `Authenticated` | No | Yes | No | - | `StorageCapacityStatus` |
-| `POST` | `/api/storage/cleanup` | `Administrator` | Yes | Yes | Yes | - | `StorageCleanupResponse` |
-| `GET` | `/api/storage/deletion-audits` | `Engineer` | No | Yes | No | - | `IReadOnlyList<TraceDeletionAuditRecord>` |
-| `POST` | `/api/storage/maintenance/recover` | `Administrator` | Yes | No | No | - | - |
-| `POST` | `/api/storage/restore` | `Administrator` | Yes | Yes | Yes | `StorageRestoreRequest` | `StorageRestoreResult` |
-| `GET` | `/api/storage/retention/policies` | `Engineer` | No | Yes | No | - | - |
-| `GET` | `/api/storage/schema` | `Engineer` | No | Yes | No | - | `SchemaMigrationStatus` |
-| `GET` | `/api/storage/status` | `Authenticated` | No | Yes | No | - | `TraceStorageStatus` |
-| `POST` | `/api/storage/tiering/run` | `Administrator` | Yes | Yes | No | - | `TieringMigrationSummary` |
 | `GET` | `/api/traces` | `ResultsRead` | Yes | Yes | No | - | `IReadOnlyList<RunTraceRecord>` |
 | `POST` | `/api/traces/archive` | `Administrator` | Yes | Yes | No | `TraceExportRequest` | `TraceArchiveDescriptor` |
 | `GET` | `/api/traces/archives` | `Engineer` | No | Yes | No | - | `IReadOnlyList<TraceArchiveDescriptor>` |

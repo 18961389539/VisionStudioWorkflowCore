@@ -60,7 +60,7 @@ public sealed partial class VisionWorkflowCompiler
             }
 
             var item = items[i];
-            var nextStepId = i + 1 < items.Count ? FirstStepId(items[i + 1]) : continuationStepId;
+            var nextStepId = i + 1 < items.Count ? FirstStepId(items[i + 1], allowPipeline: loopNodeId is null) : continuationStepId;
             switch (item)
             {
                 case StructuredNodeIr merge when FlowSemantics.IsMerge(merge.Node.Type):
@@ -541,9 +541,9 @@ public sealed partial class VisionWorkflowCompiler
         }
     }
 
-    private string FirstStepId(StructuredIrItem item) => item switch
+    private string FirstStepId(StructuredIrItem item, bool allowPipeline = true) => item switch
     {
-        StructuredNodeIr node => IsPipelineEligible(node.Node) ? PipelineStepId(node.Node.Id) : node.Node.Id,
+        StructuredNodeIr node => allowPipeline && IsPipelineEligible(node.Node) ? PipelineStepId(node.Node.Id) : node.Node.Id,
         StructuredIfIr conditional => conditional.Node.Id,
         StructuredSwitchIr branch => branch.Node.Id,
         StructuredTryIr attempt => attempt.Node.Id,

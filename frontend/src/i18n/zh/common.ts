@@ -30,6 +30,10 @@ export const categories: Record<string, string> = {
 };
 
 export const parameterGroups: Record<string, string> = {
+  'Hard Samples': '难例样本',
+  Deviation: '偏差分析',
+  CoordinateSystem: '坐标系',
+  Visualization: '可视化',
   Defect: '缺陷判定',
   Spectrum: '频谱设置',
   'Statistical Model': '统计模型',

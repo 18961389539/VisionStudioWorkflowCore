@@ -83,8 +83,8 @@ describe('production panels', () => {
     render(<InspectionResultPanel snapshot={snapshot} />);
     expect(screen.getByText('当前判定')).toBeTruthy();
     expect(screen.getAllByText('NG').length).toBeGreaterThan(0);
-    expect(screen.getByText('异常')).toBeTruthy();
-    expect(screen.getByText('待复检')).toBeTruthy();
+    expect(screen.getAllByText(/异常/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/待复检/).length).toBeGreaterThan(0);
   });
 
   it('renders measured value, limits, deviation and unit', () => {
@@ -173,9 +173,9 @@ describe('production panels', () => {
         <MeasurementResultPanel trace={trace} selectedNodeId="width-1" onSelectNode={onSelect} />
       </>,
     );
-    fireEvent.click(screen.getByRole('button', { name: '冻结画面' }));
-    expect(screen.getByText('已冻结当前帧')).toBeTruthy();
-    expect(screen.getByRole('button', { name: '恢复实时' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: '冻结画面 (F)' }));
+    expect(screen.getByText(/画面已冻结/)).toBeTruthy();
+    expect(screen.getByRole('button', { name: '恢复实时 (F)' })).toBeTruthy();
     expect(container.querySelector('.production-measurement-row-selected')).toBeTruthy();
     const rect = container.querySelector('svg.production-overlay rect');
     expect(rect?.getAttribute('stroke-width')).toBe('4');
@@ -206,6 +206,7 @@ describe('production panels', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: '批量确认(9)' }));
+    fireEvent.click(document.querySelector('.ant-popconfirm-buttons .ant-btn-primary') as HTMLElement);
     expect(onBatchAck).toHaveBeenCalledWith(manyAlarms.slice(1).map((a) => a.id));
     fireEvent.click(screen.getByRole('button', { name: '查看全部' }));
     expect(screen.getByText('全部活动报警（10）')).toBeTruthy();
@@ -224,6 +225,7 @@ describe('production panels', () => {
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: '复判 OK' }));
+    fireEvent.click(screen.getByRole('button', { name: '确认 OK' }));
     expect(onReview).toHaveBeenCalledWith('run-1', 'OK');
   });
 
@@ -241,7 +243,7 @@ describe('production panels', () => {
     }));
     render(<ProductionPage />);
     await waitFor(() => expect(screen.getByText('Bracket inspection')).toBeTruthy());
-    fireEvent.click(screen.getByRole('button', { name: '历史查询' }));
+    fireEvent.click(screen.getByRole('button', { name: '历史查询 (H)' }));
     expect(screen.getByText('run-1')).toBeTruthy();
     expect(screen.getByText('run-2')).toBeTruthy();
 

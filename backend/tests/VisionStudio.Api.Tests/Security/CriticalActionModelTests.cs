@@ -58,7 +58,7 @@ public sealed class CriticalActionModelTests
     public void CriticalActionCatalog_CoversTheNineCriticalOperations()
     {
         var ids = CriticalActionCatalog.All.Select(definition => definition.Id).ToArray();
-        Assert.Equal(9, ids.Length);
+        Assert.Equal(13, ids.Length);
         Assert.Equal(ids.Length, ids.Distinct(StringComparer.Ordinal).Count());
         foreach (var definition in CriticalActionCatalog.All)
         {

@@ -18,12 +18,12 @@ public sealed class UpgradeCompatibilityTests
 
         var caliper = await client.GetFromJsonAsync<JsonElement>("/api/catalog/contracts/measure.caliper");
         Assert.Equal("measure.caliper", caliper.GetProperty("nodeType").GetString());
-        Assert.Equal(3, caliper.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(4, caliper.GetProperty("schemaVersion").GetInt32());
         Assert.Equal(1, caliper.GetProperty("inputPortVersion").GetInt32());
         Assert.Equal(2, caliper.GetProperty("outputPortVersion").GetInt32());
         Assert.Equal("0.63.0", caliper.GetProperty("minRuntimeVersion").GetString());
         Assert.Equal("opencv", caliper.GetProperty("algorithmBackend").GetString());
-        Assert.Equal("measure.caliper.v2-to-v3", caliper.GetProperty("parameterMigration").GetString());
+        Assert.Equal("measure.caliper.v3-to-v4", caliper.GetProperty("parameterMigration").GetString());
         Assert.True(caliper.GetProperty("platformVariance").GetProperty("hasVariance").GetBoolean());
     }
 
@@ -130,7 +130,7 @@ public sealed class UpgradeCompatibilityTests
         Assert.Equal("image.filter", blurNode.GetProperty("type").GetString());
         Assert.Equal(2, blurNode.GetProperty("schemaVersion").GetInt32());
         var caliperNode = nodes.Single(n => n.GetProperty("id").GetString() == "caliper");
-        Assert.Equal(3, caliperNode.GetProperty("schemaVersion").GetInt32());
+        Assert.Equal(4, caliperNode.GetProperty("schemaVersion").GetInt32());
         Assert.Equal("none", caliperNode.GetProperty("parameters").GetProperty("refine").GetString());
 
         // Blocked workflow remains untouched

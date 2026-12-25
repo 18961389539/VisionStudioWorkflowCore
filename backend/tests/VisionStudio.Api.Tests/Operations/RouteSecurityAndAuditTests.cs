@@ -105,7 +105,7 @@ public sealed class RouteSecurityAndAuditTests
         var delResponse = await admin.DeleteAsync("/api/workflows/nonexistent-wf");
         Assert.Equal(HttpStatusCode.NotFound, delResponse.StatusCode);
 
-        var audit = await admin.GetFromJsonAsync<JsonElement>("/api/security/audit?take=50");
+        var audit = await admin.GetFromJsonAsync<JsonElement>("/api/audit?limit=50");
         var actions = audit.EnumerateArray()
             .Select(item => item.GetProperty("action").GetString())
             .Where(a => !string.IsNullOrWhiteSpace(a))
@@ -150,7 +150,7 @@ public sealed class RouteSecurityAndAuditTests
         Assert.Equal("^[A-Z]{2}[0-9]{6}$", updated.GetProperty("regexPattern").GetString());
         Assert.True(updated.GetProperty("isActive").GetBoolean());
 
-        var audit = await admin.GetFromJsonAsync<JsonElement>("/api/security/audit?take=50");
+        var audit = await admin.GetFromJsonAsync<JsonElement>("/api/audit?limit=50");
         var entries = audit.EnumerateArray().ToArray();
         Assert.Contains(entries, e =>
             e.GetProperty("action").GetString() == "ocr.template.create" &&

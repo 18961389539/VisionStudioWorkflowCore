@@ -6,6 +6,7 @@ using Microsoft.Extensions.Options;
 using VisionStudio.Abstractions;
 using VisionStudio.Api;
 using VisionStudio.Api.Infrastructure;
+using VisionStudio.Api.Media;
 using VisionStudio.Api.Metrology;
 using VisionStudio.Api.Operations;
 using VisionStudio.Api.Provenance;
@@ -119,6 +120,7 @@ public sealed class FrameDropTelemetryTests
     public async Task FrameProcessingLane_BackpressureRejectMemoryAndDisk_RecordStructuredDropEvents()
     {
         var telemetry = new FrameDropTelemetryService();
+        var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
 
         await using var rejectLane = new FrameProcessingLane<string, string>(
             new RealtimeResourcePolicy
@@ -126,25 +128,33 @@ public sealed class FrameDropTelemetryTests
                 MaxQueueLength = 1,
                 MaxParallelism = 1,
                 MemoryBudgetBytes = 50,
-                Backpressure = BackpressureMode.Reject
+                Backpressure = BackpressureMode.Reject,
+                FrameDrop = FrameDropPolicy.None
             },
             async (work, ct) =>
             {
-                await Task.Delay(50, ct);
+                await gate.Task.WaitAsync(ct);
                 return work.Payload;
             },
             freeDiskBytes: () => 5,
             onLifecycleEvent: telemetry.CreateLaneObserver("batch-rej", "st-1", "cam-1", "prod-1", "rec-1"));
 
-        // Disk space gate: MinFreeDiskBytes = 0 by default so let's test memory budget rejection first.
-        var r1 = await rejectLane.SubmitAsync(new AdmittedWork<string> { FrameId = "m1", Payload = "a", ByteSize = 40 });
-        var r2 = await rejectLane.SubmitAsync(new AdmittedWork<string> { FrameId = "m2", Payload = "b", ByteSize = 40 });
-        Assert.Equal(FrameAdmissionDecision.Accepted, r1.Decision);
-        Assert.Equal(FrameAdmissionDecision.RejectedMemory, r2.Decision);
+        try
+        {
+            // Disk space gate: MinFreeDiskBytes = 0 by default so let's test memory budget rejection first.
+            var r1 = await rejectLane.SubmitAsync(new AdmittedWork<string> { FrameId = "m1", Payload = "a", ByteSize = 40 });
+            var r2 = await rejectLane.SubmitAsync(new AdmittedWork<string> { FrameId = "m2", Payload = "b", ByteSize = 40 });
+            Assert.Equal(FrameAdmissionDecision.Accepted, r1.Decision);
+            Assert.Equal(FrameAdmissionDecision.RejectedMemory, r2.Decision);
 
-        var drops = telemetry.QueryDrops(new FrameDropQuery(BatchId: "batch-rej", Reason: "RejectedMemory"));
-        Assert.Single(drops.Events);
-        Assert.Equal(1, drops.TotalRejected);
+            var drops = telemetry.QueryDrops(new FrameDropQuery(BatchId: "batch-rej", Reason: "RejectedMemory"));
+            Assert.Single(drops.Events);
+            Assert.Equal(1, drops.TotalRejected);
+        }
+        finally
+        {
+            gate.TrySetResult();
+        }
     }
 
     [Fact]
@@ -210,14 +220,23 @@ public sealed class FrameDropTelemetryTests
         using var env = new TempWebHostEnvironment();
         var jobs = new JobStore(env);
         var workflow = new WorkflowDefinition("wf-drop", "DropWorkflow",
-            [new WorkflowNodeDefinition("n1", "N1", "noop", null)], []);
+            [new NodeDefinition("n1", "image.acquire", "N1", null, null)], []);
         await jobs.CreateAsync(new CreateJobRequest("prod-drop", "Prod Drop", null, workflow, "initial"), default);
         var db = new SqliteMetadataDatabase(env);
-        var dependencies = new RuntimeDependencyManifestService(
-            new CameraManager(), new DeviceManager(), new RobotManager(),
-            new CalibrationRegistry(env), new ModelPackageService(env), new RuntimeProvenanceService(env));
-        var manifest = await dependencies.BuildAsync(workflow, default);
-        await jobs.PublishAsync("prod-drop", 1, new PublishJobRequest(manifest.ManifestHash), default);
+        var cameras = new CameraManager();
+        cameras.Register(new VirtualCameraDevice());
+        var registry = new VisionNodeRegistry();
+        registry.Register(BuiltInNodeCatalog.Require("image.acquire"), new AcquireImageNode(cameras), "builtin");
+        var plugins = new PluginManager(registry, NullLogger<PluginManager>.Instance);
+        var devices = new DeviceManager();
+        var profiles = new DeviceProfileStore(Path.Combine(env.ContentRootPath, "data", "devices"));
+        var robots = new RobotManager();
+        var calibrations = new CalibrationAssetStore(db, new CalibrationWorkspaceService());
+        var hardware = new HardwareProvenanceService(
+            new HardwareProvenanceStore(Path.Combine(env.ContentRootPath, "data", "provenance")), cameras, devices, robots, new VendorProvenanceProbeRegistry());
+        var dependencies = new RuntimeDependencyManifestService(registry, plugins, cameras, devices, profiles, robots, calibrations, hardware);
+        var manifest = await dependencies.CaptureAsync(workflow, default);
+        await jobs.PublishAsync("prod-drop", 1, "Publish", manifest, default);
 
         var alarms = new AlarmStore(env);
         var telemetry = new FrameDropTelemetryService(
@@ -285,17 +304,24 @@ public sealed class FrameDropTelemetryTests
             telemetry.RecordLifecycle(FrameLifecycleEventKind.Received, "batch-acc", "Station-1", "cam-1", "job-acc", "job-acc:v1");
         await telemetry.RecordDropAsync("DropOldest", "batch-acc", "Station-1", "cam-1", "job-acc", "job-acc:v1", dropCount: 2);
 
+        var config = new ConfigurationBuilder().Build();
+        var db = new SqliteMetadataDatabase(env);
+        var traces = new TraceabilityStore(env);
+        var media = new MediaLibraryService(env, config);
+        var datasets = new DatasetValidationStore(db, traces, media);
+        var jobs = new JobStore(env);
+        var failureAnalysis = new FailureAnalysisCenterService(traces, datasets, jobs, env, config);
         var service = new AcceptanceReportService(
-            new TraceabilityStore(env),
-            new DatasetValidationStore(env),
-            new JobStore(env),
-            new MetrologyStudyStore(env),
+            traces,
+            datasets,
+            jobs,
+            new MetrologyStudyStore(db),
             new CameraManager(),
             new LightControllerManager(),
             new OpticalActuatorRegistry(),
-            new FailureAnalysisCenterService(new TraceabilityStore(env), new RunStore(), new JobStore(env)),
+            failureAnalysis,
             env,
-            new ConfigurationBuilder().Build(),
+            config,
             alarms,
             telemetry);
 
@@ -321,12 +347,12 @@ public sealed class FrameDropTelemetryTests
                 runId ?? Guid.NewGuid().ToString("N"),
                 Success: true, // Intentionally true to verify ProductionRuntime never treats FrameDropped as OK
                 TotalDurationMs: 2,
-                HasErrors: false,
-                ExecutedNodes: 0,
-                FailedNodes: 0,
-                Nodes: [],
-                Snapshots: [],
-                DebugSessionId: null,
+                PreviewAvailable: false,
+                PreviewWidth: 0,
+                PreviewHeight: 0,
+                NodeReports: [],
+                Overlays: [],
+                PreviewJpeg: null,
                 Error: "Simulated frame drop",
                 DebugState: "Error",
                 QualityDisposition: "OK")

@@ -569,7 +569,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
               </Button>
 
               {aiRecommend && (
-                <div data-testid="ai-recommend-result" style={{ background: 'rgba(0,0,0,0.02)', padding: 8, borderRadius: 6 }}>
+                <div data-testid="ai-recommend-result" style={{ background: 'var(--vs-bg-subtle)', padding: 8, borderRadius: 6 }}>
                   <Space orientation="vertical" style={{ width: '100%' }} size={6}>
                     <Typography.Text strong style={{ fontSize: 12 }}>
                       {aiRecommend.summary}
@@ -606,7 +606,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
                           {text('相似历史案例', 'Similar Historical Cases')}:
                         </Typography.Text>
                         {aiRecommend.matchedCases.map((c) => (
-                          <div key={c.caseId} style={{ fontSize: 12, marginTop: 4, paddingLeft: 6, borderLeft: '2px solid #1677ff' }}>
+                          <div key={c.caseId} style={{ fontSize: 12, marginTop: 4, paddingLeft: 6, borderLeft: '2px solid var(--vs-accent)' }}>
                             <div>
                               <Typography.Text strong style={{ fontSize: 12 }}>{c.title}</Typography.Text>{' '}
                               <Tag color="geekblue">{(c.similarityScore * 100).toFixed(0)}%</Tag>
@@ -874,7 +874,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
                     ) : (
                       <Space orientation="vertical" style={{ width: '100%', marginTop: 4 }} size={4}>
                         {aiDiagnosis.bottlenecks.map((b, idx) => (
-                          <div key={`${b.category}-${idx}`} style={{ padding: '4px 8px', borderRadius: 4, background: 'rgba(0,0,0,0.02)' }}>
+                          <div key={`${b.category}-${idx}`} style={{ padding: '4px 8px', borderRadius: 4, background: 'var(--vs-bg-subtle)' }}>
                             <Space size={6}>
                               <Tag color={b.severity.toLowerCase() === 'high' || b.severity.toLowerCase() === 'critical' ? 'red' : b.severity.toLowerCase() === 'medium' ? 'orange' : 'blue'}>
                                 {b.severity}
@@ -882,7 +882,7 @@ export default function OpticalTuningWorkspace({ open = true, onClose, embedded 
                               <Tag>{b.category}</Tag>
                               <Typography.Text strong style={{ fontSize: 12 }}>{b.title}</Typography.Text>
                             </Space>
-                            <div style={{ fontSize: 12, color: 'rgba(0,0,0,0.65)', marginTop: 2 }}>{b.detail}</div>
+                            <div style={{ fontSize: 12, color: 'var(--vs-text-3)', marginTop: 2 }}>{b.detail}</div>
                           </div>
                         ))}
                       </Space>

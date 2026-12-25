@@ -66,7 +66,7 @@ Total nodes: **283**
 | `defect.localTexture` | Local Texture Anomaly | Defect | Experimental | OpenCV | 2 | 27 | 29 |
 | `defect.periodicTexture` | Periodic Texture Defect | Defect | Stable | OpenCV | 3 | 28 | 28 |
 | `defect.referenceCompare` | Reference Defect Compare | Defect | Stable | OpenCV | 11 | 75 | 73 |
-| `defect.scratch` | Linear Scratch Detection | Defect | Experimental | OpenCV | 5 | 38 | 53 |
+| `defect.scratch` | Linear Scratch Detection | Defect | Experimental | OpenCV | 5 | 41 | 53 |
 | `defect.trend` | Defect Trend (SPC) | Defect | Stable | OpenCV | 3 | 44 | 40 |
 | `defect.unevenLight` | Uneven Lighting Defects | Defect | Experimental | OpenCV | 2 | 26 | 29 |
 | `device.readTable` | Read Table Row | Device | Stable | Managed | 3 | 15 | 9 |
@@ -185,7 +185,7 @@ Total nodes: **283**
 | `match.homography` | Homography Registration | Matching | Stable | OpenCV | 5 | 79 | 23 |
 | `match.modelQuality` | Template Quality | Matching | Experimental | OpenCV | 8 | 83 | 17 |
 | `match.pose3d` | PnP Pose | Matching | Stable | OpenCV | 3 | 83 | 30 |
-| `match.shape` | Shape Match | Matching | ProductionRecommended | OpenCV | 3 | 70 | 97 |
+| `match.shape` | Shape Match | Matching | ProductionRecommended | OpenCV | 3 | 81 | 97 |
 | `match.template` | Template Match | Matching | Stable | OpenCV | 6 | 66 | 45 |
 | `measure.arcFit` | Arc Fit | Measurement | Stable | OpenCV | 2 | 75 | 8 |
 | `measure.bestFitAlign` | Best-Fit Alignment | Measurement | Stable | OpenCV | 6 | 97 | 21 |

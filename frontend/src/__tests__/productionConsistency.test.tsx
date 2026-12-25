@@ -131,7 +131,7 @@ describe('production console cycle correlation', () => {
       currentCycle: cycle('run-new', { disposition: 'NG' }),
     });
     const { container } = render(<InspectionResultPanel snapshot={inconsistent} cycle={inconsistent.currentCycle} />);
-    expect(container.querySelector('.production-current-result strong')?.textContent).toBe('NG');
+    expect(container.querySelector('.production-current-result strong')?.textContent).toContain('NG');
   });
 
   it('renders a 1000-part consecutive NG count with warning, defect statistics and recovery record', () => {

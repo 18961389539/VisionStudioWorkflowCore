@@ -44,7 +44,7 @@ public sealed class AssemblyBoundaryTests
         { "VisionStudio.Optimization", ["VisionStudio.AI.Abstractions"], [] },
         { "VisionStudio.Engine",
             ["VisionStudio.Abstractions", "VisionStudio.Hardware.Abstractions", "VisionStudio.Imaging",
-             "VisionStudio.Algorithms.Contracts", "VisionStudio.Algorithms.OpenCv", "VisionStudio.Algorithms.JLVision", "VisionStudio.Scripting"],
+             "VisionStudio.Algorithms.Contracts", "VisionStudio.Algorithms.OpenCv", "VisionStudio.Algorithms.ThreeD", "VisionStudio.Algorithms.JLVision", "VisionStudio.Scripting"],
             ["OpenCvSharp5", "OpenCvSharp5.official.runtime.linux-x64", "OpenCvSharp5.runtime.win", "JLVisionLib", "System.Numerics.Tensors",
              "WorkflowCore", "WorkflowCore.DSL", "NModbus", "S7netplus",
              "Microsoft.Extensions.DependencyInjection.Abstractions", "Microsoft.Extensions.Logging.Abstractions",
@@ -71,7 +71,8 @@ public sealed class AssemblyBoundaryTests
         { "VisionStudio.SqliteSnapshot", [], ["Microsoft.Data.Sqlite"] },
         { "VisionStudio.OfflineTool", ["VisionStudio.Abstractions"], ["Microsoft.Data.Sqlite"] },
         { "VisionStudio.Benchmark.Cli", ["VisionStudio.Engine"], [] },
-        { "VisionStudio.CatalogExporter", ["VisionStudio.Engine"], [] }
+        { "VisionStudio.CatalogExporter", ["VisionStudio.Engine"], [] },
+        { "VisionStudio.RouteExporter", ["VisionStudio.Api"], ["Microsoft.AspNetCore.Mvc.Testing"] }
     };
 
     [Theory]
@@ -215,7 +216,7 @@ public sealed class AssemblyBoundaryTests
         Assert.Contains("VisionStudio.Hardware.Abstractions", references);
         Assert.DoesNotContain("VisionStudio.Algorithms.Onnx", references);
         Assert.DoesNotContain("VisionStudio.Algorithms.Ocr", references);
-        Assert.DoesNotContain("VisionStudio.Algorithms.ThreeD", references);
+        Assert.Contains("VisionStudio.Algorithms.ThreeD", references);
         Assert.DoesNotContain("Microsoft.ML.OnnxRuntime", packages);
         Assert.DoesNotContain("TesseractOCR", packages);
     }

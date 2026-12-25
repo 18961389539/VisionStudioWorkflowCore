@@ -24,12 +24,12 @@ describe('node contract versioning & upgrade compatibility', () => {
     const caliper = items.find((x) => x.type === 'measure.caliper');
     expect(caliper?.contract).toMatchObject({
       nodeType: 'measure.caliper',
-      schemaVersion: 3,
+      schemaVersion: 4,
       inputPortVersion: 1,
       outputPortVersion: 2,
       minRuntimeVersion: '0.63.0',
       algorithmBackend: 'opencv',
-      parameterMigration: 'measure.caliper.v2-to-v3'
+      parameterMigration: 'measure.caliper.v3-to-v4'
     });
     expect(caliper?.contract?.platformVariance?.hasVariance).toBe(true);
   });

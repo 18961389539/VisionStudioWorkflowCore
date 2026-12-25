@@ -236,53 +236,53 @@ public sealed class AiWorkflowRefactorService(
             var blurId = $"blur-{Guid.NewGuid():N}"[..10];
             var blurNode = new NodeDefinition(
                 Id: blurId,
-                Type: "image.gaussianBlur",
+                Type: "image.denoise",
                 Name: "高斯滤波预处理",
                 Position: null,
-                Parameters: new Dictionary<string, JsonElement>
-                {
-                    ["kernelSize"] = JsonSerializer.SerializeToElement(5, JsonOptions),
-                    ["sigma"] = JsonSerializer.SerializeToElement(1.2, JsonOptions)
-                });
+                Parameters: new Dictionary<string, JsonElement>());
             nodes.Add(blurNode);
 
             if (acqNode is not null)
             {
-                var firstOut = edges.FirstOrDefault(e => string.Equals(e.SourceNodeId, acqNode.Id, StringComparison.Ordinal));
-                if (firstOut is not null)
+                var outs = edges.Where(e => string.Equals(e.SourceNodeId, acqNode.Id, StringComparison.Ordinal)).ToList();
+                if (outs.Count > 0)
                 {
-                    edges.Remove(firstOut);
-                    edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], acqNode.Id, firstOut.SourcePort ?? "image", blurId, "image"));
-                    edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], blurId, "image", firstOut.TargetNodeId, firstOut.TargetPort ?? "image"));
+                    foreach (var edge in outs)
+                    {
+                        edges.Remove(edge);
+                        var isControl = string.Equals(edge.Kind, "control", StringComparison.OrdinalIgnoreCase);
+                        var blurInPort = isControl ? "exec" : "image";
+                        var blurOutPort = isControl ? "next" : "image";
+                        edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], acqNode.Id, edge.SourcePort ?? blurOutPort, blurId, blurInPort, edge.Kind));
+                        edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], blurId, blurOutPort, edge.TargetNodeId, edge.TargetPort ?? blurInPort, edge.Kind));
+                    }
                 }
                 else
                 {
-                    edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], acqNode.Id, "image", blurId, "image"));
+                    edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], acqNode.Id, "next", blurId, "exec", "control"));
+                    edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], acqNode.Id, "image", blurId, "image", "data"));
                 }
             }
             ops.Add($"插入高斯滤波节点 '{blurId}' (image.gaussianBlur)");
         }
 
-        // 2. 若指令提及判定/阈值/OK/NG 且缺少判定节点，则在末尾追加 logic.judge
+        // 2. 若指令提及判定/阈值/OK/NG 且缺少判定节点，则在末尾追加 flow.result
         if ((lower.Contains("判定") || lower.Contains("阈值") || lower.Contains("judge") || lower.Contains("ok") || lower.Contains("ng"))
-            && !nodes.Any(n => n.Type.Contains("judge", StringComparison.OrdinalIgnoreCase)))
+            && !nodes.Any(n => n.Type.Equals("flow.result", StringComparison.OrdinalIgnoreCase) || n.Type.Contains("judge", StringComparison.OrdinalIgnoreCase)))
         {
             var tailNode = nodes.LastOrDefault(n => !edges.Any(e => string.Equals(e.SourceNodeId, n.Id, StringComparison.Ordinal))) ?? nodes.LastOrDefault();
             var judgeId = $"judge-{Guid.NewGuid():N}"[..11];
             nodes.Add(new NodeDefinition(
                 Id: judgeId,
-                Type: "logic.judge",
+                Type: "flow.result",
                 Name: "结果判定",
                 Position: null,
-                Parameters: new Dictionary<string, JsonElement>
-                {
-                    ["mode"] = JsonSerializer.SerializeToElement("all", JsonOptions)
-                }));
+                Parameters: new Dictionary<string, JsonElement>()));
             if (tailNode is not null)
             {
-                edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], tailNode.Id, "result", judgeId, "input"));
+                edges.Add(new EdgeDefinition($"edge-{Guid.NewGuid():N}"[..12], tailNode.Id, "next", judgeId, "exec", "control"));
             }
-            ops.Add($"追加判定节点 '{judgeId}' (logic.judge)");
+            ops.Add($"追加判定节点 '{judgeId}' (flow.result)");
         }
 
         // 3. 若指令提及提高对比度/降低漏检，调整相关测量节点的 minContrast

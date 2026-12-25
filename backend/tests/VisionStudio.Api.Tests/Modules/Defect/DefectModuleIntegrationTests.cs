@@ -57,6 +57,7 @@ public sealed class DefectModuleIntegrationTests
         Assert.True(rates.FalsePositiveCount >= 1);
 
         var drift = await client.GetFromJsonAsync<JsonElement>("/api/defect/drift?modelId=defect-test");
-        Assert.Equal("defect-test", drift.GetProperty("modelId").GetString());
+        Assert.True(drift.TryGetProperty("overall", out _));
+        Assert.True(drift.TryGetProperty("summary", out _));
     }
 }

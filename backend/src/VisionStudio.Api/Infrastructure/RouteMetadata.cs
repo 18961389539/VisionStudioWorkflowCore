@@ -134,10 +134,11 @@ public static class RouteInventoryExtractor
                 if (!rawPath.StartsWith('/'))
                     rawPath = "/" + rawPath;
 
-                // Include all API routes and /healthz (exclude SignalR hubs, OpenAPI document, static fallbacks)
+                // Include all API routes and /healthz, /health/* (exclude SignalR hubs, OpenAPI document, static fallbacks)
                 if (!rawPath.StartsWith("/api/", StringComparison.OrdinalIgnoreCase) &&
                     !string.Equals(rawPath, "/api", StringComparison.OrdinalIgnoreCase) &&
-                    !string.Equals(rawPath, "/healthz", StringComparison.OrdinalIgnoreCase))
+                    !string.Equals(rawPath, "/healthz", StringComparison.OrdinalIgnoreCase) &&
+                    !rawPath.StartsWith("/health/", StringComparison.OrdinalIgnoreCase))
                 {
                     continue;
                 }

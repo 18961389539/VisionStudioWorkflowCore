@@ -257,7 +257,7 @@ public sealed class StorageGovernanceAndArchiveTests
         var wf = new WorkflowDefinition("wf-int", "Integrity WF", [], []);
         var previewBytes = new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, 0x01, 0x02, 0xFF, 0xD9 };
         var replayBytes = new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A };
-        var result = new WorkflowRunResult("run-int-1", false, 12.5, true, 64, 64, [], [], previewBytes, "NG")
+        var result = new WorkflowRunResult("run-int-1", true, 12.5, true, 64, 64, [], [], previewBytes, null, QualityDisposition: "NG")
         {
             ReplayInput = new ReplayInputArtifact(replayBytes, "node-1", 64, 64)
         };

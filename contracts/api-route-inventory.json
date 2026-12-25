@@ -1,6 +1,6 @@
 {
   "version": "v0.63",
-  "routeCount": 600,
+  "routeCount": 617,
   "routes": [
     {
       "method": "delete",
@@ -89,6 +89,21 @@
       "requiresApproval": false,
       "auditAction": "camera.sync.delete",
       "auditResource": "camera-sync",
+      "inputModel": null,
+      "outputModel": null
+    },
+    {
+      "method": "delete",
+      "path": "/api/debug/result-lock/{workflowId}",
+      "module": "DebugSession",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "workflow.debug.session.delete",
+      "auditResource": "workflow",
       "inputModel": null,
       "outputModel": null
     },
@@ -320,7 +335,7 @@
     {
       "method": "delete",
       "path": "/api/storage/backups/{backupId}",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -344,6 +359,21 @@
       "requiresApproval": false,
       "auditAction": "template-asset.delete",
       "auditResource": "template-assets",
+      "inputModel": null,
+      "outputModel": null
+    },
+    {
+      "method": "delete",
+      "path": "/api/tuning/history/{workflowId}",
+      "module": "ParameterTuning",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "tuning.preview",
+      "auditResource": "parameter-tuning",
       "inputModel": null,
       "outputModel": null
     },
@@ -1414,6 +1444,21 @@
     },
     {
       "method": "get",
+      "path": "/api/debug/result-lock/{workflowId}",
+      "module": "DebugSession",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "workflow.debug.session.read",
+      "auditResource": "workflow",
+      "inputModel": null,
+      "outputModel": "ResultLockRecord"
+    },
+    {
+      "method": "get",
       "path": "/api/debug/sessions/{sessionId}",
       "module": "DebugSession",
       "authPolicy": "Engineer",
@@ -1426,6 +1471,36 @@
       "auditResource": "workflow",
       "inputModel": null,
       "outputModel": "DebugSessionSnapshotResponse"
+    },
+    {
+      "method": "get",
+      "path": "/api/defect/drift",
+      "module": "DefectGovernance",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": "ModelDriftReport"
+    },
+    {
+      "method": "get",
+      "path": "/api/defect/metrics/error-rates",
+      "module": "DefectGovernance",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": "DefectErrorRateSummary"
     },
     {
       "method": "get",
@@ -2660,7 +2735,7 @@
     {
       "method": "get",
       "path": "/api/model-packages/versions",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -2689,8 +2764,23 @@
     },
     {
       "method": "get",
+      "path": "/api/model-packages/{id}/comparisons",
+      "module": "ModelPackage",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": "IReadOnlyList<DefectModelComparisonReportEntity>"
+    },
+    {
+      "method": "get",
       "path": "/api/model-packages/{id}/verify-sha256",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -2810,7 +2900,7 @@
     {
       "method": "get",
       "path": "/api/onnx/shadow-comparisons",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3019,6 +3109,21 @@
     },
     {
       "method": "get",
+      "path": "/api/production/batches/{batchId}/frame-stats",
+      "module": "Production",
+      "authPolicy": "StationRead",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "production.frame-stats.read",
+      "auditResource": "production",
+      "inputModel": null,
+      "outputModel": "BatchFrameLifecycleStats"
+    },
+    {
+      "method": "get",
       "path": "/api/production/config",
       "module": "Production",
       "authPolicy": "Authenticated",
@@ -3046,6 +3151,21 @@
       "auditResource": "production",
       "inputModel": null,
       "outputModel": null
+    },
+    {
+      "method": "get",
+      "path": "/api/production/frame-drops",
+      "module": "Production",
+      "authPolicy": "StationRead",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "production.frame-drops.read",
+      "auditResource": "production",
+      "inputModel": null,
+      "outputModel": "FrameDropQueryResult"
     },
     {
       "method": "get",
@@ -3590,7 +3710,7 @@
     {
       "method": "get",
       "path": "/api/spc/datasets",
-      "module": "Spc",
+      "module": "Metrology",
       "authPolicy": "ResultsRead",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3605,7 +3725,7 @@
     {
       "method": "get",
       "path": "/api/spc/series",
-      "module": "Spc",
+      "module": "Metrology",
       "authPolicy": "ResultsRead",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3650,7 +3770,7 @@
     {
       "method": "get",
       "path": "/api/storage/backups",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3665,7 +3785,7 @@
     {
       "method": "get",
       "path": "/api/storage/capacity",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Authenticated",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3680,7 +3800,7 @@
     {
       "method": "get",
       "path": "/api/storage/deletion-audits",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3695,7 +3815,7 @@
     {
       "method": "get",
       "path": "/api/storage/retention/policies",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3710,7 +3830,7 @@
     {
       "method": "get",
       "path": "/api/storage/schema",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -3725,7 +3845,7 @@
     {
       "method": "get",
       "path": "/api/storage/status",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Authenticated",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -4174,6 +4294,21 @@
     },
     {
       "method": "get",
+      "path": "/api/tuning/history/{workflowId}",
+      "module": "ParameterTuning",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "tuning.preview",
+      "auditResource": "parameter-tuning",
+      "inputModel": null,
+      "outputModel": "IReadOnlyList<ParameterHistoryEntry>"
+    },
+    {
+      "method": "get",
       "path": "/api/upgrade/reports",
       "module": "UpgradeCompatibility",
       "authPolicy": "Administrator",
@@ -4336,6 +4471,51 @@
       "auditResource": null,
       "inputModel": null,
       "outputModel": "IReadOnlyList<WorkflowVersionSummary>"
+    },
+    {
+      "method": "get",
+      "path": "/health/live",
+      "module": "System",
+      "authPolicy": "Anonymous",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": null
+    },
+    {
+      "method": "get",
+      "path": "/health/production-ready",
+      "module": "System",
+      "authPolicy": "Anonymous",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": null
+    },
+    {
+      "method": "get",
+      "path": "/health/ready",
+      "module": "System",
+      "authPolicy": "Anonymous",
+      "runtimeOnlyAllowed": true,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": false,
+      "requiresApproval": false,
+      "auditAction": null,
+      "auditResource": null,
+      "inputModel": null,
+      "outputModel": null
     },
     {
       "method": "get",
@@ -6146,10 +6326,10 @@
       "idempotent": false,
       "offlineAllowed": true,
       "requiresAudit": true,
-      "requiresApproval": false,
+      "requiresApproval": true,
       "auditAction": "defect.threshold.activate",
       "auditResource": "defect-threshold",
-      "inputModel": null,
+      "inputModel": "ActivateDefectThresholdRequest",
       "outputModel": "DefectThresholdVersionEntity"
     },
     {
@@ -6935,7 +7115,7 @@
     {
       "method": "post",
       "path": "/api/model-packages/versions",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": false,
       "idempotent": false,
@@ -6949,8 +7129,38 @@
     },
     {
       "method": "post",
+      "path": "/api/model-packages/{id}/compare",
+      "module": "ModelPackage",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": false,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "model-package.compare",
+      "auditResource": "model-package",
+      "inputModel": "CompareOnnxModelRequest",
+      "outputModel": "DefectModelComparisonReportEntity"
+    },
+    {
+      "method": "post",
+      "path": "/api/model-packages/{id}/promote",
+      "module": "ModelPackage",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": false,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": true,
+      "auditAction": "model-package.promote",
+      "auditResource": "model-package",
+      "inputModel": null,
+      "outputModel": "OnnxModelVersionEntity"
+    },
+    {
+      "method": "post",
       "path": "/api/model-packages/{id}/rollback",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": false,
       "idempotent": false,
@@ -7085,7 +7295,7 @@
     {
       "method": "post",
       "path": "/api/onnx/shadow-comparisons",
-      "module": "ModelGovernance",
+      "module": "ModelPackage",
       "authPolicy": "Engineer",
       "runtimeOnlyAllowed": false,
       "idempotent": false,
@@ -8225,7 +8435,7 @@
     {
       "method": "post",
       "path": "/api/storage/backups",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": false,
@@ -8240,7 +8450,7 @@
     {
       "method": "post",
       "path": "/api/storage/backups/{backupId}/drill",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": false,
       "idempotent": true,
@@ -8255,7 +8465,7 @@
     {
       "method": "post",
       "path": "/api/storage/cleanup",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -8270,7 +8480,7 @@
     {
       "method": "post",
       "path": "/api/storage/maintenance/recover",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": false,
@@ -8285,7 +8495,7 @@
     {
       "method": "post",
       "path": "/api/storage/restore",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": true,
       "idempotent": true,
@@ -8300,7 +8510,7 @@
     {
       "method": "post",
       "path": "/api/storage/tiering/run",
-      "module": "Trace",
+      "module": "Storage",
       "authPolicy": "Administrator",
       "runtimeOnlyAllowed": false,
       "idempotent": true,
@@ -8539,6 +8749,21 @@
     },
     {
       "method": "post",
+      "path": "/api/tuning/history/{workflowId}",
+      "module": "ParameterTuning",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": false,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "tuning.preview",
+      "auditResource": "parameter-tuning",
+      "inputModel": "AppendParameterHistoryRequest",
+      "outputModel": "ParameterHistoryEntry"
+    },
+    {
+      "method": "post",
       "path": "/api/tuning/preview",
       "module": "ParameterTuning",
       "authPolicy": "Engineer",
@@ -8764,6 +8989,21 @@
     },
     {
       "method": "put",
+      "path": "/api/debug/result-lock/{workflowId}",
+      "module": "DebugSession",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "workflow.debug.session.create",
+      "auditResource": "workflow",
+      "inputModel": "SetResultLockRequest",
+      "outputModel": "ResultLockRecord"
+    },
+    {
+      "method": "put",
       "path": "/api/devices/{id}/settings",
       "module": "Device",
       "authPolicy": "Engineer",
@@ -8881,6 +9121,21 @@
       "auditResource": "device",
       "inputModel": "LightChannelsUpdateRequest",
       "outputModel": "LightControllerDescriptor"
+    },
+    {
+      "method": "put",
+      "path": "/api/ocr/templates/{id}/rules",
+      "module": "OcrTemplate",
+      "authPolicy": "Engineer",
+      "runtimeOnlyAllowed": false,
+      "idempotent": true,
+      "offlineAllowed": true,
+      "requiresAudit": true,
+      "requiresApproval": false,
+      "auditAction": "ocr.template.update_rules",
+      "auditResource": "ocr-template",
+      "inputModel": "UpdateOcrTemplateRulesRequest",
+      "outputModel": "OcrTemplateVersionEntity"
     },
     {
       "method": "put",

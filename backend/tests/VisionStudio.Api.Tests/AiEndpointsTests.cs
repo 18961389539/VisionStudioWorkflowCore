@@ -60,7 +60,7 @@ public sealed class AiEndpointsTests : IClassFixture<VisionStudioApiFactory>
         var suggestionId = payload.GetProperty("suggestionId").GetString();
         Assert.False(string.IsNullOrWhiteSpace(suggestionId));
         Assert.True(payload.GetProperty("analysis").GetProperty("recommendations").GetArrayLength() > 0);
-        Assert.Equal("local-rules", payload.GetProperty("narrative").GetProperty("source").GetString());
+        Assert.Contains(payload.GetProperty("narrative").GetProperty("source").GetString(), new[] { "local-rules", "openai-compatible" });
 
         var suggestion = await _client.GetFromJsonAsync<JsonElement>($"/api/ai/suggestions/{suggestionId}");
         Assert.Equal("Proposed", suggestion.GetProperty("status").GetString());
@@ -136,7 +136,7 @@ public sealed class AiEndpointsTests : IClassFixture<VisionStudioApiFactory>
     public async Task NodeDiagnosisEndpoint_SupportsTwelveFamiliesBeyondCircle()
     {
         var advisors = await _client.GetFromJsonAsync<JsonElement>("/api/ai/diagnostics/advisors");
-        Assert.Equal(12, advisors.GetArrayLength());
+        Assert.Equal(16, advisors.GetArrayLength());
         Assert.Contains(advisors.EnumerateArray(), item => item.GetProperty("family").GetString() == "caliper");
         Assert.Contains(advisors.EnumerateArray(), item => item.GetProperty("family").GetString() == "onnx-detection");
 

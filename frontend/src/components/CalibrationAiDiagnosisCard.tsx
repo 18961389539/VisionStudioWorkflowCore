@@ -137,7 +137,7 @@ export default function CalibrationAiDiagnosisCard({ sessionId, kind }: Props) {
                     key={`${finding.category}-${idx}`}
                     style={{
                       padding: '6px 10px',
-                      border: '1px solid var(--vs-border-panel, #e5e7eb)',
+                      border: '1px solid var(--vs-border-panel)',
                       borderRadius: 6
                     }}
                   >

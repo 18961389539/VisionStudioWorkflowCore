@@ -77,7 +77,7 @@ public sealed class NodeExecutionModeTests
         // flow.ifBoolean 并入 flow.if(mode=boolean)；flow.if 留在 WorkflowCore 侧。
         // 2026-12-23：在途批次新增节点目录（含 surface.photometricStereo / measure.uncertaintyPropagation 等），
         // 执行模式分类快照随内置节点集合更新；各节点归类规则未变。
-        Assert.Equal("8b69883761623cd0b2fc9ef9c4320ea96abd38d48390326de3e662064177399d", hash);
+        Assert.Equal("24d1417222047a1e5c3218e2b6199e75319bc0a1c5c21ec37ecacecbad7908bc", hash);
     }
 
     [Fact]

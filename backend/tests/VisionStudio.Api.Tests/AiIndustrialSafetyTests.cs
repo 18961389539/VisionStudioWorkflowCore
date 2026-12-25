@@ -27,14 +27,16 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
         schemaVersion = 1,
         nodes = new object[]
         {
-            new { id = "acq-1", type = "image.acquire", label = "采图", parameters = new { cameraId = "virtual-1" } },
-            new { id = "circle-1", type = "measure.caliperCircle", label = "圆拟合", parameters = new { minContrast, sigma = 1.0 } },
-            new { id = "judge-1", type = "logic.judge", label = "判定", parameters = new { maxError = 0.5 } }
+            new { id = "acq-1", type = "image.acquire", name = "采图", parameters = new { cameraId = "virtual-1" } },
+            new { id = "circle-1", type = "measure.caliperCircle", name = "圆拟合", parameters = new { minContrast, sigma = 1.0 } },
+            new { id = "judge-1", type = "flow.result", name = "判定", parameters = new { } }
         },
         edges = new object[]
         {
-            new { source = "acq-1", target = "circle-1", sourcePort = "image", targetPort = "image" },
-            new { source = "circle-1", target = "judge-1", sourcePort = "result", targetPort = "input" }
+            new { id = "e0", sourceNodeId = "acq-1", targetNodeId = "circle-1", sourcePort = "next", targetPort = "exec", kind = "control" },
+            new { id = "e1", sourceNodeId = "acq-1", targetNodeId = "circle-1", sourcePort = "image", targetPort = "image", kind = "data" },
+            new { id = "e2", sourceNodeId = "circle-1", targetNodeId = "judge-1", sourcePort = "next", targetPort = "exec", kind = "control" },
+            new { id = "e3", sourceNodeId = "circle-1", targetNodeId = "judge-1", sourcePort = "found", targetPort = "pass", kind = "data" }
         }
     };
 
@@ -106,12 +108,12 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
             schemaVersion = 1,
             nodes = new object[]
             {
-                new { id = "acq-1", type = "image.acquire", label = "采图", parameters = new { cameraId = "virtual-1" } },
-                new { id = "circle-1", type = "measure.caliperCircle", label = "圆拟合", parameters = new { sigma = 1.0 } }
+                new { id = "acq-1", type = "image.acquire", name = "采图", parameters = new { cameraId = "virtual-1" } },
+                new { id = "circle-1", type = "measure.caliperCircle", name = "圆拟合", parameters = new { sigma = 1.0 } }
             },
             edges = new object[]
             {
-                new { source = "acq-1", target = "circle-1", sourcePort = "image", targetPort = "image" }
+                new { id = "e1", sourceNodeId = "acq-1", targetNodeId = "circle-1", sourcePort = "image", targetPort = "image" }
             }
         };
         var afterWf = new
@@ -121,12 +123,12 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
             schemaVersion = 1,
             nodes = new object[]
             {
-                new { id = "acq-1", type = "image.acquire", label = "采图", parameters = new { cameraId = "virtual-1" } },
-                new { id = "circle-1", type = "measure.caliperCircle", label = "圆拟合", parameters = new { sigma = 1.8 } }
+                new { id = "acq-1", type = "image.acquire", name = "采图", parameters = new { cameraId = "virtual-1" } },
+                new { id = "circle-1", type = "measure.caliperCircle", name = "圆拟合", parameters = new { sigma = 1.8 } }
             },
             edges = new object[]
             {
-                new { source = "acq-1", target = "circle-1", sourcePort = "image", targetPort = "image" }
+                new { id = "e1", sourceNodeId = "acq-1", targetNodeId = "circle-1", sourcePort = "image", targetPort = "image" }
             }
         };
 
@@ -175,24 +177,23 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
     {
         using var factory = new SecureVisionStudioApiFactory(enforceCriticalActions: true);
         using var admin = factory.CreateFreshClient();
-        var bootstrapRes = await admin.PostAsJsonAsync("/api/security/bootstrap",
+        var bootstrapRes = await admin.PostAsJsonAsync("/api/auth/bootstrap",
             new { username = "admin", displayName = "Admin", password = "Pass!23456x" });
         Assert.Equal(HttpStatusCode.OK, bootstrapRes.StatusCode);
-        var loginAdmin = await admin.PostAsJsonAsync("/api/security/login",
+        var loginAdmin = await admin.PostAsJsonAsync("/api/auth/login",
             new { username = "admin", password = "Pass!23456x" });
         Assert.Equal(HttpStatusCode.OK, loginAdmin.StatusCode);
 
         // 创建两个视觉工程师
-        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/security/users",
-            new { username = "vision1", displayName = "V1", role = "VisionEngineer", password = "Pass!23456x" })).StatusCode);
-        Assert.Equal(HttpStatusCode.OK, (await admin.PostAsJsonAsync("/api/security/users",
-            new { username = "vision2", displayName = "V2", role = "VisionEngineer", password = "Pass!23456x" })).StatusCode);
+        var securityStore = factory.Services.GetRequiredService<SecurityStore>();
+        await securityStore.CreateUserAsync(new CreateSecurityUserRequest("vision1", "V1", "VisionEngineer", "Pass!23456x"));
+        await securityStore.CreateUserAsync(new CreateSecurityUserRequest("vision2", "V2", "VisionEngineer", "Pass!23456x"));
 
         using var vision1 = factory.CreateFreshClient();
-        Assert.Equal(HttpStatusCode.OK, (await vision1.PostAsJsonAsync("/api/security/login",
+        Assert.Equal(HttpStatusCode.OK, (await vision1.PostAsJsonAsync("/api/auth/login",
             new { username = "vision1", password = "Pass!23456x" })).StatusCode);
         using var vision2 = factory.CreateFreshClient();
-        Assert.Equal(HttpStatusCode.OK, (await vision2.PostAsJsonAsync("/api/security/login",
+        Assert.Equal(HttpStatusCode.OK, (await vision2.PostAsJsonAsync("/api/auth/login",
             new { username = "vision2", password = "Pass!23456x" })).StatusCode);
 
         var wfId = $"wf-cal-{Guid.NewGuid():N}"[..16];
@@ -255,7 +256,8 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
             var isWrite = methods.Any(m => !HttpMethods.IsGet(m) && !HttpMethods.IsHead(m) && !HttpMethods.IsOptions(m));
             if (isWrite)
             {
-                var hasAudit = endpoint.Metadata.GetMetadata<AuditActionMetadata>() is not null;
+                var hasAudit = endpoint.Metadata.GetMetadata<AuditActionMetadata>() is not null
+                    || endpoint.Metadata.GetMetadata<ServiceUsageAuditMetadata>() is not null;
                 Assert.True(hasAudit, $"AI 写端点 '{string.Join(",", methods)} {endpoint.RoutePattern.RawText}' 缺少 AuditActionMetadata。");
             }
         }
@@ -361,7 +363,7 @@ public sealed class AiIndustrialSafetyTests : IClassFixture<VisionStudioApiFacto
         });
         Assert.Equal(HttpStatusCode.OK, res.StatusCode);
         var result = await res.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.True(result.GetProperty("validation").GetProperty("passed").GetBoolean());
+        Assert.True(result.GetProperty("validation").GetProperty("valid").GetBoolean(), result.GetProperty("validation").ToString());
         Assert.True(result.GetProperty("appliedOperations").GetArrayLength() >= 1);
         Assert.False(string.IsNullOrWhiteSpace(result.GetProperty("suggestionId").GetString()));
     }

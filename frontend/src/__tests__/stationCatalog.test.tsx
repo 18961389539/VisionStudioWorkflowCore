@@ -18,7 +18,11 @@ vi.mock('../services/security', () => ({
   SecurityAccountBadge: () => <span data-testid="security-badge">badge</span>,
 }));
 
-vi.mock('../hooks/useMonitorStream', () => ({ useMonitorSnapshot: () => undefined }));
+vi.mock('../hooks/useMonitorStream', () => ({
+  useMonitorSnapshot: () => undefined,
+  useMonitorConnectionState: () => ({ state: 'connected', retryAttempt: 0 }),
+  reconnectMonitorStream: () => undefined,
+}));
 
 function okResponse(data: unknown): Response {
   return {

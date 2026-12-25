@@ -72,7 +72,7 @@ public sealed class ModelPackageModuleIntegrationTests
         var gcPreview = await appService.PreviewShapeModelGcAsync(CancellationToken.None);
         Assert.NotNull(gcPreview);
 
-        using var client = baseFactory.CreateClient();
+        using var client = factory.CreateClient();
         var packagesResp = await client.GetAsync("/api/model-packages");
         Assert.Equal(HttpStatusCode.OK, packagesResp.StatusCode);
 

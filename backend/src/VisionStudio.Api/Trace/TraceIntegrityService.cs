@@ -166,7 +166,7 @@ public sealed class TraceIntegrityService(
 
     internal static async Task RecomputeAndPersistRecordHashAsync(VisionStudioDbContext db, string runId, CancellationToken ct)
     {
-        var entity = await db.RunTraces.FirstOrDefaultAsync(x => x.RunId == runId, ct);
+        var entity = await db.RunTraces.AsTracking().FirstOrDefaultAsync(x => x.RunId == runId, ct);
         if (entity is null) return;
         entity.RecordSha256 = TraceRecordHashHelper.ComputeRecordSha256(entity);
         await db.SaveChangesAsync(ct);

@@ -1152,7 +1152,7 @@ export const NODE_METADATA_LIST: readonly NodeMetadataSummary[] = [
     "testDataset": null,
     "localizationKey": "nodes.defect.scratch",
     "inputCount": 5,
-    "outputCount": 38,
+    "outputCount": 41,
     "parameterCount": 53
   },
   {
@@ -3294,7 +3294,7 @@ export const NODE_METADATA_LIST: readonly NodeMetadataSummary[] = [
     "testDataset": "fitting/v1",
     "localizationKey": "nodes.match.shape",
     "inputCount": 3,
-    "outputCount": 70,
+    "outputCount": 81,
     "parameterCount": 97
   },
   {

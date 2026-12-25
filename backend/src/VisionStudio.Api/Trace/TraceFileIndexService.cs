@@ -40,6 +40,7 @@ public sealed class TraceFileIndexService(IVisionStudioDbFactory dbFactory)
         var normalizedPath = relativePath.Replace('\\', '/');
         await using var db = await dbFactory.CreateDbContextAsync(ct);
         var existing = await db.TraceFiles
+            .AsTracking()
             .FirstOrDefaultAsync(x => x.RunId == runId && x.RelativePath == normalizedPath, ct);
 
         if (existing is null)
@@ -98,7 +99,7 @@ public sealed class TraceFileIndexService(IVisionStudioDbFactory dbFactory)
     public async Task MarkArchivedAsync(string runId, DateTimeOffset archivedAt, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var rows = await db.TraceFiles.Where(x => x.RunId == runId && x.DeletedAt == null).ToListAsync(ct);
+        var rows = await db.TraceFiles.AsTracking().Where(x => x.RunId == runId && x.DeletedAt == null).ToListAsync(ct);
         foreach (var row in rows)
         {
             row.RetentionTier = "Archive";
@@ -110,7 +111,7 @@ public sealed class TraceFileIndexService(IVisionStudioDbFactory dbFactory)
     public async Task MarkDeletedAsync(string runId, DateTimeOffset deletedAt, CancellationToken ct = default)
     {
         await using var db = await dbFactory.CreateDbContextAsync(ct);
-        var rows = await db.TraceFiles.Where(x => x.RunId == runId && x.DeletedAt == null).ToListAsync(ct);
+        var rows = await db.TraceFiles.AsTracking().Where(x => x.RunId == runId && x.DeletedAt == null).ToListAsync(ct);
         foreach (var row in rows)
         {
             row.DeletedAt = deletedAt;

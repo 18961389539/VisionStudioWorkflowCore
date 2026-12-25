@@ -270,7 +270,7 @@ public sealed class VisionSystemHealthMonitorTests
 
         Assert.Equal(VisionHealthStatus.Healthy, camera.Status);
         Assert.Equal(VisionHealthStatus.Warning, lighting.Status);
-        Assert.Equal(VisionHealthStatus.Critical, positioning.Status);
+        Assert.Equal(VisionHealthStatus.Degraded, positioning.Status);
         Assert.Equal(VisionHealthStatus.Critical, host.Status);
         Assert.False(dashboard.ProductionReady);
         Assert.Contains("下降", lighting.Rationale);

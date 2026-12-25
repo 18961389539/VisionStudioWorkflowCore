@@ -143,6 +143,7 @@ public sealed class SampleWorkflowCompilationTests
         var controlExecutors = new IVisionNodeExecutor[]
         {
             new IfConditionNode(),
+            new SwitchNode(),
             new ParallelMarkerNode(),
             new JoinNode(),
             new ResultDispositionNode(),

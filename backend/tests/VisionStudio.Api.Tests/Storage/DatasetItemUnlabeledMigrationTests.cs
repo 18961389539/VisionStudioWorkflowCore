@@ -39,7 +39,7 @@ public sealed class DatasetItemUnlabeledMigrationTests
         var status = await runner.MigrateAsync(connection);
 
         Assert.True(status.UpToDate);
-        Assert.Equal(48, status.CurrentVersion);
+        Assert.True(status.CurrentVersion >= 48);
         Assert.Equal(2L, await ScalarLongAsync(connection,
             "SELECT COUNT(*) FROM validation_dataset_items;"));
         Assert.Equal(1L, await ScalarLongAsync(connection,

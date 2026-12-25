@@ -206,7 +206,7 @@ internal static class InspectionCatalog
              P("continuity", VisionDataType.Double), P("localContrastScore", VisionDataType.Double), P("maxContrastScore", VisionDataType.Double),
              new("scratchScore", VisionDataType.Double, Required: false), new("branchCount", VisionDataType.Integer, Required: false),
              P("skeletonImage", VisionDataType.Image), P("scratchCount", VisionDataType.Integer), P("crackCount", VisionDataType.Integer), P("edgeNoiseCount", VisionDataType.Integer),
-             P("evidence", VisionDataType.String), P("responseImage", VisionDataType.Image), P("overlay", VisionDataType.Image), P("image", VisionDataType.Image), P("next", VisionDataType.Control)],
+             P("evidence", VisionDataType.String), P("binaryImage", VisionDataType.Image), P("bridgedBinaryImage", VisionDataType.Image), P("componentImage", VisionDataType.Image), P("responseImage", VisionDataType.Image), P("overlay", VisionDataType.Image), P("image", VisionDataType.Image), P("next", VisionDataType.Control)],
             [
                 new("sigma", "Sigma (legacy)", "number", 1.5, 0.5, 10, 0.1, Group: "Detection", Description: "Legacy single-scale line width hint; kept for old recipes."),
                 new("low", "Weak Threshold", "number", 3, 0.1, 255, 0.1, Group: "Detection", Description: "Weak line response threshold for hysteresis connection."),

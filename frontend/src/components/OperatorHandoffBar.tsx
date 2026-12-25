@@ -312,7 +312,7 @@ export default function OperatorHandoffBar({ stationId, kiosk = false, onCalled 
       </div>
       {aiSummaryError && <Alert type="error" showIcon style={{ marginBottom: 8 }} title={aiSummaryError} />}
       {aiSummary && (
-        <div style={{ marginBottom: 10, padding: 10, borderRadius: 6, border: '1px solid var(--ant-color-border, #d9d9d9)', background: 'var(--ant-color-fill-quaternary, #fafafa)' }}>
+        <div style={{ marginBottom: 10, padding: 10, borderRadius: 6, border: '1px solid var(--vs-border-panel)', background: 'var(--vs-bg-subtle)' }}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' }}>
             <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
               <Tag color="blue">{text(`良率 ${aiSummary.yieldPercent}%`, `Yield ${aiSummary.yieldPercent}%`)}</Tag>

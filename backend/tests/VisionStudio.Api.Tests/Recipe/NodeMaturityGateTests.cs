@@ -166,9 +166,16 @@ public sealed class NodeMaturityGateTests
     {
         // 校验要求必填图像输入必须接线：source → 第一个带 image 输入的节点。
         var hasDetect = nodes.Any(n => string.Equals(n.GetType().GetProperty("id")?.GetValue(n)?.ToString(), "detect", StringComparison.Ordinal));
+        var secondId = nodes.Length > 1 ? nodes[1].GetType().GetProperty("id")?.GetValue(nodes[1])?.ToString() : null;
         var edges = hasDetect
-            ? new object[] { new { id = "e1", sourceNodeId = "source", sourcePort = "image", targetNodeId = "detect", targetPort = "image" } }
-            : Array.Empty<object>();
+            ? new object[]
+            {
+                new { id = "e0", sourceNodeId = "source", sourcePort = "next", targetNodeId = "detect", targetPort = "exec", kind = "control" },
+                new { id = "e1", sourceNodeId = "source", sourcePort = "image", targetNodeId = "detect", targetPort = "image", kind = "data" }
+            }
+            : secondId is not null
+                ? new object[] { new { id = "e0", sourceNodeId = "source", sourcePort = "diagnostics", targetNodeId = secondId, targetPort = "eventId", kind = "data" } }
+                : Array.Empty<object>();
         var workflow = new { id = "inspection", name = "Inspection", nodes, edges };
         var create = await client.PostAsJsonAsync("/api/recipes", new { name = "Maturity gate", workflow });
         Assert.True(create.IsSuccessStatusCode, await create.Content.ReadAsStringAsync());

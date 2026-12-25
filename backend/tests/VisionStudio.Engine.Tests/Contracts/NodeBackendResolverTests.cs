@@ -92,7 +92,7 @@ public sealed class NodeBackendResolverTests
         sw.Stop();
 
         Assert.True(Convert.ToBoolean(caliperResult.Summary["found"]));
-        var edgeX = Convert.ToDouble(caliperResult.Outputs["x"].Value);
+        var edgeX = Convert.ToDouble(caliperResult.Summary["x"]);
         var tolerance = BuiltInNodeCatalog.Require("measure.caliper").Contract!.PlatformVariance!.MaxToleranceDelta ?? 1e-4;
         Assert.InRange(Math.Abs(edgeX - 31.5), 0, 1.0 + tolerance);
         Assert.Equal("px", Convert.ToString(caliperResult.Summary["unit"]) ?? "px");

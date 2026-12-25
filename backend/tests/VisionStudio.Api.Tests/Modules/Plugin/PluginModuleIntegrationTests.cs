@@ -52,7 +52,7 @@ public sealed class PluginModuleIntegrationTests
         Assert.NotNull(appService.ListPluginWorkers());
         Assert.NotNull(appService.GetScriptWorkerStatus());
 
-        using var client = baseFactory.CreateClient();
+        using var client = factory.CreateClient();
         var pluginsResp = await client.GetAsync("/api/plugins");
         Assert.Equal(HttpStatusCode.OK, pluginsResp.StatusCode);
 

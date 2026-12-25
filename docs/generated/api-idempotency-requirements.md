@@ -1,8 +1,8 @@
 # API Idempotency Requirements (Generated)
 
-- Total idempotent routes: **344**
+- Total idempotent routes: **358**
 - Explicit `Idempotency-Key` (`POST`/`PATCH`): **34**
-- Implicitly idempotent (`GET`/`PUT`/`DELETE`): **310**
+- Implicitly idempotent (`GET`/`PUT`/`DELETE`): **324**
 
 ## Explicit Idempotency-Key Routes
 
@@ -33,10 +33,10 @@
 | `POST` | `/api/production/start` | Production | `StationControl` | Yes |
 | `POST` | `/api/production/stations/control` | ProductionWorkstation | `Operator` | Yes |
 | `POST` | `/api/production/stop` | Production | `StationControl` | Yes |
-| `POST` | `/api/storage/backups/{backupId}/drill` | Trace | `Administrator` | Yes |
-| `POST` | `/api/storage/cleanup` | Trace | `Administrator` | Yes |
-| `POST` | `/api/storage/restore` | Trace | `Administrator` | Yes |
-| `POST` | `/api/storage/tiering/run` | Trace | `Administrator` | Yes |
+| `POST` | `/api/storage/backups/{backupId}/drill` | Storage | `Administrator` | Yes |
+| `POST` | `/api/storage/cleanup` | Storage | `Administrator` | Yes |
+| `POST` | `/api/storage/restore` | Storage | `Administrator` | Yes |
+| `POST` | `/api/storage/tiering/run` | Storage | `Administrator` | Yes |
 | `POST` | `/api/traces/archive` | Trace | `Administrator` | Yes |
 | `POST` | `/api/traces/index/rebuild` | Trace | `Administrator` | Yes |
 | `POST` | `/api/workflows/legacy-nodes/migrate` | WorkflowStore | `Administrator` | Yes |
@@ -125,8 +125,13 @@
 | `GET` | `/api/catalog/meta` | System | `Authenticated` |
 | `GET` | `/api/critical-actions/approvals` | CriticalAction | `Authenticated` |
 | `GET` | `/api/critical-actions/approvals/{id}` | CriticalAction | `Authenticated` |
+| `DELETE` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` |
+| `GET` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` |
+| `PUT` | `/api/debug/result-lock/{workflowId}` | DebugSession | `Engineer` |
 | `DELETE` | `/api/debug/sessions/{sessionId}` | DebugSession | `Engineer` |
 | `GET` | `/api/debug/sessions/{sessionId}` | DebugSession | `Engineer` |
+| `GET` | `/api/defect/drift` | DefectGovernance | `Engineer` |
+| `GET` | `/api/defect/metrics/error-rates` | DefectGovernance | `Engineer` |
 | `GET` | `/api/defect/reviews` | DefectGovernance | `Engineer` |
 | `GET` | `/api/defect/thresholds` | DefectGovernance | `Engineer` |
 | `GET` | `/api/defect/thresholds/audits` | DefectGovernance | `Engineer` |
@@ -223,10 +228,11 @@
 | `GET` | `/api/model-assets/{id}/versions/{version:int}/blob` | ModelAsset | `Authenticated` |
 | `GET` | `/api/model-assets/{id}/versions/{version:int}/export` | ModelAsset | `Authenticated` |
 | `GET` | `/api/model-packages` | ModelPackage | `Engineer` |
-| `GET` | `/api/model-packages/versions` | ModelGovernance | `Engineer` |
+| `GET` | `/api/model-packages/versions` | ModelPackage | `Engineer` |
 | `DELETE` | `/api/model-packages/{id}` | ModelPackage | `Engineer` |
 | `GET` | `/api/model-packages/{id}` | ModelPackage | `Engineer` |
-| `GET` | `/api/model-packages/{id}/verify-sha256` | ModelGovernance | `Engineer` |
+| `GET` | `/api/model-packages/{id}/comparisons` | ModelPackage | `Engineer` |
+| `GET` | `/api/model-packages/{id}/verify-sha256` | ModelPackage | `Engineer` |
 | `GET` | `/api/modules` | WorkflowModule | `Engineer` |
 | `GET` | `/api/modules/{id}` | WorkflowModule | `Engineer` |
 | `GET` | `/api/modules/{id}/versions/{version:int}` | WorkflowModule | `Engineer` |
@@ -235,7 +241,8 @@
 | `GET` | `/api/observability/field` | Observability | `Operator` |
 | `GET` | `/api/observability/traces/{runId}` | Observability | `Operator` |
 | `GET` | `/api/ocr/templates` | OcrTemplate | `Engineer` |
-| `GET` | `/api/onnx/shadow-comparisons` | ModelGovernance | `Engineer` |
+| `PUT` | `/api/ocr/templates/{id}/rules` | OcrTemplate | `Engineer` |
+| `GET` | `/api/onnx/shadow-comparisons` | ModelPackage | `Engineer` |
 | `GET` | `/api/optical-tuning/sessions` | OpticalTuning | `Engineer` |
 | `DELETE` | `/api/optical-tuning/sessions/{sessionId}` | OpticalTuning | `DeviceEdit` |
 | `GET` | `/api/optical-tuning/sessions/{sessionId}` | OpticalTuning | `Engineer` |
@@ -253,9 +260,11 @@
 | `GET` | `/api/plugin-workers/performance` | PluginWorker | `Authenticated` |
 | `GET` | `/api/plugins` | Plugin | `Authenticated` |
 | `GET` | `/api/plugins/sdk` | Plugin | `Authenticated` |
+| `GET` | `/api/production/batches/{batchId}/frame-stats` | Production | `StationRead` |
 | `GET` | `/api/production/config` | Production | `Authenticated` |
 | `PUT` | `/api/production/config` | Production | `Engineer` |
 | `GET` | `/api/production/device-actions/pending` | Production | `Administrator` |
+| `GET` | `/api/production/frame-drops` | Production | `StationRead` |
 | `GET` | `/api/production/handoff-notes` | Production | `StationRead` |
 | `GET` | `/api/production/operator-console` | ProductionWorkstation | `Operator` |
 | `GET` | `/api/production/operator-layout/{jobId}` | ProductionWorkstation | `Operator` |
@@ -298,17 +307,17 @@
 | `GET` | `/api/shadow/disagreements` | Shadow | `Operator` |
 | `GET` | `/api/shadow/report` | Shadow | `Operator` |
 | `GET` | `/api/shadow/report/export` | Shadow | `Operator` |
-| `GET` | `/api/spc/datasets` | Spc | `ResultsRead` |
-| `GET` | `/api/spc/series` | Spc | `ResultsRead` |
+| `GET` | `/api/spc/datasets` | Metrology | `ResultsRead` |
+| `GET` | `/api/spc/series` | Metrology | `ResultsRead` |
 | `GET` | `/api/station-handshake/` | StationHandshake | `StationRead` |
 | `GET` | `/api/station-handshake/{stationId}` | StationHandshake | `StationRead` |
-| `GET` | `/api/storage/backups` | Trace | `Administrator` |
-| `DELETE` | `/api/storage/backups/{backupId}` | Trace | `Administrator` |
-| `GET` | `/api/storage/capacity` | Trace | `Authenticated` |
-| `GET` | `/api/storage/deletion-audits` | Trace | `Engineer` |
-| `GET` | `/api/storage/retention/policies` | Trace | `Engineer` |
-| `GET` | `/api/storage/schema` | Trace | `Engineer` |
-| `GET` | `/api/storage/status` | Trace | `Authenticated` |
+| `GET` | `/api/storage/backups` | Storage | `Administrator` |
+| `DELETE` | `/api/storage/backups/{backupId}` | Storage | `Administrator` |
+| `GET` | `/api/storage/capacity` | Storage | `Authenticated` |
+| `GET` | `/api/storage/deletion-audits` | Storage | `Engineer` |
+| `GET` | `/api/storage/retention/policies` | Storage | `Engineer` |
+| `GET` | `/api/storage/schema` | Storage | `Engineer` |
+| `GET` | `/api/storage/status` | Storage | `Authenticated` |
 | `GET` | `/api/system/components` | System | `Operator` |
 | `GET` | `/api/tasks` | Task | `Operator` |
 | `GET` | `/api/tasks/{taskId}` | Task | `Operator` |
@@ -340,6 +349,8 @@
 | `GET` | `/api/traces/{runId}/replay/input` | Replay | `Engineer` |
 | `GET` | `/api/traces/{runId}/repro-package` | Replay | `Engineer` |
 | `GET` | `/api/traces/{runId}/workflow` | Trace | `Authenticated` |
+| `DELETE` | `/api/tuning/history/{workflowId}` | ParameterTuning | `Engineer` |
+| `GET` | `/api/tuning/history/{workflowId}` | ParameterTuning | `Engineer` |
 | `GET` | `/api/upgrade/reports` | UpgradeCompatibility | `Administrator` |
 | `GET` | `/api/upgrade/reports/{bundleId}` | UpgradeCompatibility | `Administrator` |
 | `GET` | `/api/validation/datasets` | DatasetValidation | `Engineer` |
@@ -356,4 +367,7 @@
 | `GET` | `/api/workflows/{id}` | WorkflowStore | `Authenticated` |
 | `PUT` | `/api/workflows/{id}` | WorkflowStore | `Engineer` |
 | `GET` | `/api/workflows/{id}/versions` | WorkflowStore | `Engineer` |
+| `GET` | `/health/live` | System | `Anonymous` |
+| `GET` | `/health/production-ready` | System | `Anonymous` |
+| `GET` | `/health/ready` | System | `Anonymous` |
 | `GET` | `/healthz` | System | `Anonymous` |

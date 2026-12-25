@@ -273,7 +273,7 @@ public sealed class Batch3GeometryNodeTests
     [Fact]
     public void CatalogListsEveryExecutorInThisBatch()
     {
-        string[] types=["calibration.cameraIntrinsics","image.undistort","calibration.handEye2D","calibration.handEye3D","calibration.dualCameraExtrinsics","collection.detections.filter","collection.detections.sort","collection.detections.at","collection.detections.count","collection.detectionNumbers","collection.detectionPoints","geometry.fitFromPoints"];
+        string[] types=["calibration.cameraIntrinsics","image.undistort","calibration.handEye2D","calibration.handEye3D","calibration.dualCameraExtrinsics","collection.detections.filter","collection.detections.sort","collection.detections.at","collection.detections.count","collection.detectionNumbers","collection.detectionPoints","geometry.fitFromPoints","measure.pointCloudCompare3D"];
         Assert.Equal(types.Order(),Batch3GeometryCatalog.Items.Select(x=>x.Type).Order());
     }
 

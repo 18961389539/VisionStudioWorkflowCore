@@ -45,7 +45,7 @@ public sealed class AlgorithmGovernanceEndpointsTests : IClassFixture<VisionStud
         Assert.Equal(2, v2.GetProperty("version").GetInt32());
         Assert.False(v2.GetProperty("isActive").GetBoolean());
 
-        var activate2 = await _client.PostAsync($"/api/defect/thresholds/{id2}/activate", null);
+        var activate2 = await _client.PostAsJsonAsync($"/api/defect/thresholds/{id2}/activate", new { });
         Assert.Equal(HttpStatusCode.OK, activate2.StatusCode);
         var activated = await activate2.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(activated.GetProperty("isActive").GetBoolean());

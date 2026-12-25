@@ -37,8 +37,15 @@ describe('workflow image preview', () => {
   });
 
   it('preserves the final preview on catalog failure and recovers when retried', async () => {
-    const fetchMock = vi.fn().mockResolvedValueOnce({ ok: false, status: 503 })
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ images: [{ nodeId: 'target', width: 100, height: 100 }] }) });
+    const imageResponses = [
+      { ok: false, status: 503 },
+      { ok: true, json: async () => ({ images: [{ nodeId: 'target', width: 100, height: 100 }] }) },
+    ];
+    let imageCallIndex = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).includes('/api/debug/result-lock')) return { ok: false, status: 404 };
+      return imageResponses[imageCallIndex++];
+    });
     vi.stubGlobal('fetch', fetchMock);
     render(<WorkflowImagePreview {...base} />);
     expect(await screen.findByRole('alert')).toHaveTextContent('节点图像加载失败');
@@ -63,12 +70,18 @@ describe('workflow image preview', () => {
   it('ignores a delayed image catalog from the previous run and cancels its request', async () => {
     let resolveOld!: (response: unknown) => void;
     let resolveNew!: (response: unknown) => void;
-    const fetchMock = vi.fn().mockImplementationOnce(() => new Promise((resolve) => { resolveOld = resolve; }))
-      .mockImplementationOnce(() => new Promise((resolve) => { resolveNew = resolve; }));
+    const imageSignals: Array<AbortSignal | null | undefined> = [];
+    let imageCallIndex = 0;
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/debug/result-lock')) return Promise.resolve({ ok: false, status: 404 });
+      imageSignals.push(init?.signal);
+      if (imageCallIndex++ === 0) return new Promise((resolve) => { resolveOld = resolve; });
+      return new Promise((resolve) => { resolveNew = resolve; });
+    });
     vi.stubGlobal('fetch', fetchMock);
     const view = render(<WorkflowImagePreview {...base} />);
     view.rerender(<WorkflowImagePreview {...base} result={{ ...result, runId: 'run-2' }} />);
-    expect(fetchMock.mock.calls[0][1].signal.aborted).toBe(true);
+    expect(imageSignals[0]?.aborted).toBe(true);
     await act(async () => resolveNew({ ok: true, json: async () => ({ images: [{ nodeId: 'target', width: 200, height: 100 }] }) }));
     await waitFor(() => expect(screen.getByTestId('image-url')).toHaveTextContent('/run-2/nodes/target/image'));
     await act(async () => resolveOld({ ok: true, json: async () => ({ images: [{ nodeId: 'source', width: 100, height: 100 }] }) }));

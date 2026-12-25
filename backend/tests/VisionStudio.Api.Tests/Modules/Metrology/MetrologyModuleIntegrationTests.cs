@@ -81,7 +81,7 @@ public sealed class MetrologyModuleIntegrationTests
         Assert.True(deviation.Deviation.Passed);
         Assert.Contains("3D CAD Deviation Report: 3d-module-test", markdown);
 
-        using var client = baseFactory.CreateClient();
+        using var client = factory.CreateClient();
         var spcResp = await client.GetAsync("/api/spc/datasets");
         Assert.Equal(HttpStatusCode.OK, spcResp.StatusCode);
 

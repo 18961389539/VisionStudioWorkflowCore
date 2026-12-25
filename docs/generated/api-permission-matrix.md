@@ -1,24 +1,24 @@
 # API Permission Matrix (Generated)
 
-Total routes: **600**
+Total routes: **617**
 
 ## Summary by Authorization Policy
 
 | Authorization Policy | Total | GET | POST | PUT | DELETE | PATCH | Audited | Requires Approval |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | `Administrator` | 55 | 11 | 36 | 2 | 6 | 0 | 52 | 18 |
-| `Anonymous` | 5 | 2 | 3 | 0 | 0 | 0 | 3 | 0 |
+| `Anonymous` | 8 | 5 | 3 | 0 | 0 | 0 | 3 | 0 |
 | `AuditRead` | 1 | 1 | 0 | 0 | 0 | 0 | 0 | 0 |
 | `Authenticated` | 65 | 63 | 2 | 0 | 0 | 0 | 2 | 0 |
 | `DeviceEdit` | 16 | 0 | 10 | 4 | 2 | 0 | 16 | 0 |
-| `Engineer` | 297 | 98 | 168 | 12 | 18 | 1 | 210 | 0 |
+| `Engineer` | 309 | 103 | 171 | 14 | 20 | 1 | 219 | 2 |
 | `Operator` | 66 | 36 | 29 | 1 | 0 | 0 | 57 | 0 |
 | `ProcessEdit` | 8 | 0 | 7 | 1 | 0 | 0 | 8 | 4 |
 | `ResultsRead` | 21 | 17 | 4 | 0 | 0 | 0 | 21 | 0 |
 | `RunTrigger` | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
 | `StationControl` | 18 | 0 | 18 | 0 | 0 | 0 | 18 | 0 |
 | `StationDelivery` | 1 | 0 | 1 | 0 | 0 | 0 | 1 | 0 |
-| `StationRead` | 14 | 12 | 2 | 0 | 0 | 0 | 11 | 0 |
+| `StationRead` | 16 | 14 | 2 | 0 | 0 | 0 | 13 | 0 |
 | `VisionEdit` | 32 | 24 | 8 | 0 | 0 | 0 | 8 | 0 |
 
 ## Route Matrix
@@ -63,14 +63,14 @@ Total routes: **600**
 | `Administrator` | `PUT` | `/api/security/users/{id}` | Security | Yes | Yes |
 | `Administrator` | `POST` | `/api/security/users/{id}/reset-password` | Security | Yes | Yes |
 | `Administrator` | `POST` | `/api/security/users/{id}/unlock` | Security | Yes | Yes |
-| `Administrator` | `GET` | `/api/storage/backups` | Trace | No | No |
-| `Administrator` | `POST` | `/api/storage/backups` | Trace | Yes | No |
-| `Administrator` | `DELETE` | `/api/storage/backups/{backupId}` | Trace | Yes | Yes |
-| `Administrator` | `POST` | `/api/storage/backups/{backupId}/drill` | Trace | Yes | No |
-| `Administrator` | `POST` | `/api/storage/cleanup` | Trace | Yes | Yes |
-| `Administrator` | `POST` | `/api/storage/maintenance/recover` | Trace | Yes | No |
-| `Administrator` | `POST` | `/api/storage/restore` | Trace | Yes | Yes |
-| `Administrator` | `POST` | `/api/storage/tiering/run` | Trace | Yes | No |
+| `Administrator` | `GET` | `/api/storage/backups` | Storage | No | No |
+| `Administrator` | `POST` | `/api/storage/backups` | Storage | Yes | No |
+| `Administrator` | `DELETE` | `/api/storage/backups/{backupId}` | Storage | Yes | Yes |
+| `Administrator` | `POST` | `/api/storage/backups/{backupId}/drill` | Storage | Yes | No |
+| `Administrator` | `POST` | `/api/storage/cleanup` | Storage | Yes | Yes |
+| `Administrator` | `POST` | `/api/storage/maintenance/recover` | Storage | Yes | No |
+| `Administrator` | `POST` | `/api/storage/restore` | Storage | Yes | Yes |
+| `Administrator` | `POST` | `/api/storage/tiering/run` | Storage | Yes | No |
 | `Administrator` | `POST` | `/api/traces/archive` | Trace | Yes | No |
 | `Administrator` | `POST` | `/api/traces/index/rebuild` | Trace | Yes | No |
 | `Administrator` | `POST` | `/api/upgrade/preflight` | UpgradeCompatibility | Yes | No |
@@ -84,6 +84,9 @@ Total routes: **600**
 | `Anonymous` | `POST` | `/api/auth/bootstrap` | Security | Yes | No |
 | `Anonymous` | `POST` | `/api/auth/login` | Security | Yes | No |
 | `Anonymous` | `GET` | `/api/auth/status` | Security | No | No |
+| `Anonymous` | `GET` | `/health/live` | System | No | No |
+| `Anonymous` | `GET` | `/health/production-ready` | System | No | No |
+| `Anonymous` | `GET` | `/health/ready` | System | No | No |
 | `Anonymous` | `GET` | `/healthz` | System | No | No |
 | `AuditRead` | `GET` | `/api/audit` | Security | No | No |
 | `Authenticated` | `POST` | `/api/auth/change-password` | Security | Yes | No |
@@ -138,8 +141,8 @@ Total routes: **600**
 | `Authenticated` | `GET` | `/api/runs/{runId}/nodes/{nodeId}/image` | WorkflowExecution | No | No |
 | `Authenticated` | `GET` | `/api/runs/{runId}/overlays` | WorkflowExecution | No | No |
 | `Authenticated` | `GET` | `/api/runs/{runId}/preview` | WorkflowExecution | No | No |
-| `Authenticated` | `GET` | `/api/storage/capacity` | Trace | No | No |
-| `Authenticated` | `GET` | `/api/storage/status` | Trace | No | No |
+| `Authenticated` | `GET` | `/api/storage/capacity` | Storage | No | No |
+| `Authenticated` | `GET` | `/api/storage/status` | Storage | No | No |
 | `Authenticated` | `GET` | `/api/template-assets` | TemplateAsset | No | No |
 | `Authenticated` | `GET` | `/api/template-assets/{id}` | TemplateAsset | No | No |
 | `Authenticated` | `GET` | `/api/template-assets/{id}/versions/{version:int}/blob` | TemplateAsset | No | No |
@@ -280,19 +283,24 @@ Total routes: **600**
 | `Engineer` | `POST` | `/api/compile` | WorkflowExecution | No | No |
 | `Engineer` | `POST` | `/api/critical-actions/approvals/{id}/approve` | CriticalAction | Yes | No |
 | `Engineer` | `POST` | `/api/critical-actions/approvals/{id}/reject` | CriticalAction | Yes | No |
+| `Engineer` | `DELETE` | `/api/debug/result-lock/{workflowId}` | DebugSession | Yes | No |
+| `Engineer` | `GET` | `/api/debug/result-lock/{workflowId}` | DebugSession | Yes | No |
+| `Engineer` | `PUT` | `/api/debug/result-lock/{workflowId}` | DebugSession | Yes | No |
 | `Engineer` | `POST` | `/api/debug/run` | WorkflowExecution | Yes | No |
 | `Engineer` | `POST` | `/api/debug/sessions` | DebugSession | Yes | No |
 | `Engineer` | `DELETE` | `/api/debug/sessions/{sessionId}` | DebugSession | Yes | No |
 | `Engineer` | `GET` | `/api/debug/sessions/{sessionId}` | DebugSession | Yes | No |
 | `Engineer` | `POST` | `/api/debug/sessions/{sessionId}/continue` | DebugSession | Yes | No |
 | `Engineer` | `POST` | `/api/debug/sessions/{sessionId}/run-node` | DebugSession | Yes | No |
+| `Engineer` | `GET` | `/api/defect/drift` | DefectGovernance | No | No |
+| `Engineer` | `GET` | `/api/defect/metrics/error-rates` | DefectGovernance | No | No |
 | `Engineer` | `GET` | `/api/defect/reviews` | DefectGovernance | No | No |
 | `Engineer` | `POST` | `/api/defect/reviews` | DefectGovernance | Yes | No |
 | `Engineer` | `POST` | `/api/defect/reviews/{id}/decide` | DefectGovernance | Yes | No |
 | `Engineer` | `GET` | `/api/defect/thresholds` | DefectGovernance | No | No |
 | `Engineer` | `POST` | `/api/defect/thresholds` | DefectGovernance | Yes | No |
 | `Engineer` | `GET` | `/api/defect/thresholds/audits` | DefectGovernance | No | No |
-| `Engineer` | `POST` | `/api/defect/thresholds/{id}/activate` | DefectGovernance | Yes | No |
+| `Engineer` | `POST` | `/api/defect/thresholds/{id}/activate` | DefectGovernance | Yes | Yes |
 | `Engineer` | `POST` | `/api/devices/register/modbus-tcp` | Device | Yes | No |
 | `Engineer` | `POST` | `/api/devices/register/s7` | Device | Yes | No |
 | `Engineer` | `DELETE` | `/api/devices/{id}` | Device | Yes | No |
@@ -360,13 +368,16 @@ Total routes: **600**
 | `Engineer` | `GET` | `/api/model-packages` | ModelPackage | No | No |
 | `Engineer` | `POST` | `/api/model-packages/import` | ModelPackage | Yes | No |
 | `Engineer` | `POST` | `/api/model-packages/preflight` | ModelPackage | Yes | No |
-| `Engineer` | `GET` | `/api/model-packages/versions` | ModelGovernance | No | No |
-| `Engineer` | `POST` | `/api/model-packages/versions` | ModelGovernance | Yes | No |
+| `Engineer` | `GET` | `/api/model-packages/versions` | ModelPackage | No | No |
+| `Engineer` | `POST` | `/api/model-packages/versions` | ModelPackage | Yes | No |
 | `Engineer` | `DELETE` | `/api/model-packages/{id}` | ModelPackage | Yes | No |
 | `Engineer` | `GET` | `/api/model-packages/{id}` | ModelPackage | No | No |
-| `Engineer` | `POST` | `/api/model-packages/{id}/rollback` | ModelGovernance | Yes | No |
+| `Engineer` | `POST` | `/api/model-packages/{id}/compare` | ModelPackage | Yes | No |
+| `Engineer` | `GET` | `/api/model-packages/{id}/comparisons` | ModelPackage | No | No |
+| `Engineer` | `POST` | `/api/model-packages/{id}/promote` | ModelPackage | Yes | Yes |
+| `Engineer` | `POST` | `/api/model-packages/{id}/rollback` | ModelPackage | Yes | No |
 | `Engineer` | `POST` | `/api/model-packages/{id}/smoke` | ModelPackage | Yes | No |
-| `Engineer` | `GET` | `/api/model-packages/{id}/verify-sha256` | ModelGovernance | No | No |
+| `Engineer` | `GET` | `/api/model-packages/{id}/verify-sha256` | ModelPackage | No | No |
 | `Engineer` | `GET` | `/api/modules` | WorkflowModule | No | No |
 | `Engineer` | `POST` | `/api/modules/expand` | WorkflowModule | No | No |
 | `Engineer` | `POST` | `/api/modules/extract` | WorkflowModule | Yes | No |
@@ -378,8 +389,9 @@ Total routes: **600**
 | `Engineer` | `GET` | `/api/ocr/templates` | OcrTemplate | No | No |
 | `Engineer` | `POST` | `/api/ocr/templates` | OcrTemplate | Yes | No |
 | `Engineer` | `POST` | `/api/ocr/templates/{id}/activate` | OcrTemplate | Yes | No |
-| `Engineer` | `GET` | `/api/onnx/shadow-comparisons` | ModelGovernance | No | No |
-| `Engineer` | `POST` | `/api/onnx/shadow-comparisons` | ModelGovernance | Yes | No |
+| `Engineer` | `PUT` | `/api/ocr/templates/{id}/rules` | OcrTemplate | Yes | No |
+| `Engineer` | `GET` | `/api/onnx/shadow-comparisons` | ModelPackage | No | No |
+| `Engineer` | `POST` | `/api/onnx/shadow-comparisons` | ModelPackage | Yes | No |
 | `Engineer` | `GET` | `/api/optical-tuning/sessions` | OpticalTuning | No | No |
 | `Engineer` | `GET` | `/api/optical-tuning/sessions/{sessionId}` | OpticalTuning | No | No |
 | `Engineer` | `GET` | `/api/optical/actuators` | LightController | No | No |
@@ -417,9 +429,9 @@ Total routes: **600**
 | `Engineer` | `POST` | `/api/shadow/stop` | Shadow | Yes | No |
 | `Engineer` | `POST` | `/api/station-handshake/{stationId}/fault` | StationHandshake | Yes | No |
 | `Engineer` | `POST` | `/api/station-handshake/{stationId}/reset` | StationHandshake | Yes | No |
-| `Engineer` | `GET` | `/api/storage/deletion-audits` | Trace | No | No |
-| `Engineer` | `GET` | `/api/storage/retention/policies` | Trace | No | No |
-| `Engineer` | `GET` | `/api/storage/schema` | Trace | No | No |
+| `Engineer` | `GET` | `/api/storage/deletion-audits` | Storage | No | No |
+| `Engineer` | `GET` | `/api/storage/retention/policies` | Storage | No | No |
+| `Engineer` | `GET` | `/api/storage/schema` | Storage | No | No |
 | `Engineer` | `POST` | `/api/template-assets` | TemplateAsset | Yes | No |
 | `Engineer` | `DELETE` | `/api/template-assets/{id}` | TemplateAsset | Yes | No |
 | `Engineer` | `POST` | `/api/template-assets/{id}/versions` | TemplateAsset | Yes | No |
@@ -446,6 +458,9 @@ Total routes: **600**
 | `Engineer` | `GET` | `/api/traces/{runId}/replay/context` | Replay | No | No |
 | `Engineer` | `GET` | `/api/traces/{runId}/replay/input` | Replay | No | No |
 | `Engineer` | `GET` | `/api/traces/{runId}/repro-package` | Replay | Yes | No |
+| `Engineer` | `DELETE` | `/api/tuning/history/{workflowId}` | ParameterTuning | Yes | No |
+| `Engineer` | `GET` | `/api/tuning/history/{workflowId}` | ParameterTuning | Yes | No |
+| `Engineer` | `POST` | `/api/tuning/history/{workflowId}` | ParameterTuning | Yes | No |
 | `Engineer` | `POST` | `/api/tuning/preview` | ParameterTuning | Yes | No |
 | `Engineer` | `POST` | `/api/validate` | WorkflowExecution | No | No |
 | `Engineer` | `GET` | `/api/validation/datasets` | DatasetValidation | No | No |
@@ -552,8 +567,8 @@ Total routes: **600**
 | `ResultsRead` | `GET` | `/api/metrology/studies/{id}/report.md` | Metrology | Yes | No |
 | `ResultsRead` | `GET` | `/api/metrology/studies/{id}/report.pdf` | Metrology | Yes | No |
 | `ResultsRead` | `GET` | `/api/production/runtimes/{stationId}/latest-result` | Production | Yes | No |
-| `ResultsRead` | `GET` | `/api/spc/datasets` | Spc | Yes | No |
-| `ResultsRead` | `GET` | `/api/spc/series` | Spc | Yes | No |
+| `ResultsRead` | `GET` | `/api/spc/datasets` | Metrology | Yes | No |
+| `ResultsRead` | `GET` | `/api/spc/series` | Metrology | Yes | No |
 | `ResultsRead` | `GET` | `/api/traces` | Trace | Yes | No |
 | `ResultsRead` | `GET` | `/api/traces/page` | Trace | Yes | No |
 | `ResultsRead` | `GET` | `/api/traces/stats` | Trace | Yes | No |
@@ -581,6 +596,8 @@ Total routes: **600**
 | `StationDelivery` | `POST` | `/api/production/recipe-deliveries` | RecipeDelivery | Yes | No |
 | `StationRead` | `GET` | `/api/alarms` | Production | Yes | No |
 | `StationRead` | `GET` | `/api/alarms/summary` | Production | Yes | No |
+| `StationRead` | `GET` | `/api/production/batches/{batchId}/frame-stats` | Production | Yes | No |
+| `StationRead` | `GET` | `/api/production/frame-drops` | Production | Yes | No |
 | `StationRead` | `GET` | `/api/production/handoff-notes` | Production | Yes | No |
 | `StationRead` | `GET` | `/api/production/ptp-guard` | Production | Yes | No |
 | `StationRead` | `GET` | `/api/production/runtimes` | Production | Yes | No |
