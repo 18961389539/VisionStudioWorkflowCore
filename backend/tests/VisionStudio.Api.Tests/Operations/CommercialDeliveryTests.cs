@@ -63,7 +63,7 @@ public sealed class CommercialDeliveryTests : IDisposable
             minDbSchemaVersion = 50,
             targetDbSchemaVersion = 52
         }));
-        SbomGenerator.GenerateCycloneDx(appDir, Path.Combine(bundle, "sbom.cdx.json"), appVersion: "1.1.0");
+        SbomGenerator.GenerateCycloneDx(appDir, Path.Combine(bundle, "sbom.cdx.json"), productVersion: "1.1.0");
 
         var pfx = Path.Combine(_lab, "rel.pfx");
         var thumb = IntegrityAndSigning.CreateSelfSignedSigningPfx(pfx, "pass123", "CN=TestRelease", "RSA");

@@ -1,3 +1,4 @@
+using VisionStudio.Api.Storage.EfCore;
 using VisionStudio.Api.Storage.EfCore.Entities;
 
 namespace VisionStudio.Api.Tests;
@@ -9,8 +10,7 @@ public sealed class TraceFileIndexServiceTests
     {
         using var env = new TempWebHostEnvironment();
         var db = new SqliteMetadataDatabase(env);
-        await db.InitializeAsync();
-        var dbFactory = new TestVisionStudioDbFactory(db);
+        var dbFactory = new VisionStudioDbFactory(db);
         var indexService = new TraceFileIndexService(dbFactory);
 
         // 1. Direct upsert and database-first queries

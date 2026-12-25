@@ -67,7 +67,7 @@ public sealed class ProblemDetailsAndCorrelationTests
         Assert.Equal(expectedType, root.GetProperty("type").GetString());
         Assert.Equal(expectedStatus, root.GetProperty("status").GetInt32());
         Assert.Equal("corr-map-123", root.GetProperty("correlationId").GetString());
-        Assert.False(root.TryGetProperty("diagnostics", out _));
+        Assert.False(root.TryGetProperty("diagnostics", out JsonElement _));
     }
 
     [Fact]

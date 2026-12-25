@@ -1,6 +1,6 @@
 // 由 scripts/generate-type-bindings.mjs 生成，不要手改。
 // 来源：frontend/src/generated/openapi.json + frontend/src/domain/types.ts
-// 更新时间：2026-12-25T02:08:26.577Z
+// 更新时间：2026-12-25T09:04:27.688Z
 // 重新生成：npm run generate:type-bindings（改了 openapi.json 或 types.ts 之后）。
 //
 // 手写 UI 视图与后端契约的编译期绑定：每个断言要求「手写类型的键集是后端键集的子集」。
@@ -11,6 +11,8 @@ import type {
   VisionToolCapabilities,
   NodeFrameRule,
   NodeTransformFrameDeclaration,
+  NodeParameterRange,
+  NodeMaturityMetadata,
   NodeCatalogItem,
   ParameterPreset,
   NodeRunReport,
@@ -26,6 +28,13 @@ import type {
   ResolvedRecipeParameterization,
   RuntimeDependencyValidation,
   RunTraceRecord,
+  StorageTierBreakdown,
+  RunIntegrityIssue,
+  RunIntegrityReport,
+  TraceIntegrityBatchReport,
+  TraceArchiveDescriptor,
+  TraceArchiveVerificationReport,
+  PostRestoreIntegrityReport,
   NodeTimelineObservation,
   NodePerformanceBaseline,
   RunObservabilitySnapshot,
@@ -45,6 +54,10 @@ import type {
   CameraSynchronizationMemberStatus,
   CameraSynchronizationGroupStatus,
   CameraSynchronizationRunRecord,
+  DeploymentCheckItem,
+  DeploymentPreflightSummary,
+  DeploymentPreflightReport,
+  LogLevelConfiguration,
 } from '../domain/types';
 
 type Assert<T extends true> = T;
@@ -58,6 +71,10 @@ type B_NodeFrameRule = components['schemas']['NodeFrameRule'];
 export type K_NodeFrameRule = Assert<KeysOf<NodeFrameRule> extends KeysOf<B_NodeFrameRule> ? true : false>;
 type B_NodeTransformFrameDeclaration = components['schemas']['NodeTransformFrameDeclaration'];
 export type K_NodeTransformFrameDeclaration = Assert<KeysOf<NodeTransformFrameDeclaration> extends KeysOf<B_NodeTransformFrameDeclaration> ? true : false>;
+type B_NodeParameterRange = components['schemas']['NodeParameterRange'];
+export type K_NodeParameterRange = Assert<KeysOf<NodeParameterRange> extends KeysOf<B_NodeParameterRange> ? true : false>;
+type B_NodeMaturityMetadata = components['schemas']['NodeMaturityMetadata'];
+export type K_NodeMaturityMetadata = Assert<KeysOf<NodeMaturityMetadata> extends KeysOf<B_NodeMaturityMetadata> ? true : false>;
 type B_NodeCatalogItem = components['schemas']['NodeCatalogItem'];
 export type K_NodeCatalogItem = Assert<KeysOf<NodeCatalogItem> extends KeysOf<B_NodeCatalogItem> ? true : false>;
 type B_ParameterPreset = components['schemas']['ParameterPreset'];
@@ -88,6 +105,20 @@ type B_RuntimeDependencyValidation = components['schemas']['RuntimeDependencyVal
 export type K_RuntimeDependencyValidation = Assert<KeysOf<RuntimeDependencyValidation> extends KeysOf<B_RuntimeDependencyValidation> ? true : false>;
 type B_RunTraceRecord = components['schemas']['RunTraceRecord'];
 export type K_RunTraceRecord = Assert<KeysOf<RunTraceRecord> extends KeysOf<B_RunTraceRecord> ? true : false>;
+type B_StorageTierBreakdown = components['schemas']['StorageTierBreakdown'];
+export type K_StorageTierBreakdown = Assert<KeysOf<StorageTierBreakdown> extends KeysOf<B_StorageTierBreakdown> ? true : false>;
+type B_RunIntegrityIssue = components['schemas']['RunIntegrityIssue'];
+export type K_RunIntegrityIssue = Assert<KeysOf<RunIntegrityIssue> extends KeysOf<B_RunIntegrityIssue> ? true : false>;
+type B_RunIntegrityReport = components['schemas']['RunIntegrityReport'];
+export type K_RunIntegrityReport = Assert<KeysOf<RunIntegrityReport> extends KeysOf<B_RunIntegrityReport> ? true : false>;
+type B_TraceIntegrityBatchReport = components['schemas']['TraceIntegrityBatchReport'];
+export type K_TraceIntegrityBatchReport = Assert<KeysOf<TraceIntegrityBatchReport> extends KeysOf<B_TraceIntegrityBatchReport> ? true : false>;
+type B_TraceArchiveDescriptor = components['schemas']['TraceArchiveDescriptor'];
+export type K_TraceArchiveDescriptor = Assert<KeysOf<TraceArchiveDescriptor> extends KeysOf<B_TraceArchiveDescriptor> ? true : false>;
+type B_TraceArchiveVerificationReport = components['schemas']['TraceArchiveVerificationReport'];
+export type K_TraceArchiveVerificationReport = Assert<KeysOf<TraceArchiveVerificationReport> extends KeysOf<B_TraceArchiveVerificationReport> ? true : false>;
+type B_PostRestoreIntegrityReport = components['schemas']['PostRestoreIntegrityReport'];
+export type K_PostRestoreIntegrityReport = Assert<KeysOf<PostRestoreIntegrityReport> extends KeysOf<B_PostRestoreIntegrityReport> ? true : false>;
 type B_NodeTimelineObservation = components['schemas']['NodeTimelineObservation'];
 export type K_NodeTimelineObservation = Assert<KeysOf<NodeTimelineObservation> extends KeysOf<B_NodeTimelineObservation> ? true : false>;
 type B_NodePerformanceBaseline = components['schemas']['NodePerformanceBaseline'];
@@ -126,6 +157,14 @@ type B_CameraSynchronizationGroupStatus = components['schemas']['CameraSynchroni
 export type K_CameraSynchronizationGroupStatus = Assert<KeysOf<CameraSynchronizationGroupStatus> extends KeysOf<B_CameraSynchronizationGroupStatus> ? true : false>;
 type B_CameraSynchronizationRunRecord = components['schemas']['CameraSynchronizationRunRecord'];
 export type K_CameraSynchronizationRunRecord = Assert<KeysOf<CameraSynchronizationRunRecord> extends KeysOf<B_CameraSynchronizationRunRecord> ? true : false>;
+type B_DeploymentCheckItem = components['schemas']['DeploymentCheckItem'];
+export type K_DeploymentCheckItem = Assert<KeysOf<DeploymentCheckItem> extends KeysOf<B_DeploymentCheckItem> ? true : false>;
+type B_DeploymentPreflightSummary = components['schemas']['DeploymentPreflightSummary'];
+export type K_DeploymentPreflightSummary = Assert<KeysOf<DeploymentPreflightSummary> extends KeysOf<B_DeploymentPreflightSummary> ? true : false>;
+type B_DeploymentPreflightReport = components['schemas']['DeploymentPreflightReport'];
+export type K_DeploymentPreflightReport = Assert<KeysOf<DeploymentPreflightReport> extends KeysOf<B_DeploymentPreflightReport> ? true : false>;
+type B_LogLevelConfiguration = components['schemas']['LogLevelConfiguration'];
+export type K_LogLevelConfiguration = Assert<KeysOf<LogLevelConfiguration> extends KeysOf<B_LogLevelConfiguration> ? true : false>;
 
 // 以下类型刻意不绑定（键集不是后端子集），原因见 scripts/generate-type-bindings.mjs 的 EXEMPT：
 //  - PortDescriptor: UI 注入 label（localizeCatalog 渲染时填显示名，后端不返回）

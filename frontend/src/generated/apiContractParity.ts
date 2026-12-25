@@ -306,6 +306,21 @@ export type Parity_NodeSpanRecord = BackendFitsFrontend<Frontend.NodeSpanRecord,
 export type Parity_NodeSpanSnapshot = BackendFitsFrontend<Frontend.NodeSpanSnapshot, Normalize<Schema<'NodeSpanSnapshot'>>>;
 export type Parity_ParameterPreset = BackendFitsFrontend<Frontend.ParameterPreset, Normalize<Schema<'ParameterPreset'>>>;
 export type Parity_CalibrationScaleCheckPair = BackendFitsFrontend<Frontend.CalibrationScaleCheckPair, Normalize<Schema<'CalibrationScaleCheckPair'>>>;
+export type Parity_NodeParameterRange = BackendFitsFrontend<Frontend.NodeParameterRange, Normalize<Schema<'NodeParameterRange'>>>;
+export type Parity_NodeMaturityMetadata = BackendFitsFrontend<Frontend.NodeMaturityMetadata, Normalize<Schema<'NodeMaturityMetadata'>>>;
+export type Parity_StorageTierBreakdown = BackendFitsFrontend<Frontend.StorageTierBreakdown, Normalize<Schema<'StorageTierBreakdown'>>>;
+export type Parity_RunIntegrityIssue = BackendFitsFrontend<Frontend.RunIntegrityIssue, Normalize<Schema<'RunIntegrityIssue'>>>;
+export type Parity_RunIntegrityReport = BackendFitsFrontend<Frontend.RunIntegrityReport, Normalize<Schema<'RunIntegrityReport'>>>;
+export type Parity_TraceIntegrityBatchReport = BackendFitsFrontend<Frontend.TraceIntegrityBatchReport, Normalize<Schema<'TraceIntegrityBatchReport'>>>;
+export type Parity_TraceArchiveDescriptor = BackendFitsFrontend<Frontend.TraceArchiveDescriptor, Normalize<Schema<'TraceArchiveDescriptor'>>>;
+export type Parity_TraceArchiveVerificationReport = BackendFitsFrontend<Frontend.TraceArchiveVerificationReport, Normalize<Schema<'TraceArchiveVerificationReport'>>>;
+export type Parity_PostRestoreIntegrityReport = BackendFitsFrontend<Frontend.PostRestoreIntegrityReport, Normalize<Schema<'PostRestoreIntegrityReport'>>>;
+export type Parity_DeploymentCheckStatus = BackendFitsFrontend<Frontend.DeploymentCheckStatus, Normalize<Schema<'DeploymentCheckStatus'>>>;
+export type Parity_DeploymentCheckItem = BackendFitsFrontend<Frontend.DeploymentCheckItem, Normalize<Schema<'DeploymentCheckItem'>>>;
+export type Parity_DeploymentPreflightSummary = BackendFitsFrontend<Frontend.DeploymentPreflightSummary, Normalize<Schema<'DeploymentPreflightSummary'>>>;
+export type Parity_DeploymentPreflightReport = BackendFitsFrontend<Frontend.DeploymentPreflightReport, Normalize<Schema<'DeploymentPreflightReport'>>>;
+export type Parity_RollingLogFormat = BackendFitsFrontend<Frontend.RollingLogFormat, Normalize<Schema<'RollingLogFormat'>>>;
+export type Parity_LogLevelConfiguration = BackendFitsFrontend<Frontend.LogLevelConfiguration, Normalize<Schema<'LogLevelConfiguration'>>>;
 
 /**
  * 请求方向（2026-11-12）：上面的 170 条都是**响应方向**（后端 DTO 能喂给前端类型）。

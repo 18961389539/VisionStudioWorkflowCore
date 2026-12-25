@@ -40,7 +40,7 @@ public sealed record HandoffSummaryResponse(
     string ProviderId = "local-rules",
     string ModelVersion = "operations-handoff-v1",
     bool AiUsed = false,
-    DateTimeOffset CreatedAt = default);
+    DateTimeOffset? CreatedAt = null);
 
 public sealed record AlarmCorrelateRequest(
     int MaxAlarms = 200,
@@ -79,7 +79,7 @@ public sealed record AlarmCorrelateResponse(
     string ProviderId = "local-rules",
     string ModelVersion = "operations-alarm-correlate-v1",
     bool AiUsed = false,
-    DateTimeOffset CreatedAt = default);
+    DateTimeOffset? CreatedAt = null);
 
 /// <summary>
 /// 运维只读 AI 助手服务：

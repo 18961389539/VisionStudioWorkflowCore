@@ -16,7 +16,7 @@ public sealed class MaliciousScriptAndSandboxTests
     [InlineData("reflection-activator", "return System.Activator.CreateInstance(typeof(object));")]
     public void MaliciousScripts_AreRejectedBeforeExecution(string _, string maliciousSource)
     {
-        var result = ScriptEditorService.Validate(maliciousSource, new ScriptEditorValidationRequest(maliciousSource));
+        var result = ScriptEditorService.Validate(maliciousSource);
         Assert.False(result.Valid);
         Assert.NotEmpty(result.Diagnostics);
     }
