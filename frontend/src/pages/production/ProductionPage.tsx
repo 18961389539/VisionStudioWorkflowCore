@@ -4,6 +4,7 @@ import type { TableColumnsType } from 'antd';
 import { apiFetch, readJsonResponse } from '../../services/apiClient';
 import { alarms as alarmEndpoints, production, traces } from '../../services/endpoints';
 import { useProductionActions } from '../../hooks/useProductionActions';
+import { useCriticalAlarmSound } from '../../hooks/useCriticalAlarmSound';
 import { useI18n } from '../../i18n/provider';
 import { useProductionConsole } from './useProductionConsole';
 import {
@@ -59,6 +60,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
   const [activeStationId, setActiveStationId] = useState<string | undefined>(stationId);
   const [stations, setStations] = useState<Array<{ id: string; name: string }>>([]);
   const { snapshot, error, stale: networkStale, lastUpdatedAt, paused, setPaused, refresh } = useProductionConsole(activeStationId);
+  const { enabled: alarmSoundEnabled, toggle: toggleAlarmSound } = useCriticalAlarmSound(snapshot?.alarmSummary.criticalCount);
   const { busy, error: actionError, call } = useProductionActions(true, messageApi, refresh);
   const [recipeOpen, setRecipeOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -188,6 +190,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       });
       if (!response.ok) throw new Error(text('复判更新失败', 'Review update failed'));
       messageApi.success(text(`已复判为 ${disposition}`, `Reviewed as ${disposition}`));
+      setReplayTrace((prev) => (prev && prev.runId === runId ? { ...prev, disposition } : prev));
       void refresh();
     } catch (reason) {
       messageApi.error(reason instanceof Error ? reason.message : text('复判更新失败', 'Review update failed'));
@@ -334,6 +337,11 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
               onClick={() => setPaused((prev) => !prev)}>
               {paused ? text('恢复刷新', 'Resume') : text('暂停', 'Pause')}
             </Button>}
+            <Button size="small" type={alarmSoundEnabled ? 'text' : 'default'}
+              onClick={toggleAlarmSound}
+              aria-label={alarmSoundEnabled ? text('静音严重告警', 'Mute critical alarm sound') : text('开启严重告警提示音', 'Unmute critical alarm sound')}>
+              {alarmSoundEnabled ? text('提示音开', 'Sound on') : text('已静音', 'Muted')}
+            </Button>
           </Space>
         </div>
       </div>
@@ -352,7 +360,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
         </Popconfirm>
         <Button loading={busy.has('recover')} disabled={state !== 'Faulted' || busy.size > 0}
           onClick={recoverProduction}>{text('复位', 'Recover')}</Button>
-        <Button href="?view=metrology" target="_blank">{text('计量中心', 'Metrology')}</Button>
+        <Button href={scopedId ? `?view=metrology&stationId=${encodeURIComponent(scopedId)}` : '?view=metrology'} target="_blank">{text('计量中心', 'Metrology')}</Button>
         <Button onClick={() => setRecipeOpen(true)}>{text('换型', 'Switch recipe')}</Button>
         <Button onClick={() => setHistoryOpen(true)}>{text('历史查询', 'History')}</Button>
         <Button type="text" onClick={() => setGuideOpen(true)}>{text('操作指引', 'Operator guide')}</Button>
@@ -365,6 +373,11 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       action={<Button size="small" onClick={() => void refresh()}>{text('刷新', 'Refresh')}</Button>} />}
     {actionError && <Alert type="error" showIcon title={text('操作未确认', 'Operation not confirmed')}
       description={actionError} />}
+    {(snapshot.consecutiveNgStopRequested || status?.consecutiveNgStopRequested) && <Alert type="error" showIcon
+      title={text('触发连续 NG 停机保护', 'Consecutive NG stop protection triggered')}
+      description={snapshot.consecutiveNgStopReason ?? status?.consecutiveNgStopReason
+        ?? text('连续不良已达到停机阈值，请核对工位与来料状态后处理。',
+          'Consecutive NG reached the stop threshold. Inspect the station and incoming parts.')} />}
     {status?.lastError && <Alert type="error" showIcon
       title={text('最近一次生产错误', 'Latest production error')} description={status.lastError} />}
     {status?.productionLocked && <Alert type="info" showIcon
@@ -381,6 +394,7 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
           highlightedNodeId={selectedNodeId}
           frozen={Boolean(frozenFrame)}
           onToggleFrozen={(next) => setFrozenFrame(next ? { trace: liveCycleTrace, cycle: liveCycle } : null)}
+          liveCycleCount={status?.cycleCount}
         />
         <div className="production-split">
           <InspectionResultPanel
@@ -459,6 +473,20 @@ export default function ProductionPage({ stationId, kiosk = false }: { stationId
       {replayLoading && <div className="production-loading" style={{ minHeight: 120 }}><Spin /></div>}
       {replayTrace && !replayLoading && (
         <div style={{ marginTop: 14, display: 'grid', gap: 12 }}>
+          {!kiosk && outcomeFromDisposition(replayTrace.disposition) === 'Uncertain' && (
+            <Alert type="warning" showIcon
+              title={text('该历史记录待人工复判', 'This historical run requires manual review')}
+              action={<Space size="small">
+                <Button size="small" type="primary" loading={reviewBusy}
+                  onClick={() => void submitReviewDecision(replayTrace.runId, 'OK')}>
+                  {text('复判 OK', 'Pass (OK)')}
+                </Button>
+                <Button size="small" danger loading={reviewBusy}
+                  onClick={() => void submitReviewDecision(replayTrace.runId, 'NG')}>
+                  {text('复判 NG', 'Fail (NG)')}
+                </Button>
+              </Space>} />
+          )}
           <InspectionImagePanel trace={replayTrace} />
           <MeasurementResultPanel trace={replayTrace} />
         </div>

@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, isTimeoutError, readJsonResponse } from '../../services/apiClient';
 import { production } from '../../services/endpoints';
-import { getInitialLang } from '../../i18n';
+import { useI18n } from '../../i18n/provider';
 import { isOperatorConsoleSnapshot, type OperatorConsoleSnapshot, type ProductionConsoleState } from './productionConsole';
-
-const text = (zh: string, en: string) => (getInitialLang() === 'en' ? en : zh);
 
 export function adaptiveIntervalMs(state: ProductionConsoleState | undefined, baseMs = 3_000): number {
   if (state === 'Running' || state === 'Starting' || state === 'Stopping' || state === 'Recovering') {
@@ -26,6 +24,11 @@ export function adaptiveIntervalMs(state: ProductionConsoleState | undefined, ba
  * - 页面隐藏时停止轮询、恢复可见时立即补读；前端关闭不影响后端生产循环。
  */
 export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
+  const { lang } = useI18n();
+  const langRef = useRef(lang);
+  langRef.current = lang;
+  const text = useCallback((zh: string, en: string) => (langRef.current === 'en' ? en : zh), []);
+
   const [snapshot, setSnapshot] = useState<OperatorConsoleSnapshot>();
   const [error, setError] = useState<string>();
   const [stale, setStale] = useState(false);
@@ -35,7 +38,18 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
   const [visible, setVisible] = useState(() => (typeof document === 'undefined' ? true : !document.hidden));
   const active = useRef(false);
   const inFlight = useRef<AbortController | undefined>(undefined);
+  const prevStationRef = useRef(stationId);
   const effectiveIntervalMs = adaptiveIntervalMs(snapshot?.status.state, intervalMs);
+
+  // 切换工位时立即清空上一工位的快照与过期状态，避免短暂错看旧工位数据。
+  useEffect(() => {
+    if (prevStationRef.current === stationId) return;
+    prevStationRef.current = stationId;
+    setSnapshot(undefined);
+    setError(undefined);
+    setStale(false);
+    setLastUpdatedAt(undefined);
+  }, [stationId]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -73,7 +87,7 @@ export function useProductionConsole(stationId?: string, intervalMs = 3_000) {
       if (inFlight.current === controller) inFlight.current = undefined;
       if (active.current) setRefreshing(false);
     }
-  }, [stationId]);
+  }, [stationId, text]);
 
   useEffect(() => {
     active.current = true;

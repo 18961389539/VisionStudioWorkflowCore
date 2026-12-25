@@ -48,6 +48,7 @@ function OverlayShape({ overlay, highlighted, dimmed }: {
     case 'Text':
       return (
         <text x={overlay.x ?? 0} y={overlay.y ?? 0} fill={stroke}
+          opacity={dimmed ? 0.25 : 1}
           fontSize={Math.max(12, (overlay.strokeWidth ?? 2) * 6)}>
           {overlay.label ?? ''}
         </text>
@@ -70,12 +71,14 @@ export function InspectionImagePanel({
   highlightedNodeId,
   frozen,
   onToggleFrozen,
+  liveCycleCount,
 }: {
   trace?: OperatorTrace | null;
   cycle?: OperatorCycleSnapshot | null;
   highlightedNodeId?: string | null;
   frozen?: boolean;
   onToggleFrozen?: (next: boolean) => void;
+  liveCycleCount?: number;
 }) {
   const { lang, dateLocale, localizeStatus } = useI18n();
   const text = (zh: string, en: string) => (lang === 'en' ? en : zh);
@@ -85,12 +88,30 @@ export function InspectionImagePanel({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const dragRef = useRef<{ x: number; y: number; ox: number; oy: number } | null>(null);
   const lastTraceRef = useRef<OperatorTrace | null>(null);
+  const frozenAtCountRef = useRef<number | null>(null);
 
   const isFrozen = frozen ?? localFrozen;
   const setFrozen = (next: boolean) => {
+    if (next) {
+      frozenAtCountRef.current = liveCycleCount ?? null;
+    } else {
+      frozenAtCountRef.current = null;
+    }
     if (onToggleFrozen) onToggleFrozen(next);
     else setLocalFrozen(next);
   };
+
+  useEffect(() => {
+    if (!isFrozen) {
+      frozenAtCountRef.current = null;
+    } else if (frozenAtCountRef.current === null && liveCycleCount !== undefined) {
+      frozenAtCountRef.current = liveCycleCount;
+    }
+  }, [isFrozen, liveCycleCount]);
+
+  const frozenDelta = isFrozen && liveCycleCount !== undefined && frozenAtCountRef.current !== null
+    ? Math.max(0, liveCycleCount - frozenAtCountRef.current)
+    : 0;
 
   // 新周期判定已更新但对应图像/追溯尚未就绪：明确显示加载中，绝不把上一件工件误认为当前件。
   const waitingForCycle = !isFrozen && (cycle?.imagePending === true
@@ -109,14 +130,17 @@ export function InspectionImagePanel({
     setOffset({ x: 0, y: 0 });
   };
 
-  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
-    e.preventDefault();
-    const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+  const stepZoom = (factor: number) => {
     setScale((prev) => {
       const next = Math.min(8, Math.max(1, Number((prev * factor).toFixed(2))));
       if (next === 1) setOffset({ x: 0, y: 0 });
       return next;
     });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    stepZoom(e.deltaY < 0 ? 1.15 : 1 / 1.15);
   };
 
   if (waitingForCycle && !activeTrace) {
@@ -148,6 +172,7 @@ export function InspectionImagePanel({
   const height = activeTrace.previewHeight > 0 ? activeTrace.previewHeight : 1080;
   const url = traces.preview(activeTrace.runId);
   const outcome = localizeStatus(activeTrace.disposition) ?? activeTrace.disposition;
+  const matchedSn = cycle && cycle.runId === activeTrace.runId ? cycle.productSn : undefined;
 
   return <section className="production-card production-image-card" data-image-state={waitingForCycle ? 'pending' : undefined}>
     <header className="production-card-head">
@@ -155,6 +180,7 @@ export function InspectionImagePanel({
         <h3>{text('实时图像', 'Live image')}</h3>
         <span className="production-muted">
           {new Date(activeTrace.startedAt).toLocaleTimeString(dateLocale)}
+          {matchedSn ? ` · SN: ${matchedSn}` : ''}
           {' · '}{activeTrace.runId.slice(0, 12)}
           {' · '}{activeTrace.totalDurationMs.toFixed(1)} ms
         </span>
@@ -166,6 +192,10 @@ export function InspectionImagePanel({
           onClick={() => setFrozen(!isFrozen)}>
           {isFrozen ? text('恢复实时', 'Resume') : text('冻结画面', 'Freeze')}
         </Button>
+        <Button size="small" aria-label={text('缩小图像', 'Zoom out')} disabled={scale <= 1}
+          onClick={() => stepZoom(1 / 1.25)}>−</Button>
+        <Button size="small" aria-label={text('放大图像', 'Zoom in')} disabled={scale >= 8}
+          onClick={() => stepZoom(1.25)}>+</Button>
         {scale > 1 && <Button size="small" onClick={resetZoom}>
           {text('适应窗口', 'Reset zoom')} ({Math.round(scale * 100)}%)
         </Button>}
@@ -197,7 +227,9 @@ export function InspectionImagePanel({
         <span>{text('当前图片加载中…', 'Loading current image…')}</span>
       </div>}
       {isFrozen && <div className="production-image-frozen-badge">
-        {text('已冻结当前帧', 'Frame frozen')}
+        {frozenDelta > 0
+          ? text(`已冻结当前帧 · 后台新增 ${frozenDelta} 件`, `Frame frozen · +${frozenDelta} new`)
+          : text('已冻结当前帧', 'Frame frozen')}
       </div>}
       {!activeTrace.hasPreview
         ? <Empty image={Empty.PRESENTED_IMAGE_SIMPLE}

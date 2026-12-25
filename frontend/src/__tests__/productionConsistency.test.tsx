@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import type { NodeRunReport } from '../domain/types';
 import { InspectionImagePanel } from '../pages/production/InspectionImagePanel';
@@ -153,5 +153,30 @@ describe('production console cycle correlation', () => {
     expect(screen.getByText('连续 NG 预警')).toBeTruthy();
     expect(screen.getByText('scratch × 1000')).toBeTruthy();
     expect(screen.getAllByText(/连续 NG 已恢复/).length).toBeGreaterThan(0);
+  });
+
+  it('displays product SN and defect types in result and image panels', () => {
+    const s = snapshot();
+    const { container } = render(<InspectionResultPanel snapshot={s} cycle={s.currentCycle} />);
+    expect(within(container).getByText('SN: SN-0007')).toBeTruthy();
+    expect(within(container).getByText('scratch')).toBeTruthy();
+  });
+
+  it('supports touch zoom buttons and shows background cycle delta while frozen', () => {
+    const s = snapshot();
+    const { container, rerender } = render(
+      <InspectionImagePanel trace={traceForCurrentCycle(s)} cycle={s.currentCycle} frozen={false} liveCycleCount={10} />,
+    );
+    const zoomIn = within(container).getByRole('button', { name: '放大图像' });
+    fireEvent.click(zoomIn);
+    expect(within(container).getAllByText(/125%/).length).toBeGreaterThan(0);
+
+    rerender(
+      <InspectionImagePanel trace={traceForCurrentCycle(s)} cycle={s.currentCycle} frozen liveCycleCount={10} />,
+    );
+    rerender(
+      <InspectionImagePanel trace={traceForCurrentCycle(s)} cycle={s.currentCycle} frozen liveCycleCount={13} />,
+    );
+    expect(within(container).getByText(/后台新增 3 件/)).toBeTruthy();
   });
 });

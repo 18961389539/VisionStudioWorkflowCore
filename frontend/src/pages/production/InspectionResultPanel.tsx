@@ -61,6 +61,14 @@ export function InspectionResultPanel({
       <span>{text('当前判定', 'Current judgement')}</span>
       <strong data-outcome={current}>{currentText}</strong>
     </div>
+    {(cycle?.productSn || (cycle?.defectTypes && cycle.defectTypes.length > 0)) && (
+      <div className="production-cycle-meta" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+        {cycle.productSn && <Tag className="production-mono">SN: {cycle.productSn}</Tag>}
+        {cycle.defectTypes?.map((defect) => (
+          <Tag key={defect} color="volcano">{defect}</Tag>
+        ))}
+      </div>
+    )}
     {current === 'Uncertain' && currentRunId && onReviewDecision && (
       <div className="production-review-actions" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 8 }}>
         <span className="production-muted">{text('人工复判', 'Manual review')}</span>
