@@ -50,7 +50,7 @@
     <PackageVersion Include="OpenCvSharp5.runtime.win" Version="5.1.0.20261213" />
     <PackageVersion Include="S7netplus" Version="0.20.0" />
     <PackageVersion Include="System.IO.Ports" Version="10.0.16" />
-    <PackageVersion Include="System.Numerics.Tensors" Version="10.0.16" />
+    <PackageVersion Include="System.Numerics.Tensors" Version="11.0.1" />
     <PackageVersion Include="TesseractOCR" Version="5.5.2" />
     <PackageVersion Include="WorkflowCore" Version="3.21.0" />
     <PackageVersion Include="WorkflowCore.DSL" Version="3.21.0" />
