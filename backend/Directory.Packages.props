@@ -51,7 +51,7 @@
     <PackageVersion Include="S7netplus" Version="0.20.0" />
     <PackageVersion Include="System.IO.Ports" Version="10.0.16" />
     <PackageVersion Include="System.Numerics.Tensors" Version="10.0.16" />
-    <PackageVersion Include="TesseractOCR" Version="5.5.2" />
+    <PackageVersion Include="TesseractOCR" Version="5.5.11" />
     <PackageVersion Include="WorkflowCore" Version="3.21.0" />
     <PackageVersion Include="WorkflowCore.DSL" Version="3.21.0" />
     <PackageVersion Include="ZXing.Net" Version="0.16.11" />
