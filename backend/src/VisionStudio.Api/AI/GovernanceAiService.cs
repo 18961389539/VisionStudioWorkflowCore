@@ -86,6 +86,49 @@ public sealed record ModelShadowEvaluateResponse(
     string AuditTraceId,
     DateTimeOffset CreatedAt);
 
+public sealed record ModelGroundTruthSample(
+    string SampleId,
+    string GroundTruthLabel,
+    string BaselinePrediction,
+    string CandidatePrediction,
+    double? BaselineLatencyMs = null,
+    double? CandidateLatencyMs = null);
+
+public sealed record ModelEvaluationMetrics(
+    int SampleCount,
+    int TruePositives,
+    int TrueNegatives,
+    int FalsePositives,
+    int FalseNegatives,
+    double Accuracy,
+    double Precision,
+    double Recall,
+    double F1Score,
+    double FalseNegativeRate,
+    double FalsePositiveRate,
+    double MeanLatencyMs);
+
+public sealed record ModelGroundTruthEvaluateRequest(
+    string BaselineModelId,
+    string CandidateModelId,
+    IReadOnlyList<ModelGroundTruthSample> Samples);
+
+public sealed record ModelGroundTruthEvaluateResponse(
+    string EvaluationId,
+    string BaselineModelId,
+    string CandidateModelId,
+    ModelEvaluationMetrics BaselineMetrics,
+    ModelEvaluationMetrics CandidateMetrics,
+    double AccuracyDelta,
+    double F1Delta,
+    double FalseNegativeRateDelta,
+    double FalsePositiveRateDelta,
+    bool RecommendPromote,
+    string DecisionReason,
+    IReadOnlyList<string> NewFalseNegativeSampleIds,
+    IReadOnlyList<string> ResolvedFalseNegativeSampleIds,
+    DateTimeOffset CreatedAt);
+
 /// <summary>
 /// 缺陷与模型治理只读 AI 评估服务：
 /// - 缺陷复核优先级排序（边界不确定性 + 类别不平衡 + 同数据集高频疑似误判聚类）；
@@ -543,6 +586,118 @@ public sealed class GovernanceAiService(
             ModelVersion: modelVersion,
             AiUsed: aiUsed,
             AuditTraceId: traceId,
+            CreatedAt: now);
+    }
+
+    public async Task<ModelGroundTruthEvaluateResponse> EvaluateModelsAgainstGroundTruthAsync(
+        ModelGroundTruthEvaluateRequest request,
+        ClaimsPrincipal? user,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.BaselineModelId) || string.IsNullOrWhiteSpace(request.CandidateModelId))
+            throw new ApiValidationException("BaselineModelId 与 CandidateModelId 不能为空。");
+        if (request.Samples is not { Count: > 0 })
+            throw new ApiValidationException("请至少提供一条带实际缺陷真值的样本记录。");
+
+        static bool IsDefect(string? label)
+        {
+            var normalized = (label ?? string.Empty).Trim().ToUpperInvariant();
+            return normalized is not ("OK" or "PASS" or "GOOD" or "NORMAL" or "NONE");
+        }
+
+        static ModelEvaluationMetrics ComputeMetrics(IReadOnlyList<ModelGroundTruthSample> samples, bool useCandidate)
+        {
+            int tp = 0, tn = 0, fp = 0, fn = 0;
+            var latencies = new List<double>();
+            foreach (var s in samples)
+            {
+                var truthNg = IsDefect(s.GroundTruthLabel);
+                var predNg = IsDefect(useCandidate ? s.CandidatePrediction : s.BaselinePrediction);
+                if (truthNg && predNg) tp++;
+                else if (!truthNg && !predNg) tn++;
+                else if (!truthNg && predNg) fp++;
+                else fn++;
+
+                var lat = useCandidate ? s.CandidateLatencyMs : s.BaselineLatencyMs;
+                if (lat is { } v && double.IsFinite(v)) latencies.Add(v);
+            }
+            var total = samples.Count;
+            var acc = total > 0 ? Math.Round((double)(tp + tn) / total, 4) : 0;
+            var prec = tp + fp > 0 ? Math.Round((double)tp / (tp + fp), 4) : 1.0;
+            var rec = tp + fn > 0 ? Math.Round((double)tp / (tp + fn), 4) : 1.0;
+            var f1 = prec + rec > 0 ? Math.Round(2 * prec * rec / (prec + rec), 4) : 0;
+            var fnr = tp + fn > 0 ? Math.Round((double)fn / (tp + fn), 4) : 0;
+            var fpr = tn + fp > 0 ? Math.Round((double)fp / (tn + fp), 4) : 0;
+            var meanLat = latencies.Count > 0 ? Math.Round(latencies.Average(), 2) : 0;
+            return new ModelEvaluationMetrics(total, tp, tn, fp, fn, acc, prec, rec, f1, fnr, fpr, meanLat);
+        }
+
+        var baseline = ComputeMetrics(request.Samples, useCandidate: false);
+        var candidate = ComputeMetrics(request.Samples, useCandidate: true);
+
+        var newFns = new List<string>();
+        var resolvedFns = new List<string>();
+        foreach (var s in request.Samples)
+        {
+            if (!IsDefect(s.GroundTruthLabel)) continue;
+            var baseOk = !IsDefect(s.BaselinePrediction);
+            var candOk = !IsDefect(s.CandidatePrediction);
+            if (!baseOk && candOk) newFns.Add(s.SampleId);
+            else if (baseOk && !candOk) resolvedFns.Add(s.SampleId);
+        }
+
+        var accDelta = Math.Round(candidate.Accuracy - baseline.Accuracy, 4);
+        var f1Delta = Math.Round(candidate.F1Score - baseline.F1Score, 4);
+        var fnrDelta = Math.Round(candidate.FalseNegativeRate - baseline.FalseNegativeRate, 4);
+        var fprDelta = Math.Round(candidate.FalsePositiveRate - baseline.FalsePositiveRate, 4);
+
+        var recommendPromote = newFns.Count == 0
+            && candidate.FalseNegativeRate <= baseline.FalseNegativeRate + 1e-9
+            && (candidate.F1Score > baseline.F1Score || (Math.Abs(f1Delta) < 1e-9 && candidate.Accuracy >= baseline.Accuracy));
+        var decisionReason = newFns.Count > 0
+            ? $"新模型在缺陷样本 [{string.Join(", ", newFns)}] 上引入了新增漏检，建议拒绝晋升。"
+            : recommendPromote
+                ? $"新模型零新增漏检，F1 变化 {f1Delta:+0.000;-0.000;0.000}、准确率变化 {accDelta:+0.0%;-0.0%;0.0%}，建议进入人工审批晋升。"
+                : $"新模型未超越旧模型（F1 变化 {f1Delta:+0.000;-0.000;0.000}，漏检率变化 {fnrDelta:+0.0%;-0.0%;0.0%}），建议继续优化或保留旧模型。";
+
+        var evalId = $"gov-gt-{Guid.NewGuid():N}"[..20];
+        var now = DateTimeOffset.UtcNow;
+        await auditStore.RecordAsync(new AiInvocationTrace(
+            TraceId: $"ai-gov-{Guid.NewGuid():N}"[..22],
+            Purpose: "model-ground-truth-evaluate",
+            PlanId: null,
+            SuggestionId: null,
+            Actor: user?.Identity?.Name,
+            Role: user?.FindFirstValue(ClaimTypes.Role),
+            SystemPrompt: ShadowSystemPrompt,
+            UserPrompt: $"baseline={request.BaselineModelId}, candidate={request.CandidateModelId}, samples={request.Samples.Count}",
+            ProviderId: "local-rules",
+            ModelVersion: "deterministic-rules-v1",
+            IsLocalProvider: true,
+            ToolCalls: [new AiToolCallRecord("GroundTruthModelEvaluator", $"samples={request.Samples.Count}", "Success", 0, decisionReason)],
+            FinalStatus: "Completed",
+            FinalResultSummary: decisionReason,
+            ApprovalId: null,
+            PreExecutionVersionId: null,
+            RegressionStatus: null,
+            CreatedAt: now,
+            CompletedAt: DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+
+        return new ModelGroundTruthEvaluateResponse(
+            EvaluationId: evalId,
+            BaselineModelId: request.BaselineModelId.Trim(),
+            CandidateModelId: request.CandidateModelId.Trim(),
+            BaselineMetrics: baseline,
+            CandidateMetrics: candidate,
+            AccuracyDelta: accDelta,
+            F1Delta: f1Delta,
+            FalseNegativeRateDelta: fnrDelta,
+            FalsePositiveRateDelta: fprDelta,
+            RecommendPromote: recommendPromote,
+            DecisionReason: decisionReason,
+            NewFalseNegativeSampleIds: newFns,
+            ResolvedFalseNegativeSampleIds: resolvedFns,
             CreatedAt: now);
     }
 

@@ -16,7 +16,29 @@ public sealed record FailureAnalysisInput(
     double? CurrentOffsetX = null,
     double? CurrentOffsetY = null,
     int HistoricalFalsePositivesCount = 0,
-    int RecentNgToOkCountForJob = 0);
+    int RecentNgToOkCountForJob = 0,
+    double? HistoricalOkValidCalipers = null,
+    double? HistoricalOkMeanContrast = null,
+    string? HistoricalOkRunId = null);
+
+public sealed record FailureAnalysisQuickAction(
+    string ActionId,
+    string Label,
+    string Description);
+
+public sealed record AutoFailureDiagnosisSummary(
+    string AbnormalNodeId,
+    string AbnormalNodeName,
+    string AbnormalNodeType,
+    string PrimarySuspectCause,
+    string? HistoricalOkValidCalipersText,
+    string? CurrentValidCalipersText,
+    double? HistoricalOkContrast,
+    double? CurrentContrast,
+    double? CurrentMinContrast,
+    string? HistoricalOkRunId,
+    string AdviceText,
+    IReadOnlyList<FailureAnalysisQuickAction> QuickActions);
 
 public sealed record FirstFailingNodeFinding(
     string NodeId,
@@ -94,7 +116,8 @@ public sealed record DetectionFailureAnalysisReport(
     NewNormalAppearanceFinding NewNormalAppearance,
     MissesRiskFinding MissesRisk,
     FailureAnalysisRecommendation? Recommendation,
-    DateTimeOffset AnalyzedAt);
+    DateTimeOffset AnalyzedAt,
+    AutoFailureDiagnosisSummary? AutoDiagnosis = null);
 
 /// <summary>
 /// 误检漏检自动分析引擎：
@@ -120,14 +143,17 @@ public static class DetectionFailureAnalyzer
         ArgumentNullException.ThrowIfNull(input.NodeReports);
 
         var direction = string.Equals(input.OriginalDisposition, "NG", StringComparison.OrdinalIgnoreCase)
-            && string.Equals(input.UpdatedDisposition, "OK", StringComparison.OrdinalIgnoreCase)
-            ? "NG_TO_OK"
-            : string.Equals(input.OriginalDisposition, "OK", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(input.UpdatedDisposition, "NG", StringComparison.OrdinalIgnoreCase)
-                ? "OK_TO_NG"
-                : $"{input.OriginalDisposition}_TO_{input.UpdatedDisposition}";
+            && string.Equals(input.UpdatedDisposition, "NG", StringComparison.OrdinalIgnoreCase)
+            ? "AUTO_NG_DIAGNOSIS"
+            : string.Equals(input.OriginalDisposition, "NG", StringComparison.OrdinalIgnoreCase)
+                && string.Equals(input.UpdatedDisposition, "OK", StringComparison.OrdinalIgnoreCase)
+                ? "NG_TO_OK"
+                : string.Equals(input.OriginalDisposition, "OK", StringComparison.OrdinalIgnoreCase)
+                    && string.Equals(input.UpdatedDisposition, "NG", StringComparison.OrdinalIgnoreCase)
+                    ? "OK_TO_NG"
+                    : $"{input.OriginalDisposition}_TO_{input.UpdatedDisposition}";
 
-        var isFalsePositive = direction == "NG_TO_OK";
+        var isFalsePositive = direction is "NG_TO_OK" or "AUTO_NG_DIAGNOSIS";
         var orderedReports = input.NodeReports
             .OrderBy(r => r.ExecutionSequence)
             .ToArray();
@@ -137,7 +163,7 @@ public static class DetectionFailureAnalyzer
 
         // 2 & 3. 哪个参数导致判定失败 & 缺陷面积/特征是否接近阈值
         var (suspectParam, thresholdProximity) = AnalyzeParameterAndProximity(
-            input.Workflow, firstFailing, orderedReports, isFalsePositive);
+            input.Workflow, firstFailing, orderedReports, direction == "NG_TO_OK");
 
         // 4. 定位结果是否偏移
         var alignmentShift = AnalyzeAlignmentShift(input, orderedReports);
@@ -172,6 +198,8 @@ public static class DetectionFailureAnalyzer
                 CandidateRecipeEligible: false);
         }
 
+        var autoDiagnosis = BuildAutoDiagnosis(input, firstFailing, suspectParam, orderedReports, brightnessAnomaly);
+
         return new DetectionFailureAnalysisReport(
             AnalysisId: Guid.NewGuid().ToString("N"),
             RunId: input.RunId,
@@ -184,7 +212,96 @@ public static class DetectionFailureAnalyzer
             NewNormalAppearance: newNormal,
             MissesRisk: missesRisk,
             Recommendation: recommendation,
-            AnalyzedAt: DateTimeOffset.UtcNow);
+            AnalyzedAt: DateTimeOffset.UtcNow,
+            AutoDiagnosis: autoDiagnosis);
+    }
+
+    private static AutoFailureDiagnosisSummary? BuildAutoDiagnosis(
+        FailureAnalysisInput input,
+        FirstFailingNodeFinding? firstFailing,
+        SuspectParameterFinding? suspectParam,
+        IReadOnlyList<NodeRunReport> orderedReports,
+        BrightnessAnomalyFinding brightnessAnomaly)
+    {
+        if (firstFailing is null) return null;
+
+        var report = orderedReports.FirstOrDefault(r => string.Equals(r.NodeId, firstFailing.NodeId, StringComparison.OrdinalIgnoreCase));
+        var nodeDef = input.Workflow.Nodes.FirstOrDefault(n => string.Equals(n.Id, firstFailing.NodeId, StringComparison.OrdinalIgnoreCase));
+
+        double? totalCalipers = null;
+        if (nodeDef?.Parameters is not null && TryGetNumericParam(nodeDef.Parameters, "caliperCount", out var cp))
+            totalCalipers = cp;
+        else if (report is not null && TryGetNumericSummary(report.Summary, "caliperCount", out var cs))
+            totalCalipers = cs;
+
+        double? currentValid = null;
+        if (report is not null)
+        {
+            foreach (var key in new[] { "validCaliperCount", "validCalipers", "sampleCount", "inlierCount", "edgePoints" })
+            {
+                if (TryGetNumericSummary(report.Summary, key, out var v)) { currentValid = v; break; }
+            }
+        }
+
+        double? currentContrast = null;
+        if (report is not null)
+        {
+            foreach (var key in new[] { "meanEdgeContrast", "meanContrast", "edgeContrast" })
+            {
+                if (TryGetNumericSummary(report.Summary, key, out var v)) { currentContrast = v; break; }
+            }
+        }
+
+        double? currentMinContrast = null;
+        if (nodeDef?.Parameters is not null && TryGetNumericParam(nodeDef.Parameters, "minContrast", out var mc))
+            currentMinContrast = mc;
+
+        double? overexposedRatio = null;
+        if (report is not null && TryGetNumericSummary(report.Summary, "overexposedRatio", out var ov))
+            overexposedRatio = ov;
+
+        var primaryCause = overexposedRatio is > 0.02 || brightnessAnomaly.HasAnomaly
+            ? "局部反光导致有效边缘数量下降"
+            : currentContrast is { } cc && currentMinContrast is { } cmc && cc < cmc
+                ? "边缘对比度低于阈值导致有效边缘数量下降"
+                : firstFailing.Reason;
+
+        string? histCalipersText = input.HistoricalOkValidCalipers is { } hv
+            ? (totalCalipers is { } tc ? $"{Math.Round(hv)}/{Math.Round(tc)}" : $"{Math.Round(hv)}")
+            : null;
+        string? currCalipersText = currentValid is { } cv
+            ? (totalCalipers is { } tc2 ? $"{Math.Round(cv)}/{Math.Round(tc2)}" : $"{Math.Round(cv)}")
+            : null;
+
+        var adviceParts = new List<string>();
+        if (overexposedRatio is > 0.02 || brightnessAnomaly.HasAnomaly)
+            adviceParts.Add("建议优先检查光源角度与曝光");
+        if (suspectParam is not null)
+            adviceParts.Add($"试验将 {suspectParam.ParameterName} 从 {suspectParam.CurrentValue}{suspectParam.Unit} 调整到 {suspectParam.SuggestedValue}{suspectParam.Unit}");
+        adviceParts.Add("并使用历史样本验证误检和漏检变化。");
+
+        var quickActions = new FailureAnalysisQuickAction[]
+        {
+            new("view-anomaly-region", "查看异常区域", "打开异常节点叠加图与回放调试视图"),
+            new("compare-historical-ok", "对比历史 OK 图片", "与最近一次历史 OK 运行图像同屏对比"),
+            new("generate-candidate-params", "生成候选参数", "生成包含推荐参数的修改计划草案"),
+            new("batch-replay-verify", "批量回放验证", "在独立验证集上运行离线批量回放"),
+            new("save-verified-case", "保存已验证案例", "将验证通过的定位与调参结论沉淀为历史案例")
+        };
+
+        return new AutoFailureDiagnosisSummary(
+            AbnormalNodeId: firstFailing.NodeId,
+            AbnormalNodeName: firstFailing.NodeName,
+            AbnormalNodeType: firstFailing.NodeType,
+            PrimarySuspectCause: primaryCause,
+            HistoricalOkValidCalipersText: histCalipersText,
+            CurrentValidCalipersText: currCalipersText,
+            HistoricalOkContrast: input.HistoricalOkMeanContrast,
+            CurrentContrast: currentContrast,
+            CurrentMinContrast: currentMinContrast,
+            HistoricalOkRunId: input.HistoricalOkRunId,
+            AdviceText: string.Join("，", adviceParts),
+            QuickActions: quickActions);
     }
 
     private static FirstFailingNodeFinding? FindFirstFailingNode(

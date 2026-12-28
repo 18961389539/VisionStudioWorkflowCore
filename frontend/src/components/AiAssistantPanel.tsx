@@ -59,6 +59,11 @@ export default function AiAssistantPanel({
         {text('隐私：', 'Privacy: ')}{session.status.privacy.dataResidency}
       </Tag>
       <Tag color={session.status.imageLeavesHost ? 'red' : 'green'}>{text('图像不上传', 'Images stay local')}</Tag>
+      {session.status.allowedDataFields && session.status.allowedDataFields.length > 0 && (
+        <Tag color="cyan">
+          {text('允许发送字段：', 'Allowed fields: ')}{session.status.allowedDataFields.join('、')}
+        </Tag>
+      )}
       <label className="ai-keep-open-toggle">
         <Switch size="small" checked={keepOpenOnApply} onChange={setKeepOpenOnApply} />
         <span>{text('应用后保持打开', 'Keep open after apply')}</span>

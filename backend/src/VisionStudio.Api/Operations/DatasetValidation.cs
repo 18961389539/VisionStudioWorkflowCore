@@ -25,7 +25,11 @@ public sealed record ValidationDatasetItem(
     string SourceDisposition,
     string DisplayName,
     bool ReplayReady,
-    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null);
+    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null,
+    string? ProductSerialNumber = null,
+    string? ProductionBatch = null,
+    string? CaptureGroupId = null,
+    string? ImageContentHash = null);
 public sealed record ValidationDatasetDetail(ValidationDatasetSummary Dataset, IReadOnlyList<ValidationDatasetItem> Items);
 public sealed record CreateValidationDatasetRequest(string Name, string? Description = null);
 public sealed record ValidationDatasetItemInput(
@@ -33,7 +37,11 @@ public sealed record ValidationDatasetItemInput(
     string SourceRef,
     string ExpectedDisposition,
     string? Note = null,
-    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null);
+    IReadOnlyList<VisionStudio.Optimization.DefectAnnotation>? DefectAnnotations = null,
+    string? ProductSerialNumber = null,
+    string? ProductionBatch = null,
+    string? CaptureGroupId = null,
+    string? ImageContentHash = null);
 public sealed record AddValidationDatasetItemsRequest(IReadOnlyList<ValidationDatasetItemInput> Items);
 public sealed record UpdateValidationDatasetItemRequest(
     string ExpectedDisposition,
@@ -142,18 +150,30 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
             {
                 var trace = await traces.GetAsync(row.SourceRef, ct);
                 var replayReady = trace is not null && (trace.HasReplayInput || trace.HasReplayFrameSet);
-                items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", replayReady, defectAnnotations));
+                items.Add(new ValidationDatasetItem(
+                    row.ItemId, datasetId, row.SourceKind, row.SourceRef, row.SourceRef,
+                    row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt,
+                    trace?.Disposition ?? "MISSING", trace?.WorkflowName ?? "Missing trace", replayReady,
+                    defectAnnotations, row.ProductSerialNumber, row.ProductionBatch, row.CaptureGroupId, row.ImageContentHash));
             }
             else
             {
                 try
                 {
                     var path = media.ResolveItemPath(row.SourceRef);
-                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, row.ExpectedDisposition, Path.GetFileName(path), true, defectAnnotations));
+                    items.Add(new ValidationDatasetItem(
+                        row.ItemId, datasetId, row.SourceKind, row.SourceRef, null,
+                        row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt,
+                        row.ExpectedDisposition, Path.GetFileName(path), true,
+                        defectAnnotations, row.ProductSerialNumber, row.ProductionBatch, row.CaptureGroupId, row.ImageContentHash));
                 }
                 catch
                 {
-                    items.Add(new ValidationDatasetItem(row.ItemId, datasetId, row.SourceKind, row.SourceRef, null, row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt, "MISSING", row.SourceRef, false, defectAnnotations));
+                    items.Add(new ValidationDatasetItem(
+                        row.ItemId, datasetId, row.SourceKind, row.SourceRef, null,
+                        row.ExpectedDisposition, row.Note, row.SortOrder, row.AddedAt,
+                        "MISSING", row.SourceRef, false,
+                        defectAnnotations, row.ProductSerialNumber, row.ProductionBatch, row.CaptureGroupId, row.ImageContentHash));
                 }
             }
         }
@@ -215,7 +235,11 @@ public sealed class DatasetValidationStore(IVisionStudioDbFactory dbFactory, Tra
                     Note = input.Note?.Trim(),
                     SortOrder = nextSort++,
                     AddedAt = DateTimeOffset.UtcNow,
-                    DefectAnnotationsJson = annotationsJson
+                    DefectAnnotationsJson = annotationsJson,
+                    ProductSerialNumber = string.IsNullOrWhiteSpace(input.ProductSerialNumber) ? null : input.ProductSerialNumber.Trim(),
+                    ProductionBatch = string.IsNullOrWhiteSpace(input.ProductionBatch) ? null : input.ProductionBatch.Trim(),
+                    CaptureGroupId = string.IsNullOrWhiteSpace(input.CaptureGroupId) ? null : input.CaptureGroupId.Trim(),
+                    ImageContentHash = string.IsNullOrWhiteSpace(input.ImageContentHash) ? null : input.ImageContentHash.Trim()
                 });
             }
         }

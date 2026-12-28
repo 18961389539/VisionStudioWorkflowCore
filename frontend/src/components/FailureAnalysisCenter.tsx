@@ -26,6 +26,21 @@ type FailureAnalysisRecommendation = {
   candidateRecipeEligible: boolean;
 };
 
+type AutoFailureDiagnosisSummary = {
+  abnormalNodeId: string;
+  abnormalNodeName: string;
+  abnormalNodeType: string;
+  primarySuspectCause: string;
+  historicalOkValidCalipersText?: string | null;
+  currentValidCalipersText?: string | null;
+  historicalOkContrast?: number | null;
+  currentContrast?: number | null;
+  currentMinContrast?: number | null;
+  historicalOkRunId?: string | null;
+  adviceText: string;
+  quickActions: { actionId: string; label: string; description: string }[];
+};
+
 type FailureAnalysisReport = {
   analysisId: string;
   runId: string;
@@ -39,6 +54,7 @@ type FailureAnalysisReport = {
   missesRisk: { riskLevel: string; estimatedIntroducedMisses: number; summary: string };
   recommendation?: FailureAnalysisRecommendation | null;
   analyzedAt: string;
+  autoDiagnosis?: AutoFailureDiagnosisSummary | null;
 };
 
 type FailureAnalysisRecord = {
@@ -75,6 +91,8 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
   const [directionFilter, setDirectionFilter] = useState<string>('ALL');
   const [replayOpen, setReplayOpen] = useState(false);
   const [previewBroken, setPreviewBroken] = useState(false);
+  const [ngRunIdInput, setNgRunIdInput] = useState('');
+  const [compareOkOpen, setCompareOkOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -172,6 +190,25 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
     }
   };
 
+  const analyzeNgRun = async () => {
+    const target = ngRunIdInput.trim();
+    if (!target) {
+      void messageApi.warning(text('请输入 NG 运行记录 ID (RunId)', 'Please enter an NG RunId'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const created = await apiJson<FailureAnalysisRecord>(faApi.analyzeNg(target), { method: 'POST' });
+      setRecords(prev => [created, ...prev.filter(r => r.report.analysisId !== created.report.analysisId)]);
+      setSelectedId(created.report.analysisId);
+      void messageApi.success(text('已完成 NG 失败自动定位分析', 'Completed AI failure localization analysis'));
+    } catch (err) {
+      void messageApi.error(err instanceof Error ? err.message : text('AI 分析本次失败出错', 'Failed to analyze NG run'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const summaryRows = rec ? [
     { item: text('误检节点', 'Suspect Node'), value: rec.suspectNodeName },
     { item: text(`当前 ${rec.parameterName}`, `Current ${rec.parameterName}`), value: `${rec.currentValue} ${rec.unit}`.trim() },
@@ -189,8 +226,22 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
         type="info"
         showIcon
         style={{ marginBottom: 12 }}
-        title={text('当人工将图像从 NG 改判为 OK 时，系统自动追踪首错节点、判定参数、阈值边界、定位偏移、亮度漂移与新正常外观；所有调参建议必须经独立验证集验证（新增漏检 = 0）后才可进入候选配方。',
-          'When an operator overrides NG to OK, the center automatically diagnoses the first failing node, causing parameter, threshold proximity, alignment shift, brightness anomaly, and new normal appearance. All suggestions require independent dataset verification before entering a candidate recipe.')}
+        title={text('打开任意 NG 运行记录点击「AI 分析本次失败」，或在追溯面板将 NG 改判为 OK 时，系统自动追溯首错节点、历史正常基线并给出 5 项快捷排查与验证操作。',
+          'Click "AI Analyze Failure" on an NG run or override a trace from NG to OK to locate the first failing node, compare against historical OK baselines, and run the 5 quick actions.')}
+        action={
+          <Space size={6}>
+            <Input
+              size="small"
+              style={{ width: 200 }}
+              value={ngRunIdInput}
+              onChange={(e) => setNgRunIdInput(e.target.value)}
+              placeholder={text('输入 NG RunId', 'Enter NG RunId')}
+            />
+            <Button size="small" type="primary" loading={busy} onClick={() => void analyzeNgRun()}>
+              {text('AI 分析本次失败', 'AI Analyze Failure')}
+            </Button>
+          </Space>
+        }
       />
       {loadError && (
         <Alert
@@ -263,6 +314,87 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
         <Col xs={24} lg={15}>
           {selected ? (
             <Space orientation="vertical" style={{ width: '100%' }} size={12}>
+              {selected.report.autoDiagnosis && (
+                <Card
+                  size="small"
+                  title={text('自动故障定位报告（检测失败分析）', 'Auto Failure Localization Report')}
+                  extra={<Tag color="red">{selected.report.autoDiagnosis.abnormalNodeName}</Tag>}
+                >
+                  <Descriptions size="small" column={2} bordered style={{ marginBottom: 10 }}>
+                    <Descriptions.Item label={text('异常节点', 'Abnormal Node')}>
+                      {`${selected.report.autoDiagnosis.abnormalNodeName} (${selected.report.autoDiagnosis.abnormalNodeType})`}
+                    </Descriptions.Item>
+                    <Descriptions.Item label={text('主要疑因', 'Primary Suspect')}>
+                      {selected.report.autoDiagnosis.primarySuspectCause}
+                    </Descriptions.Item>
+                    {selected.report.autoDiagnosis.historicalOkValidCalipersText && (
+                      <Descriptions.Item label={text('历史正常有效卡尺', 'Historical OK Calipers')}>
+                        {selected.report.autoDiagnosis.historicalOkValidCalipersText}
+                      </Descriptions.Item>
+                    )}
+                    {selected.report.autoDiagnosis.currentValidCalipersText && (
+                      <Descriptions.Item label={text('本次有效卡尺', 'Current Valid Calipers')}>
+                        {selected.report.autoDiagnosis.currentValidCalipersText}
+                      </Descriptions.Item>
+                    )}
+                    {selected.report.autoDiagnosis.historicalOkContrast != null && (
+                      <Descriptions.Item label={text('历史平均边缘对比度', 'Historical Contrast')}>
+                        {selected.report.autoDiagnosis.historicalOkContrast}
+                      </Descriptions.Item>
+                    )}
+                    {selected.report.autoDiagnosis.currentContrast != null && (
+                      <Descriptions.Item label={text('本次平均边缘对比度', 'Current Contrast')}>
+                        {selected.report.autoDiagnosis.currentContrast}
+                      </Descriptions.Item>
+                    )}
+                    {selected.report.autoDiagnosis.currentMinContrast != null && (
+                      <Descriptions.Item label={text('当前最小对比度阈值', 'Current MinContrast')} span={2}>
+                        {selected.report.autoDiagnosis.currentMinContrast}
+                      </Descriptions.Item>
+                    )}
+                    <Descriptions.Item label={text('排查与调参建议', 'Advice')} span={2}>
+                      {selected.report.autoDiagnosis.adviceText}
+                    </Descriptions.Item>
+                  </Descriptions>
+                  <Space wrap>
+                    <Button size="small" onClick={() => setReplayOpen(true)}>
+                      {text('查看异常区域', 'View Anomaly Region')}
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={!selected.report.autoDiagnosis.historicalOkRunId}
+                      onClick={() => setCompareOkOpen(true)}
+                    >
+                      {text('对比历史 OK 图片', 'Compare Historical OK')}
+                    </Button>
+                    <Button
+                      size="small"
+                      disabled={!selected.report.suspectParameter}
+                      onClick={() => {
+                        const sp = selected.report.suspectParameter;
+                        if (sp) void messageApi.info(text(
+                          `候选参数：${sp.parameterName} (${sp.currentValue} → ${sp.suggestedValue}${sp.unit})`,
+                          `Candidate parameter: ${sp.parameterName} (${sp.currentValue} → ${sp.suggestedValue}${sp.unit})`
+                        ));
+                      }}
+                    >
+                      {text('生成候选参数', 'Generate Candidate Params')}
+                    </Button>
+                    <Button size="small" loading={busy} onClick={() => void verifyOnDataset()}>
+                      {text('批量回放验证', 'Batch Replay Verify')}
+                    </Button>
+                    <Button
+                      size="small"
+                      type="primary"
+                      disabled={!selected.report.recommendation?.candidateRecipeEligible}
+                      loading={busy}
+                      onClick={() => void promoteCandidate()}
+                    >
+                      {text('保存已验证案例', 'Save Verified Case')}
+                    </Button>
+                  </Space>
+                </Card>
+              )}
               <Card
                 size="small"
                 title={text('7 项自动根因诊断', '7-Point Automated Diagnostics')}
@@ -403,6 +535,36 @@ export default function FailureAnalysisCenter({ open = true, onClose, embedded =
           )}
         </Col>
       </Row>
+      {compareOkOpen && selected?.report.autoDiagnosis?.historicalOkRunId && (
+        <Modal
+          open={compareOkOpen}
+          width={860}
+          title={text('NG 异常图像 vs 历史 OK 图像对比', 'NG Anomaly vs Historical OK Comparison')}
+          footer={null}
+          onCancel={() => setCompareOkOpen(false)}
+        >
+          <Row gutter={12}>
+            <Col span={12}>
+              <Card size="small" title={text(`当前 NG (${selected.report.runId})`, `Current NG (${selected.report.runId})`)}>
+                <img
+                  src={tracesApi.preview(selected.report.runId)}
+                  alt={selected.report.runId}
+                  style={{ width: '100%', maxHeight: 320, objectFit: 'contain' }}
+                />
+              </Card>
+            </Col>
+            <Col span={12}>
+              <Card size="small" title={text(`历史 OK (${selected.report.autoDiagnosis.historicalOkRunId})`, `Historical OK (${selected.report.autoDiagnosis.historicalOkRunId})`)}>
+                <img
+                  src={tracesApi.preview(selected.report.autoDiagnosis.historicalOkRunId)}
+                  alt={selected.report.autoDiagnosis.historicalOkRunId}
+                  style={{ width: '100%', maxHeight: 320, objectFit: 'contain' }}
+                />
+              </Card>
+            </Col>
+          </Row>
+        </Modal>
+      )}
       {replayOpen && selected && (
         <Suspense fallback={null}>
           <ReplayDebuggerPanel

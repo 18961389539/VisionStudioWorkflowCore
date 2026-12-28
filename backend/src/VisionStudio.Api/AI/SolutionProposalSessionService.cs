@@ -20,7 +20,8 @@ public sealed record SolutionUploadedSampleRequest(
     bool HasDepthChannel = false,
     string? ProductionBatch = null,
     string? CaptureGroupId = null,
-    string? ImageContentHash = null);
+    string? ImageContentHash = null,
+    string? SourceKind = null);
 
 public sealed record StartSolutionSessionRequest(
     string Requirement,
@@ -486,7 +487,12 @@ public sealed class SolutionProposalSessionService(
                     item.ItemId,
                     item.ExpectedDisposition,
                     ImageRef: item.SourceRef,
-                    DefectTypes: defects));
+                    DefectTypes: defects,
+                    ProductSerialNumber: item.ProductSerialNumber,
+                    ProductionBatch: item.ProductionBatch,
+                    CaptureGroupId: item.CaptureGroupId,
+                    ImageContentHash: item.ImageContentHash,
+                    SourceKind: item.SourceKind));
 
                 string? path = null;
                 if (string.Equals(item.SourceKind, "MEDIA", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(item.SourceRef))
@@ -525,7 +531,8 @@ public sealed class SolutionProposalSessionService(
                     ProductSerialNumber: s.ProductSerialNumber,
                     ProductionBatch: s.ProductionBatch,
                     CaptureGroupId: s.CaptureGroupId,
-                    ImageContentHash: s.ImageContentHash));
+                    ImageContentHash: s.ImageContentHash,
+                    SourceKind: s.SourceKind ?? (imageRef is null ? null : "MEDIA")));
 
                 images.Add(new SampleImageInput(
                     s.SampleId,

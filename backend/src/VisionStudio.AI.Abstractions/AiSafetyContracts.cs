@@ -67,6 +67,25 @@ public sealed record AiPlanImpactScope(
     string? RequiredCapability,
     string Summary);
 
+/// <summary>统一回归验收状态。</summary>
+public static class AiRegressionStatuses
+{
+    public const string Passed = "Passed";
+    public const string Failed = "Failed";
+    public const string InsufficientEvidence = "InsufficientEvidence";
+    public const string PendingReview = "PendingReview";
+    public const string Timeout = "Timeout";
+    public const string CompileOnly = "CompileOnly";
+    public const string Cancelled = "Cancelled";
+}
+
+/// <summary>按样本编号逐一对比基线与候选方案的回归差异，防止“总数不变但新增漏检工件”。</summary>
+public sealed record AiRegressionSampleDiff(
+    IReadOnlyList<string> NewFalseNegatives,
+    IReadOnlyList<string> NewFalsePositives,
+    IReadOnlyList<string> ResolvedFalseNegatives,
+    IReadOnlyList<string> NewErrors);
+
 /// <summary>执行后自动回归测试结果。</summary>
 public sealed record AiRegressionResult(
     string Status,
@@ -82,7 +101,10 @@ public sealed record AiRegressionResult(
     double? FalseNgRate,
     double? P99DurationMs,
     string Message,
-    DateTimeOffset ExecutedAt);
+    DateTimeOffset ExecutedAt,
+    double? Coverage = null,
+    IReadOnlyList<string>? EvidenceIssues = null,
+    AiRegressionSampleDiff? SampleDiff = null);
 
 /// <summary>AI 修改计划：先生成计划并分析影响范围，经权限/审批闸门后才允许执行。</summary>
 public sealed record AiModificationPlan(
@@ -113,7 +135,8 @@ public sealed record AiModificationPlan(
     DateTimeOffset? ExecutedAt = null,
     string? RolledBackBy = null,
     DateTimeOffset? RolledBackAt = null,
-    string? Error = null);
+    string? Error = null,
+    string? BaseRevision = null);
 
 public sealed record CreateAiModificationPlanRequest(
     string Title,
@@ -132,12 +155,14 @@ public sealed record CreateAiModificationPlanRequest(
     string? SystemPrompt = null,
     string? UserPrompt = null,
     string? ProviderId = null,
-    string? ModelVersion = null);
+    string? ModelVersion = null,
+    string? ExpectedRevision = null);
 
 public sealed record ExecuteAiModificationPlanRequest(
     string? Note = null,
     string? DatasetId = null,
-    bool AutoRollbackOnRegressionFailure = false);
+    bool AutoRollbackOnRegressionFailure = false,
+    string? ExpectedRevision = null);
 
 public sealed record RollbackAiModificationPlanRequest(
     string? Note = null);
@@ -233,12 +258,29 @@ public sealed record AiCaseMemoryEntry(
     IReadOnlyList<string> Tags,
     string ResolutionSummary,
     string? CreatedBy,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    double? BaselineAccuracy = null,
+    double? BaselineFalseNegativeRate = null,
+    double? RegressionFalseNegativeRate = null,
+    double? BaselineFalsePositiveRate = null,
+    double? RegressionFalsePositiveRate = null,
+    int? SampleCount = null);
 
 public sealed record AiCaseMatchResult(
     AiCaseMemoryEntry Case,
     double SimilarityScore,
     IReadOnlyList<string> MatchedReasons);
+
+public sealed record AiCaseParameterRecommendation(
+    string NodeType,
+    string Parameter,
+    string RecommendedValue,
+    int SupportingCaseCount,
+    double AverageEffectivenessScore,
+    double? AverageAccuracyGain,
+    double? AverageFalseNegativeReduction,
+    IReadOnlyList<string> SourceCaseIds,
+    string Rationale);
 
 public sealed record AiWorkflowRefactorRequest(
     string Instruction,

@@ -30,6 +30,7 @@ export type AiPrivacyPolicy = {
   allowCloudProviders: boolean;
   allowImageUpload: boolean;
   dataResidency: string;
+  mode?: string;
 };
 
 export type AiStatus = {
@@ -39,6 +40,10 @@ export type AiStatus = {
   imageLeavesHost: boolean;
   suggestionCount: number;
   guardrails: string[];
+  effectiveMode?: string;
+  effectiveModeLabel?: string;
+  activeModelName?: string;
+  allowedDataFields?: string[];
 };
 
 export type CircleDiagnosticFinding = {
@@ -47,6 +52,8 @@ export type CircleDiagnosticFinding = {
   message: string;
 };
 
+export type AiRecommendationActionKind = 'DirectApply' | 'CanvasManual' | 'FieldReference';
+
 export type CircleParameterRecommendation = {
   parameter: string;
   currentValue: string;
@@ -54,6 +61,19 @@ export type CircleParameterRecommendation = {
   reason: string;
   confidence: number;
   risk: string;
+  actionKind?: AiRecommendationActionKind;
+  canOneClickApply?: boolean;
+  validationNote?: string | null;
+};
+
+export type CircleDiagnosticMetric = {
+  name: string;
+  actualValue?: string | null;
+  allowedValue?: string | null;
+  deviation?: string | null;
+  dataSource: string;
+  validity: string;
+  isOutOfLimit: string;
 };
 
 export type CircleDiagnosticAnalysis = {
@@ -64,6 +84,7 @@ export type CircleDiagnosticAnalysis = {
   findings: CircleDiagnosticFinding[];
   recommendations: CircleParameterRecommendation[];
   evidence: string[];
+  metrics?: CircleDiagnosticMetric[] | null;
 };
 
 export type CircleDiagnosticNarrative = {

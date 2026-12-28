@@ -24,22 +24,28 @@ public static class CircleTuningAdvisor
         if (string.IsNullOrWhiteSpace(input.NodeId))
             throw new ArgumentException("NodeId is required.", nameof(input));
         RequireFinite(input.NominalRadius, nameof(input.NominalRadius));
-        RequireFinite(input.FitError, nameof(input.FitError));
+        RequireFiniteIfPresent(input.FitError, nameof(input.FitError));
         RequireFinite(input.MinContrast, nameof(input.MinContrast));
-        RequireFinite(input.MeanEdgeContrast, nameof(input.MeanEdgeContrast));
+        RequireFiniteIfPresent(input.MeanEdgeContrast, nameof(input.MeanEdgeContrast));
         RequireFinite(input.RadialBand, nameof(input.RadialBand));
         RequireFinite(input.Sigma, nameof(input.Sigma));
+        RequireFiniteIfPresent(input.OverexposedRatio, nameof(input.OverexposedRatio));
 
         var findings = new List<CircleDiagnosticFinding>();
         var recommendations = new Dictionary<string, CircleParameterRecommendation>(StringComparer.Ordinal);
         var evidence = new List<string>
         {
-            $"validCalipers={input.ValidCaliperCount}/{input.CaliperCount}",
-            $"fitError={Format(input.FitError)}px",
-            $"meanEdgeContrast={Format(input.MeanEdgeContrast)}",
+            $"found={input.Found}",
+            $"caliperCount={input.CaliperCount}",
             $"minContrast={Format(input.MinContrast)}",
             $"radialBand={Format(input.RadialBand)}px"
         };
+        if (input.ValidCaliperCount is { } validCountEvidence)
+            evidence.Add($"validCalipers={validCountEvidence}/{input.CaliperCount}");
+        if (input.FitError is { } fitErrorEvidence)
+            evidence.Add($"fitError={Format(fitErrorEvidence)}px");
+        if (input.MeanEdgeContrast is { } contrastEvidence)
+            evidence.Add($"meanEdgeContrast={Format(contrastEvidence)}");
 
         void AddFinding(string reasonCode, string severity, string message)
             => findings.Add(new CircleDiagnosticFinding(reasonCode, severity, message));
@@ -66,14 +72,14 @@ public static class CircleTuningAdvisor
                 $"运行报告给出失败原因“{DescribeFailure(input.FailureReason)}”；以下建议先解决该原因，再验证拟合质量。");
         }
 
-        // 1) 有效边缘点不足：优先增加采样数量与径向搜索带，并保留弱边缘。
+        // 1) 有效边缘点不足：缺失值不默认填 0，仅在有观测值时判断。
         var minimumValid = Math.Max(3, (int)Math.Ceiling(input.CaliperCount * 0.6));
-        if (input.ValidCaliperCount < minimumValid)
+        if (input.ValidCaliperCount is { } validCalipers && validCalipers < minimumValid)
         {
             AddFinding(
                 "insufficient-valid-calipers",
                 "Critical",
-                $"有效卡尺仅 {input.ValidCaliperCount}/{input.CaliperCount}（下限 {minimumValid}），"
+                $"有效卡尺仅 {validCalipers}/{input.CaliperCount}（下限 {minimumValid}），"
                 + "有效边缘点不足会放大噪声并让圆拟合失去约束。");
             var suggestedCount = Math.Min(MaxCaliperCount, Math.Max(input.CaliperCount * 2, minimumValid * 3));
             Recommend(
@@ -100,13 +106,13 @@ public static class CircleTuningAdvisor
             evidence.Add($"minimumValidCalipers={minimumValid}");
         }
 
-        // 2) 平均边缘对比度低于阈值。
-        if (input.MeanEdgeContrast < input.MinContrast)
+        // 2) 平均边缘对比度低于阈值（缺失值不参与判断）。
+        if (input.MeanEdgeContrast is { } meanEdgeContrast && meanEdgeContrast < input.MinContrast)
         {
             AddFinding(
                 "low-edge-contrast",
                 "Warning",
-                $"平均边缘对比度 {Format(input.MeanEdgeContrast)} 低于阈值 {Format(input.MinContrast)}；"
+                $"平均边缘对比度 {Format(meanEdgeContrast)} 低于阈值 {Format(input.MinContrast)}；"
                 + "先排查照明与曝光，再考虑降低阈值或平滑。");
             Recommend(
                 "minContrast",
@@ -125,23 +131,23 @@ public static class CircleTuningAdvisor
         }
 
         // 3) 图像过曝：饱和像素会直接丢失边缘梯度，这是光源/曝光问题，不应由节点参数硬扛。
-        if (input.OverexposedRatio > OverexposureWarningRatio)
+        if (input.OverexposedRatio is { } overexposedRatio && overexposedRatio > OverexposureWarningRatio)
         {
             AddFinding(
                 "overexposed",
                 "Warning",
-                $"过曝像素占比 {Percent(input.OverexposedRatio)}；饱和区域没有可用的灰度梯度，"
+                $"过曝像素占比 {Percent(overexposedRatio)}；饱和区域没有可用的灰度梯度，"
                 + "请降低曝光/增益或调整右侧光源角度。");
-            evidence.Add($"overexposedRatio={Percent(input.OverexposedRatio)}");
+            evidence.Add($"overexposedRatio={Percent(overexposedRatio)}");
         }
 
         // 4) 拟合残差超过质量门限：建议开启鲁棒拟合并适度扩大离群点剔除。
-        if (input.MaxFitErrorLimit > 0 && input.FitError > input.MaxFitErrorLimit)
+        if (input.MaxFitErrorLimit > 0 && input.FitError is { } fitError && fitError > input.MaxFitErrorLimit)
         {
             AddFinding(
                 "high-fit-residual",
                 "Critical",
-                $"拟合残差 {Format(input.FitError)}px 超过门限 {Format(input.MaxFitErrorLimit)}px；"
+                $"拟合残差 {Format(fitError)}px 超过门限 {Format(input.MaxFitErrorLimit)}px；"
                 + "可能存在反光、局部缺边或错误边缘点。");
             Recommend(
                 "maxFitOutliers",
@@ -202,10 +208,11 @@ public static class CircleTuningAdvisor
         if (input.MaxAngularGapLimitDeg is { } maxGapLimit && input.MaxAngularGapDeg is { } maxGap
             && maxGapLimit > 0 && maxGap > maxGapLimit)
         {
+            var excess = maxGap - maxGapLimit;
             AddFinding(
                 "angular-gap-large",
-                "Warning",
-                $"最大角度缺口 {Format(maxGap)}° 超过上限 {Format(maxGapLimit)}°；请检查缺口方向是否存在遮挡或反光。");
+                input.Found ? "Warning" : "Critical",
+                $"最大角度缺口 {Format(maxGap)}° 超过允许值 {Format(maxGapLimit)}°（超出 {Format(excess)}°）；请检查缺口方向是否存在遮挡或反光。");
             evidence.Add($"maxAngularGapDeg={Format(maxGap)}/{Format(maxGapLimit)}");
         }
 
@@ -217,18 +224,23 @@ public static class CircleTuningAdvisor
         {
             var average = successful.Average(sample => sample.FitError!.Value);
             evidence.Add($"historicalOkSamples={successful.Length},avgFitError={Format(average)}px");
-            if (average > 0 && input.FitError > average * 2 && input.FitError > 0.01)
+            if (average > 0 && input.FitError is { } currentFitError && currentFitError > average * 2 && currentFitError > 0.01)
             {
                 AddFinding(
                     "historical-regression",
                     "Warning",
-                    $"当前拟合残差 {Format(input.FitError)}px 是历史成功样本均值 {Format(average)}px 的 "
-                    + $"{Format(input.FitError / average)} 倍，说明本次是相对历史基线的退化。");
+                    $"当前拟合残差 {Format(currentFitError)}px 是历史成功样本均值 {Format(average)}px 的 "
+                    + $"{Format(currentFitError / average)} 倍，说明本次是相对历史基线的退化。");
             }
         }
 
         if (input.RecentFailures is { Count: > 0 })
             evidence.Add($"recentFailureSamples={input.RecentFailures.Count}");
+
+        if (!input.Found && findings.All(finding => finding.Severity != "Critical"))
+        {
+            AddFinding("circle-not-found", "Critical", "本次运行未找到圆，请结合角度缺口、有效点数与失败原因排查遮挡或边缘质量问题。");
+        }
 
         if (findings.Count == 0)
         {
@@ -240,6 +252,7 @@ public static class CircleTuningAdvisor
             : findings.Any(finding => finding.Severity == "Warning") ? "Warning" : "Info";
         var summary = BuildSummary(input, findings, recommendations.Count);
         var ordered = recommendations.Values.OrderBy(rec => Order(rec.Parameter)).ToArray();
+        var metrics = BuildMetrics(input, minimumValid);
         return new CircleDiagnosticAnalysis(
             input.NodeId,
             input.NodeType,
@@ -247,7 +260,141 @@ public static class CircleTuningAdvisor
             summary,
             findings,
             ordered,
-            evidence);
+            evidence,
+            metrics);
+    }
+
+    private static IReadOnlyList<CircleDiagnosticMetric> BuildMetrics(CircleDiagnosticInput input, int minimumValid)
+    {
+        var metrics = new List<CircleDiagnosticMetric>
+        {
+            new(
+                Name: "是否找到圆",
+                ActualValue: input.Found ? "是" : "否",
+                AllowedValue: "是",
+                Deviation: input.Found ? "0" : "未找到",
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: input.Found ? "否" : "是")
+        };
+
+        if (input.ValidCaliperCount is { } validCalipers)
+        {
+            metrics.Add(new CircleDiagnosticMetric(
+                Name: "参与拟合点数",
+                ActualValue: $"{validCalipers}/{input.CaliperCount}",
+                AllowedValue: $">= {minimumValid}",
+                Deviation: validCalipers >= minimumValid ? "0" : $"{validCalipers - minimumValid}",
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: validCalipers < minimumValid ? "是" : "否"));
+        }
+        else
+        {
+            metrics.Add(new CircleDiagnosticMetric(
+                Name: "参与拟合点数",
+                ActualValue: null,
+                AllowedValue: $">= {minimumValid}",
+                Deviation: null,
+                DataSource: "缺失",
+                Validity: "缺失",
+                IsOutOfLimit: "-"));
+        }
+
+        var hasGapLimit = input.MaxAngularGapLimitDeg is > 0;
+        if (input.MaxAngularGapDeg is { } maxGap)
+        {
+            var limit = input.MaxAngularGapLimitDeg ?? 0;
+            metrics.Add(new CircleDiagnosticMetric(
+                Name: "最大角度缺口",
+                ActualValue: $"{Format(maxGap)}°",
+                AllowedValue: hasGapLimit ? $"{Format(limit)}°" : null,
+                Deviation: hasGapLimit ? FormatSigned(maxGap - limit, "°") : null,
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: hasGapLimit ? (maxGap > limit ? "是" : "否") : "-"));
+        }
+        else
+        {
+            metrics.Add(new CircleDiagnosticMetric(
+                Name: "最大角度缺口",
+                ActualValue: null,
+                AllowedValue: hasGapLimit ? $"{Format(input.MaxAngularGapLimitDeg!.Value)}°" : null,
+                Deviation: null,
+                DataSource: "缺失",
+                Validity: "缺失",
+                IsOutOfLimit: "-"));
+        }
+
+        var hasCoverageLimit = input.MinCoverageDegLimit is > 0;
+        metrics.Add(input.CoverageDeg is { } coverage
+            ? new CircleDiagnosticMetric(
+                Name: "角度覆盖",
+                ActualValue: $"{Format(coverage)}°",
+                AllowedValue: hasCoverageLimit ? $">= {Format(input.MinCoverageDegLimit!.Value)}°" : null,
+                Deviation: hasCoverageLimit ? FormatSigned(coverage - input.MinCoverageDegLimit!.Value, "°") : null,
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: hasCoverageLimit ? (coverage < input.MinCoverageDegLimit!.Value ? "是" : "否") : "-")
+            : new CircleDiagnosticMetric(
+                Name: "角度覆盖",
+                ActualValue: null,
+                AllowedValue: hasCoverageLimit ? $">= {Format(input.MinCoverageDegLimit!.Value)}°" : null,
+                Deviation: null,
+                DataSource: "缺失",
+                Validity: "缺失",
+                IsOutOfLimit: "-"));
+
+        var hasFitErrorLimit = input.MaxFitErrorLimit > 0;
+        metrics.Add(input.FitError is { } fitError
+            ? new CircleDiagnosticMetric(
+                Name: "拟合残差",
+                ActualValue: $"{Format(fitError)}px",
+                AllowedValue: hasFitErrorLimit ? $"{Format(input.MaxFitErrorLimit)}px" : null,
+                Deviation: hasFitErrorLimit ? FormatSigned(fitError - input.MaxFitErrorLimit, "px") : null,
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: hasFitErrorLimit ? (fitError > input.MaxFitErrorLimit ? "是" : "否") : "-")
+            : new CircleDiagnosticMetric(
+                Name: "拟合残差",
+                ActualValue: null,
+                AllowedValue: hasFitErrorLimit ? $"{Format(input.MaxFitErrorLimit)}px" : null,
+                Deviation: null,
+                DataSource: "缺失",
+                Validity: "缺失",
+                IsOutOfLimit: "-"));
+
+        metrics.Add(input.MeanEdgeContrast is { } meanContrast
+            ? new CircleDiagnosticMetric(
+                Name: "平均边缘对比度",
+                ActualValue: Format(meanContrast),
+                AllowedValue: $">= {Format(input.MinContrast)}",
+                Deviation: FormatSigned(meanContrast - input.MinContrast),
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: meanContrast < input.MinContrast ? "是" : "否")
+            : new CircleDiagnosticMetric(
+                Name: "平均边缘对比度",
+                ActualValue: null,
+                AllowedValue: $">= {Format(input.MinContrast)}",
+                Deviation: null,
+                DataSource: "缺失",
+                Validity: "缺失",
+                IsOutOfLimit: "-"));
+
+        if (input.OverexposedRatio is { } overexposed)
+        {
+            metrics.Add(new CircleDiagnosticMetric(
+                Name: "过曝比例",
+                ActualValue: Percent(overexposed),
+                AllowedValue: $"<= {Percent(OverexposureWarningRatio)}",
+                Deviation: FormatSigned((overexposed - OverexposureWarningRatio) * 100, "%"),
+                DataSource: "本次运行结果",
+                Validity: "有效",
+                IsOutOfLimit: overexposed > OverexposureWarningRatio ? "是" : "否"));
+        }
+
+        return metrics;
     }
 
     private static string BuildSummary(
@@ -260,7 +407,7 @@ public static class CircleTuningAdvisor
 
         var primary = findings.FirstOrDefault(finding => finding.Severity == "Critical")
             ?? findings.First(finding => finding.Severity == "Warning");
-        var prefix = input.Found ? "本次检测虽通过，但存在质量风险" : "检测失败原因分析";
+        var prefix = input.Found ? "本次检测虽通过，但存在质量风险" : "检测失败原因分析（未找到圆）";
         return $"{prefix}：{primary.Message} 共发现 {findings.Count} 个问题，给出 {recommendationCount} 项参数建议。";
     }
 
@@ -298,8 +445,20 @@ public static class CircleTuningAdvisor
 
     private static string Percent(double ratio) => (ratio * 100).ToString("0.##", CultureInfo.InvariantCulture) + "%";
 
+    private static string FormatSigned(double value, string suffix = "")
+    {
+        var prefix = value > 0 ? "+" : string.Empty;
+        return $"{prefix}{Format(value)}{suffix}";
+    }
+
     private static void RequireFinite(double value, string name)
     {
         if (!double.IsFinite(value)) throw new ArgumentException($"{name} must be finite.", name);
+    }
+
+    private static void RequireFiniteIfPresent(double? value, string name)
+    {
+        if (value is { } present && !double.IsFinite(present))
+            throw new ArgumentException($"{name} must be finite.", name);
     }
 }

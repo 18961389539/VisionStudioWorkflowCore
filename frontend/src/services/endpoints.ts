@@ -614,6 +614,7 @@ export const opticalTuning = {
 export const failureAnalysis = {
   list: (query?: string) => apiUrl(query ? `failure-analysis?${query}` : 'failure-analysis'),
   byId: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}`),
+  analyzeNg: (runId: string) => apiUrl(`failure-analysis/analyze-ng/${encodeURIComponent(runId)}`),
   analyzeTrace: (runId: string) => apiUrl(`failure-analysis/analyze-trace/${encodeURIComponent(runId)}`),
   verifyDataset: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}/verify-dataset`),
   promoteCandidate: (analysisId: string) => apiUrl(`failure-analysis/${encodeURIComponent(analysisId)}/promote-candidate`)

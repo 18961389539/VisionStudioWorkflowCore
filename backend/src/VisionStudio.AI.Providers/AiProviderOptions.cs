@@ -15,6 +15,9 @@ public sealed class AiProviderOptions
 
 public sealed class AiPrivacyOptions
 {
+    /// <summary>显式隐私模式：Offline（完全离线）/ FactoryLocal（工厂本地大模型）/ CloudAssisted（云端脱敏文本）。</summary>
+    public string? Mode { get; set; }
+
     /// <summary>允许把文本请求发送到非 loopback 的模型端点。默认 false。</summary>
     public bool AllowCloudProviders { get; set; }
 

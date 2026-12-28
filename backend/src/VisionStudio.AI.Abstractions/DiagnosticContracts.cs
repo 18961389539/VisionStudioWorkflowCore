@@ -21,15 +21,15 @@ public sealed record CircleDiagnosticInput(
     string NodeType = "measure.caliperCircle",
     double NominalRadius = 100,
     double? FittedRadius = null,
-    double FitError = 0,
+    double? FitError = null,
     double? RobustRms = null,
     double? MaxResidual = null,
     int CaliperCount = 72,
-    int ValidCaliperCount = 0,
+    int? ValidCaliperCount = null,
     int CandidateCount = 0,
     int IgnoredCount = 0,
     double MinContrast = 8,
-    double MeanEdgeContrast = 0,
+    double? MeanEdgeContrast = null,
     double RadialBand = 8,
     double Sigma = 1,
     int MaxFitOutliers = 2,
@@ -38,7 +38,7 @@ public sealed record CircleDiagnosticInput(
     double? MaxAngularGapDeg = null,
     double? MinCoverageDegLimit = null,
     double? MaxAngularGapLimitDeg = null,
-    double OverexposedRatio = 0,
+    double? OverexposedRatio = null,
     double? MeanGradient = null,
     double MaxFitErrorLimit = 0,
     double FitRadiusTolerance = 0,
@@ -50,8 +50,27 @@ public sealed record CircleDiagnosticInput(
 
 public sealed record CircleDiagnosticFinding(string ReasonCode, string Severity, string Message);
 
+/// <summary>结构化诊断指标：明确记录实际值、允许值、偏差、数据来源、有效性及是否超限，缺失项不填 0。</summary>
+public sealed record CircleDiagnosticMetric(
+    string Name,
+    string? ActualValue,
+    string? AllowedValue,
+    string? Deviation,
+    string DataSource,
+    string Validity,
+    string IsOutOfLimit);
+
+/// <summary>AI 参数建议的三类执行分类。</summary>
+public static class AiRecommendationActionKinds
+{
+    public const string DirectApply = "DirectApply";
+    public const string CanvasManual = "CanvasManual";
+    public const string FieldReference = "FieldReference";
+}
+
 /// <summary>
 /// 一项可执行参数建议。Risk 使用 Low / Medium / High，High 表示必须由工程师确认后才能应用。
+/// 只有通过节点目录类型、范围、枚举和依赖条件校验的建议（ActionKind == DirectApply && CanOneClickApply）才允许一键应用。
 /// </summary>
 public sealed record CircleParameterRecommendation(
     string Parameter,
@@ -59,7 +78,10 @@ public sealed record CircleParameterRecommendation(
     string RecommendedValue,
     string Reason,
     double Confidence,
-    string Risk);
+    string Risk,
+    string ActionKind = AiRecommendationActionKinds.DirectApply,
+    bool CanOneClickApply = true,
+    string? ValidationNote = null);
 
 /// <summary>规则引擎的确定性分析结果（不含任何自由文本模型输出）。</summary>
 public sealed record CircleDiagnosticAnalysis(
@@ -69,14 +91,17 @@ public sealed record CircleDiagnosticAnalysis(
     string Summary,
     IReadOnlyList<CircleDiagnosticFinding> Findings,
     IReadOnlyList<CircleParameterRecommendation> Recommendations,
-    IReadOnlyList<string> Evidence);
+    IReadOnlyList<string> Evidence,
+    IReadOnlyList<CircleDiagnosticMetric>? Metrics = null);
 
 /// <summary>诊断叙述：AI 只负责解释，建议数值始终来自规则引擎。</summary>
 public sealed record CircleDiagnosticNarrative(
     string Text,
     string Source,
     bool AiUsed,
-    string? ModelError = null);
+    string? ModelError = null,
+    bool EvidenceValidated = true,
+    string? EvidenceValidationNote = null);
 
 /// <summary>API 请求：input 为结构化观测量，UseAiNarrative 仅在本地/已授权模型可用时生效。</summary>
 public sealed record CircleDiagnosticRequest(CircleDiagnosticInput Input, bool UseAiNarrative = true);
@@ -116,7 +141,10 @@ public sealed record NodeDiagnosisRecommendation(
     string RecommendedValue,
     string Reason,
     double Confidence,
-    string Risk);
+    string Risk,
+    string ActionKind = AiRecommendationActionKinds.DirectApply,
+    bool CanOneClickApply = true,
+    string? ValidationNote = null);
 
 /// <summary>确定性规则引擎输出的通用节点诊断结果。</summary>
 public sealed record NodeDiagnosisResult(
@@ -135,7 +163,9 @@ public sealed record NodeDiagnosisNarrative(
     string Text,
     string Source,
     bool AiUsed,
-    string? ModelError = null);
+    string? ModelError = null,
+    bool EvidenceValidated = true,
+    string? EvidenceValidationNote = null);
 
 /// <summary>标准节点调优顾问接口：新增算法节点配套实现该接口即可接入 AI 诊断。</summary>
 public interface INodeTuningAdvisor

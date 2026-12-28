@@ -138,7 +138,12 @@ public sealed partial class SqliteSchemaMigrationRunner
         new(56, "Defect governance v2 traceability, model comparison reports, approval audits and dataset versioning",
             DefectGovernanceV2SchemaSql,
             ApplyDefectGovernanceV2ColumnsAsync,
-            checksumSeed: "defect_model_comparison_reports + defect_governance_v2_columns")
+            checksumSeed: "defect_model_comparison_reports + defect_governance_v2_columns"),
+        new(57, "Validation dataset item grouping metadata (serial, batch, capture group, content hash)",
+            "",
+            ApplyValidationDatasetGroupingColumnsAsync,
+            checksumSeed: "validation_dataset_items.grouping_metadata",
+            executeSql: false)
     ];
 
     private sealed class Migration

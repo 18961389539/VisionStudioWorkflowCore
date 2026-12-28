@@ -23,6 +23,10 @@ public sealed class ValidationDatasetItemEntity
     public int SortOrder { get; set; }
     public DateTimeOffset AddedAt { get; set; }
     public string DefectAnnotationsJson { get; set; } = "[]";
+    public string? ProductSerialNumber { get; set; }
+    public string? ProductionBatch { get; set; }
+    public string? CaptureGroupId { get; set; }
+    public string? ImageContentHash { get; set; }
 }
 
 public sealed class ValidationRunEntity

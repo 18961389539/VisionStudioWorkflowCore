@@ -60,6 +60,36 @@ describe('AI assistant support helpers', () => {
     expect(generic).toEqual({ durationMs: 14.5, validCaliperCount: 42 });
   });
 
+  it('extracts occluded caliperCircle report accurately without confusing maxAngularGapDeg limit or defaulting missing fields to 0', () => {
+    const report: NodeRunReport = {
+      nodeId: 'circle-occluded',
+      nodeType: 'measure.caliperCircle',
+      success: true,
+      durationMs: 12.1,
+      summary: {
+        found: false,
+        maxGapDeg: 165,
+        maxAngularGapDeg: 90,
+        sampleCount: 51,
+        caliperCount: 72
+      }
+    };
+    const telemetry = extractCircleTelemetry(report, {
+      caliperCount: 72,
+      maxAngularGapDeg: 90,
+      minContrast: 8
+    });
+    expect(telemetry).toMatchObject({
+      found: false,
+      maxAngularGapDeg: 165,
+      validCaliperCount: 51,
+      caliperCount: 72
+    });
+    expect(telemetry?.fitError).toBeUndefined();
+    expect(telemetry?.meanEdgeContrast).toBeUndefined();
+    expect(telemetry?.overexposedRatio).toBeUndefined();
+  });
+
   it('computes workflow diff summary for added, modified, and removed nodes', () => {
     const before: WorkflowPayload = {
       id: 'wf-1', name: 'wf',

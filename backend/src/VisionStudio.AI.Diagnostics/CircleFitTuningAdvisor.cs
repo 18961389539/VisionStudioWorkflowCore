@@ -29,34 +29,48 @@ public sealed class CircleFitTuningAdvisor : NodeDiagnosisAdvisorBase
             MeanContrast: sample.Metrics is not null && sample.Metrics.TryGetValue("meanContrast", out var contrast) ? contrast : null,
             Radius: sample.Metrics is not null && sample.Metrics.TryGetValue("radius", out var radius) ? radius : null,
             Note: sample.Note)).ToArray();
+        var nodeType = string.IsNullOrWhiteSpace(context.NodeType) ? NodeType : context.NodeType;
+        var validCalipers = Metric(context, "validCaliperCount")
+            ?? Metric(context, "inlierCount")
+            ?? Metric(context, "sampleCount")
+            ?? Metric(context, "pointCount");
+        var maxGapDeg = Metric(context, "maxGapDeg")
+            ?? (string.Equals(nodeType, "measure.caliperCircle", StringComparison.OrdinalIgnoreCase)
+                ? null
+                : Metric(context, "maxAngularGapDeg"));
+        var found = Metric(context, "found") is { } foundMetric
+            ? foundMetric > 0.5
+            : (Text(context, "found") is { } foundText && bool.TryParse(foundText, out var parsedFound)
+                ? parsedFound
+                : true);
         var input = new CircleDiagnosticInput(
             NodeId: context.NodeId,
-            NodeType: string.IsNullOrWhiteSpace(context.NodeType) ? NodeType : context.NodeType,
+            NodeType: nodeType,
             NominalRadius: Number(context, "radius", Metric(context, "nominalRadius", 100)),
             FittedRadius: Metric(context, "fittedRadius") ?? Metric(context, "radius"),
-            FitError: Metric(context, "fitError") ?? Metric(context, "fitResidual") ?? Metric(context, "rmsError") ?? 0,
+            FitError: Metric(context, "fitError") ?? Metric(context, "fitResidual") ?? Metric(context, "rmsError"),
             RobustRms: Metric(context, "robustRms"),
             MaxResidual: Metric(context, "maxResidual") ?? Metric(context, "maxError"),
             CaliperCount: (int)Math.Round(Number(context, "caliperCount", Metric(context, "caliperCount", 72))),
-            ValidCaliperCount: (int)Math.Round(Metric(context, "validCaliperCount") ?? Metric(context, "inlierCount") ?? 0),
+            ValidCaliperCount: validCalipers is { } v ? (int)Math.Round(v) : null,
             CandidateCount: (int)Math.Round(Metric(context, "candidateCount") ?? 0),
             IgnoredCount: (int)Math.Round(Metric(context, "ignoredCount") ?? Metric(context, "outlierCount") ?? 0),
             MinContrast: Number(context, "minContrast", Metric(context, "minContrast", 8)),
-            MeanEdgeContrast: Metric(context, "meanEdgeContrast", 0),
+            MeanEdgeContrast: Metric(context, "meanEdgeContrast"),
             RadialBand: Number(context, "radialBand", Metric(context, "radialBand", 8)),
             Sigma: Number(context, "sigma", Metric(context, "sigma", 1)),
             MaxFitOutliers: (int)Math.Round(Number(context, "maxFitOutliers", 2)),
             FitOutlierThreshold: Number(context, "fitOutlierThreshold", Metric(context, "outlierThreshold", 2)),
             CoverageDeg: Metric(context, "coverageDeg") ?? Metric(context, "angleCoverageDeg"),
-            MaxAngularGapDeg: Metric(context, "maxAngularGapDeg"),
+            MaxAngularGapDeg: maxGapDeg,
             MinCoverageDegLimit: Number(context, "minCoverageDeg", Metric(context, "minCoverageDeg", 0)),
             MaxAngularGapLimitDeg: Number(context, "maxAngularGapDeg", Metric(context, "maxAngularGapDeg", 0)),
-            OverexposedRatio: Metric(context, "overexposedRatio", 0),
+            OverexposedRatio: Metric(context, "overexposedRatio"),
             MeanGradient: Metric(context, "meanGradient"),
             MaxFitErrorLimit: Number(context, "maxFitError", Metric(context, "maxFitError", 0)),
             FitRadiusTolerance: Number(context, "fitRadiusTolerance", Metric(context, "fitRadiusTolerance", 0)),
             AcceptanceMetric: Text(context, "acceptanceMetric") ?? "all",
-            Found: Metric(context, "found") is not { } found || found > 0.5,
+            Found: found,
             FailureReason: Text(context, "failureReason"),
             SuccessfulSamples: samples is { Length: > 0 } ? samples : null,
             RecentFailures: context.Samples is { Count: > 0 }

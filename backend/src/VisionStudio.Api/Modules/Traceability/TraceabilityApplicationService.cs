@@ -119,6 +119,8 @@ public sealed class TraceabilityApplicationService(
     public IReadOnlyList<FailureAnalysisRecord> ListFailureAnalyses(string? direction, string? status, int? take)
         => failureAnalysis.List(direction, status, take ?? 100);
     public FailureAnalysisRecord GetFailureAnalysis(string analysisId) => failureAnalysis.Get(analysisId);
+    public Task<FailureAnalysisRecord> AnalyzeNgRunAsync(string runId, CancellationToken ct)
+        => failureAnalysis.AnalyzeNgRunAsync(runId, ct);
     public Task<FailureAnalysisRecord> AnalyzeTraceFailureAsync(string runId, AnalyzeTraceFailureRequest? request, CancellationToken ct)
         => failureAnalysis.AnalyzeTraceAsync(runId, request?.OriginalDisposition ?? "NG", request?.UpdatedDisposition ?? "OK", ct);
     public Task<FailureAnalysisRecord> VerifyFailureOnDatasetAsync(string analysisId, VerifyFailureAnalysisRequest request, CancellationToken ct)

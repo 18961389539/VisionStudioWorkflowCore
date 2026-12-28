@@ -71,6 +71,11 @@ public sealed class FailureAnalysisCenterService
             ? record
             : throw new ApiNotFoundException($"Failure analysis '{analysisId}' was not found.");
 
+    public async Task<FailureAnalysisRecord> AnalyzeNgRunAsync(
+        string runId,
+        CancellationToken ct = default)
+        => await AnalyzeTraceAsync(runId, "NG", "NG", ct);
+
     public async Task<FailureAnalysisRecord> AnalyzeTraceAsync(
         string runId,
         string originalDisposition,
@@ -82,11 +87,14 @@ public sealed class FailureAnalysisCenterService
         var workflow = await _traces.GetWorkflowSnapshotAsync(runId, ct)
             ?? new WorkflowDefinition(detail.WorkflowId, detail.WorkflowName, [], []);
 
-        // Gather recent historical traces for false positive & baseline estimation
+        // Gather recent historical traces for false positive & OK baseline estimation
         var recent = await _traces.ListAsync(200, detail.JobId, null, ct);
         var historicalFp = recent.Count(x =>
             string.Equals(x.Disposition, "OK", StringComparison.OrdinalIgnoreCase)
             && string.Equals(x.InitialDisposition, "NG", StringComparison.OrdinalIgnoreCase));
+
+        var (histOkCalipers, histOkContrast, histOkRunId) = await ExtractHistoricalOkBaselineAsync(
+            recent, detail.NodeReports, runId, ct);
 
         var input = new FailureAnalysisInput(
             RunId: runId,
@@ -95,7 +103,10 @@ public sealed class FailureAnalysisCenterService
             Workflow: workflow,
             NodeReports: detail.NodeReports,
             HistoricalFalsePositivesCount: Math.Max(1, historicalFp),
-            RecentNgToOkCountForJob: historicalFp);
+            RecentNgToOkCountForJob: historicalFp,
+            HistoricalOkValidCalipers: histOkCalipers,
+            HistoricalOkMeanContrast: histOkContrast,
+            HistoricalOkRunId: histOkRunId);
 
         var report = DetectionFailureAnalyzer.Analyze(input);
         var record = new FailureAnalysisRecord(
@@ -111,6 +122,68 @@ public sealed class FailureAnalysisCenterService
         _records[report.AnalysisId] = record;
         await PersistAsync(record, ct);
         return record;
+    }
+
+    private async Task<(double? ValidCalipers, double? MeanContrast, string? LatestOkRunId)> ExtractHistoricalOkBaselineAsync(
+        IReadOnlyList<RunTraceRecord> recent,
+        IReadOnlyList<NodeRunReport> currentNodeReports,
+        string currentRunId,
+        CancellationToken ct)
+    {
+        var okTraces = recent
+            .Where(x => !string.Equals(x.RunId, currentRunId, StringComparison.OrdinalIgnoreCase)
+                && string.Equals(x.Disposition, "OK", StringComparison.OrdinalIgnoreCase))
+            .Take(10)
+            .ToArray();
+        if (okTraces.Length == 0)
+            return (null, null, null);
+
+        var latestOkRunId = okTraces[0].RunId;
+        var targetNodeId = currentNodeReports.FirstOrDefault(r => !r.Success)?.NodeId
+            ?? currentNodeReports.FirstOrDefault()?.NodeId;
+
+        var caliperValues = new List<double>();
+        var contrastValues = new List<double>();
+        foreach (var summary in okTraces)
+        {
+            var trace = await _traces.GetAsync(summary.RunId, ct);
+            if (trace is null) continue;
+            var nodeReport = targetNodeId is not null
+                ? trace.NodeReports.FirstOrDefault(r => string.Equals(r.NodeId, targetNodeId, StringComparison.OrdinalIgnoreCase))
+                : trace.NodeReports.FirstOrDefault();
+            if (nodeReport?.Summary is null) continue;
+
+            foreach (var key in new[] { "validCaliperCount", "validCalipers", "sampleCount", "inlierCount", "edgePoints" })
+            {
+                if (TryReadDouble(nodeReport.Summary, key, out var v)) { caliperValues.Add(v); break; }
+            }
+            foreach (var key in new[] { "meanEdgeContrast", "meanContrast", "edgeContrast" })
+            {
+                if (TryReadDouble(nodeReport.Summary, key, out var v)) { contrastValues.Add(v); break; }
+            }
+        }
+
+        return (
+            caliperValues.Count > 0 ? Math.Round(caliperValues.Average(), 1) : null,
+            contrastValues.Count > 0 ? Math.Round(contrastValues.Average(), 2) : null,
+            latestOkRunId);
+    }
+
+    private static bool TryReadDouble(IReadOnlyDictionary<string, object?> summary, string key, out double value)
+    {
+        value = 0;
+        if (!summary.TryGetValue(key, out var raw) || raw is null) return false;
+        if (raw is JsonElement el && el.ValueKind == JsonValueKind.Number && el.TryGetDouble(out var n) && double.IsFinite(n))
+        {
+            value = n;
+            return true;
+        }
+        if (double.TryParse(Convert.ToString(raw, System.Globalization.CultureInfo.InvariantCulture), System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var parsed) && double.IsFinite(parsed))
+        {
+            value = parsed;
+            return true;
+        }
+        return false;
     }
 
     public async Task<FailureAnalysisRecord> VerifyOnIndependentDatasetAsync(

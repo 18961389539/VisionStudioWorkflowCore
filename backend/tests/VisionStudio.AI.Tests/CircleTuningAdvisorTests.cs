@@ -118,7 +118,53 @@ public sealed class CircleTuningAdvisorTests
     public void NonFiniteInput_IsRejected()
     {
         var input = new CircleDiagnosticInput(NodeId: "circle-1", FitError: double.NaN);
-
         Assert.Throws<ArgumentException>(() => CircleTuningAdvisor.Advise(input));
+    }
+
+    [Fact]
+    public void OccludedCircleReport_ReportsNotFoundAndExactAngularGapExcess_WithoutFalseZeroRules()
+    {
+        var input = new CircleDiagnosticInput(
+            NodeId: "circle-1",
+            NodeType: "measure.caliperCircle",
+            CaliperCount: 72,
+            ValidCaliperCount: 51,
+            MinContrast: 8,
+            MaxAngularGapDeg: 165,
+            MaxAngularGapLimitDeg: 90,
+            Found: false);
+
+        var result = CircleTuningAdvisor.Advise(input);
+
+        Assert.Equal("Critical", result.Severity);
+        Assert.Contains("未找到圆", result.Summary);
+        var gapFinding = Assert.Single(result.Findings, finding => finding.ReasonCode == "angular-gap-large");
+        Assert.Equal("Critical", gapFinding.Severity);
+        Assert.Contains("165°", gapFinding.Message);
+        Assert.Contains("90°", gapFinding.Message);
+        Assert.Contains("75°", gapFinding.Message);
+        // 缺失的平均对比度、拟合残差等保留为空，不能按 0 误触发规则
+        Assert.DoesNotContain(result.Findings, finding => finding.ReasonCode == "low-edge-contrast");
+        Assert.DoesNotContain(result.Findings, finding => finding.ReasonCode == "high-fit-residual");
+        Assert.DoesNotContain(result.Findings, finding => finding.ReasonCode == "insufficient-valid-calipers");
+
+        Assert.NotNull(result.Metrics);
+        var gapMetric = Assert.Single(result.Metrics!, metric => metric.Name == "最大角度缺口");
+        Assert.Equal("165°", gapMetric.ActualValue);
+        Assert.Equal("90°", gapMetric.AllowedValue);
+        Assert.Equal("+75°", gapMetric.Deviation);
+        Assert.Equal("本次运行结果", gapMetric.DataSource);
+        Assert.Equal("有效", gapMetric.Validity);
+        Assert.Equal("是", gapMetric.IsOutOfLimit);
+
+        var foundMetric = Assert.Single(result.Metrics!, metric => metric.Name == "是否找到圆");
+        Assert.Equal("否", foundMetric.ActualValue);
+        Assert.Equal("是", foundMetric.IsOutOfLimit);
+
+        var missingContrast = Assert.Single(result.Metrics!, metric => metric.Name == "平均边缘对比度");
+        Assert.Null(missingContrast.ActualValue);
+        Assert.Equal("缺失", missingContrast.DataSource);
+        Assert.Equal("缺失", missingContrast.Validity);
+        Assert.Equal("-", missingContrast.IsOutOfLimit);
     }
 }

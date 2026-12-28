@@ -42,6 +42,10 @@ internal sealed class ValidationDatasetItemConfiguration : IEntityTypeConfigurat
         b.Property(x => x.SortOrder).HasColumnName("sort_order");
         b.Property(x => x.AddedAt).HasColumnName("added_at");
         b.Property(x => x.DefectAnnotationsJson).HasColumnName("defect_annotations_json").HasDefaultValue("[]");
+        b.Property(x => x.ProductSerialNumber).HasColumnName("product_serial_number");
+        b.Property(x => x.ProductionBatch).HasColumnName("production_batch");
+        b.Property(x => x.CaptureGroupId).HasColumnName("capture_group_id");
+        b.Property(x => x.ImageContentHash).HasColumnName("image_content_hash");
 
         b.HasOne<ValidationDatasetEntity>()
             .WithMany()

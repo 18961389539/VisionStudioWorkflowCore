@@ -1,12 +1,15 @@
 using VisionStudio.AI.Abstractions;
+using VisionStudio.AI.Workflow;
 using VisionStudio.Engine.Runtime;
+using VisionStudio.Optimization;
 
 namespace VisionStudio.Api.AI;
 
 /// <summary>
 /// AI 修改计划执行后的自动回归测试执行器：
 /// 1) 强制执行工作流编译与静态校验；
-/// 2) 若关联了验证数据集（datasetId），自动触发离线回放回归并等待结果摘要。
+/// 2) 若关联了验证数据集（datasetId），自动触发离线回放回归并使用 SolutionAcceptanceEvaluator 统一验收口径；
+/// 3) 提供基线工作流时，按样本编号逐一对比，阻止“总漏检数不变但新增漏检工件”的方案通过。
 /// </summary>
 public sealed class AiRegressionRunner(
     VisionWorkflowCompiler compiler,
@@ -16,7 +19,8 @@ public sealed class AiRegressionRunner(
     public async Task<AiRegressionResult> RunAsync(
         WorkflowDefinition workflow,
         string? datasetId,
-        CancellationToken ct)
+        CancellationToken ct,
+        WorkflowDefinition? baselineWorkflow = null)
     {
         ArgumentNullException.ThrowIfNull(workflow);
         var now = DateTimeOffset.UtcNow;
@@ -34,7 +38,7 @@ public sealed class AiRegressionRunner(
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException)
         {
             return new AiRegressionResult(
-                Status: "Failed",
+                Status: AiRegressionStatuses.Failed,
                 CompilePassed: false,
                 CompileErrors: [ex.Message],
                 CompileWarnings: compileWarnings,
@@ -53,7 +57,7 @@ public sealed class AiRegressionRunner(
         if (string.IsNullOrWhiteSpace(datasetId))
         {
             return new AiRegressionResult(
-                Status: "SkippedNoDataset",
+                Status: AiRegressionStatuses.CompileOnly,
                 CompilePassed: true,
                 CompileErrors: [],
                 CompileWarnings: compileWarnings,
@@ -65,33 +69,70 @@ public sealed class AiRegressionRunner(
                 FalseOkRate: null,
                 FalseNgRate: null,
                 P99DurationMs: null,
-                Message: "工作流编译校验通过；未绑定验证数据集，跳过样本回归测试。",
+                Message: "工作流编译校验通过；未绑定验证数据集，仅通过编译校验。",
                 ExecutedAt: now);
         }
 
         // 2. 启动数据集离线回归并轮询完成
         var trimmedDatasetId = datasetId.Trim();
-        var run = await validationService.StartAsync(
-            trimmedDatasetId,
-            new ValidationRunRequest(Workflow: workflow),
-            ct).ConfigureAwait(false);
-
-        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
-        while (run.Status is "Running" or "Pending" && DateTimeOffset.UtcNow < deadline)
+        ValidationRunRecord run;
+        try
         {
-            await Task.Delay(100, ct).ConfigureAwait(false);
-            run = await datasets.GetRunAsync(run.RunId, includeResults: false, ct).ConfigureAwait(false);
+            var started = await validationService.StartAsync(
+                trimmedDatasetId,
+                new ValidationRunRequest(Workflow: workflow),
+                ct).ConfigureAwait(false);
+            run = await PollRunAsync(started, ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            return new AiRegressionResult(
+                Status: AiRegressionStatuses.Cancelled,
+                CompilePassed: true,
+                CompileErrors: [],
+                CompileWarnings: compileWarnings,
+                DatasetId: trimmedDatasetId,
+                ValidationRunId: null,
+                TotalSamples: 0,
+                PassedSamples: 0,
+                Accuracy: null,
+                FalseOkRate: null,
+                FalseNgRate: null,
+                P99DurationMs: null,
+                Message: "回归测试已取消。",
+                ExecutedAt: DateTimeOffset.UtcNow);
         }
 
+        IReadOnlyList<OptimizationSampleOutcome>? baselineOutcomes = null;
+        if (baselineWorkflow is not null && string.Equals(run.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            var baseStarted = await validationService.StartAsync(
+                trimmedDatasetId,
+                new ValidationRunRequest(Workflow: baselineWorkflow),
+                ct).ConfigureAwait(false);
+            var baseRun = await PollRunAsync(baseStarted, ct).ConfigureAwait(false);
+            if (string.Equals(baseRun.Status, "Completed", StringComparison.OrdinalIgnoreCase))
+            {
+                baselineOutcomes = ToOutcomes(baseRun.Results);
+            }
+        }
+
+        var outcomes = ToOutcomes(run.Results);
         var summary = run.Summary;
+        var trial = new OptimizationTrial(
+            CandidateId: run.RunId,
+            P99CycleTimeMs: summary?.P99DurationMs,
+            CycleTimeMs: summary?.P99DurationMs);
+        var (status, metrics, sampleDiff, message) = SolutionAcceptanceEvaluator.EvaluateRegression(
+            run.Status,
+            outcomes,
+            trial,
+            criteria: null,
+            baselineOutcomes: baselineOutcomes,
+            runError: run.Error);
+
         var passedSamples = summary is null ? 0 : summary.TrueOk + summary.TrueNg;
         var totalSamples = summary?.Total ?? run.RequestedCount;
-        var isCompleted = string.Equals(run.Status, "Completed", StringComparison.OrdinalIgnoreCase);
-        var hasErrors = (summary?.Errors ?? 0) > 0 || (summary?.FalseOk ?? 0) > 0 || (summary?.FalseNg ?? 0) > 0;
-        var status = isCompleted && !hasErrors ? "Passed" : "Failed";
-        var message = isCompleted
-            ? $"回归测试完成：样本 {passedSamples}/{totalSamples} 通过，准确率 {(summary?.Accuracy ?? 0):P1}，漏检率 {(summary?.FalseOkRate ?? 0):P1}。"
-            : $"回归测试未在预期内通过（状态：{run.Status}，错误：{run.Error ?? "无"}）。";
 
         return new AiRegressionResult(
             Status: status,
@@ -102,11 +143,36 @@ public sealed class AiRegressionRunner(
             ValidationRunId: run.RunId,
             TotalSamples: totalSamples,
             PassedSamples: passedSamples,
-            Accuracy: summary?.Accuracy,
-            FalseOkRate: summary?.FalseOkRate,
-            FalseNgRate: summary?.FalseNgRate,
-            P99DurationMs: summary?.P99DurationMs,
+            Accuracy: metrics.JudgedAccuracy,
+            FalseOkRate: metrics.FalseNegativeRate,
+            FalseNgRate: metrics.FalsePositiveRate,
+            P99DurationMs: metrics.P99CycleTimeMs ?? summary?.P99DurationMs,
             Message: message,
-            ExecutedAt: DateTimeOffset.UtcNow);
+            ExecutedAt: DateTimeOffset.UtcNow,
+            Coverage: metrics.Coverage,
+            EvidenceIssues: metrics.EvidenceIssues,
+            SampleDiff: sampleDiff);
     }
+
+    private async Task<ValidationRunRecord> PollRunAsync(ValidationRunRecord run, CancellationToken ct)
+    {
+        var deadline = DateTimeOffset.UtcNow.AddSeconds(30);
+        while (run.Status is "Running" or "Pending" && DateTimeOffset.UtcNow < deadline)
+        {
+            await Task.Delay(100, ct).ConfigureAwait(false);
+            run = await datasets.GetRunAsync(run.RunId, includeResults: false, ct).ConfigureAwait(false);
+        }
+        return await datasets.GetRunAsync(run.RunId, includeResults: true, ct).ConfigureAwait(false);
+    }
+
+    private static IReadOnlyList<OptimizationSampleOutcome> ToOutcomes(IReadOnlyList<ValidationResultRecord>? results)
+        => results is null
+            ? []
+            : results.Select(r => new OptimizationSampleOutcome(
+                r.ItemId,
+                r.ExpectedDisposition,
+                r.ActualDisposition,
+                r.Success,
+                r.DurationMs,
+                Error: r.Error)).ToArray();
 }

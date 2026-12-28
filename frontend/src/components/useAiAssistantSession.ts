@@ -50,9 +50,9 @@ export function useAiAssistantSession({
 
   const [diagnoseNodeId, setDiagnoseNodeId] = useState<string>();
   const [diagnoseForm, setDiagnoseForm] = useState<DiagnosisForm>({
-    caliperCount: 72, validCaliperCount: 0, fitError: 0, nominalRadius: 100, fittedRadius: null,
-    minContrast: 8, meanEdgeContrast: 0, radialBand: 8, sigma: 1, overexposedRatio: 0,
-    coverageDeg: null, maxAngularGapDeg: null, found: false, failureReason: ''
+    caliperCount: 72, validCaliperCount: null, fitError: null, nominalRadius: 100, fittedRadius: null,
+    minContrast: 8, meanEdgeContrast: null, radialBand: 8, sigma: 1, overexposedRatio: null,
+    coverageDeg: null, maxAngularGapDeg: null, found: null, failureReason: ''
   });
   const [diagnosing, setDiagnosing] = useState(false);
   const [diagnosis, setDiagnosis] = useState<CircleDiagnosticResponse>();
@@ -195,18 +195,18 @@ export function useAiAssistantSession({
     const telemetry = extractCircleTelemetry(report, parameters);
     setDiagnoseForm({
       caliperCount: telemetry?.caliperCount ?? numberValue(parameters.caliperCount, 72),
-      validCaliperCount: telemetry?.validCaliperCount ?? 0,
-      fitError: telemetry?.fitError ?? 0,
+      validCaliperCount: telemetry?.validCaliperCount ?? null,
+      fitError: telemetry?.fitError ?? null,
       nominalRadius: telemetry?.nominalRadius ?? numberValue(parameters.radius, 100),
       fittedRadius: telemetry?.fittedRadius ?? null,
       minContrast: telemetry?.minContrast ?? numberValue(parameters.minContrast, 8),
-      meanEdgeContrast: telemetry?.meanEdgeContrast ?? 0,
+      meanEdgeContrast: telemetry?.meanEdgeContrast ?? null,
       radialBand: telemetry?.radialBand ?? numberValue(parameters.radialBand, 8),
       sigma: telemetry?.sigma ?? numberValue(parameters.sigma, 1),
-      overexposedRatio: telemetry?.overexposedRatio ?? 0,
+      overexposedRatio: telemetry?.overexposedRatio ?? null,
       coverageDeg: telemetry?.coverageDeg ?? null,
       maxAngularGapDeg: telemetry?.maxAngularGapDeg ?? null,
-      found: telemetry?.found ?? false,
+      found: telemetry?.found ?? null,
       failureReason: telemetry?.failureReason ?? ''
     });
     setDiagnosis(undefined);
@@ -222,7 +222,22 @@ export function useAiAssistantSession({
     const parameters = (diagnoseNode.parameters ?? {}) as Record<string, unknown>;
     const telemetry = extractCircleTelemetry(lastNodeReport, parameters);
     if (!telemetry) return;
-    setDiagnoseForm((current) => ({ ...current, ...telemetry }));
+    setDiagnoseForm({
+      caliperCount: telemetry.caliperCount ?? numberValue(parameters.caliperCount, 72),
+      validCaliperCount: telemetry.validCaliperCount ?? null,
+      fitError: telemetry.fitError ?? null,
+      nominalRadius: telemetry.nominalRadius ?? numberValue(parameters.radius, 100),
+      fittedRadius: telemetry.fittedRadius ?? null,
+      minContrast: telemetry.minContrast ?? numberValue(parameters.minContrast, 8),
+      meanEdgeContrast: telemetry.meanEdgeContrast ?? null,
+      radialBand: telemetry.radialBand ?? numberValue(parameters.radialBand, 8),
+      sigma: telemetry.sigma ?? numberValue(parameters.sigma, 1),
+      overexposedRatio: telemetry.overexposedRatio ?? null,
+      coverageDeg: telemetry.coverageDeg ?? null,
+      maxAngularGapDeg: telemetry.maxAngularGapDeg ?? null,
+      found: telemetry.found ?? null,
+      failureReason: telemetry.failureReason ?? ''
+    });
     notify.info(text('已从最近一次运行回填节点观测指标。', 'Filled node observations from the latest run.'));
   }, [diagnoseNode, lastNodeReport, notify, text]);
 
@@ -282,7 +297,7 @@ export function useAiAssistantSession({
             maxFitErrorLimit: numberValue(nodeParameters.maxFitError, 0),
             fitRadiusTolerance: numberValue(nodeParameters.fitRadiusTolerance, 0),
             acceptanceMetric: typeof nodeParameters.acceptanceMetric === 'string' ? nodeParameters.acceptanceMetric : 'all',
-            found: diagnoseForm.found,
+            found: diagnoseForm.found ?? false,
             failureReason: diagnoseForm.failureReason || null
           },
           useAiNarrative: true

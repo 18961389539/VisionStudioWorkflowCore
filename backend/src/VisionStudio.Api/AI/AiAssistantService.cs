@@ -53,6 +53,11 @@ public sealed class AiAssistantService(
         try
         {
             analysis = CircleTuningAdvisor.Advise(request.Input);
+            analysis = analysis with
+            {
+                Recommendations = NodeCatalogRecommendationValidator.ClassifyAndValidateCircle(
+                    analysis.NodeType, analysis.Recommendations)
+            };
         }
         catch (ArgumentException exception)
         {
@@ -110,6 +115,11 @@ public sealed class AiAssistantService(
         try
         {
             result = await nodeAdvisors.DiagnoseAsync(request.Context, cancellationToken).ConfigureAwait(false);
+            result = result with
+            {
+                Recommendations = NodeCatalogRecommendationValidator.ClassifyAndValidate(
+                    result.NodeType, result.Recommendations, request.Context.Parameters)
+            };
             narrative = await narrator.ComposeNodeAsync(result, request.Context, request.UseAiNarrative, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is ArgumentException or NotSupportedException)

@@ -28,24 +28,59 @@ public sealed class AiProviderRegistry
     public bool Enabled => _options.Enabled;
 
     public AiPrivacyPolicy Privacy => new(
-        _options.Privacy.AllowCloudProviders,
-        _options.Privacy.AllowImageUpload,
-        _options.Privacy.DataResidency);
+        AllowCloudProviders: EffectiveMode == AiPrivacyModes.CloudAssisted,
+        AllowImageUpload: false,
+        DataResidency: _options.Privacy.DataResidency,
+        Mode: EffectiveMode);
+
+    public string EffectiveMode
+    {
+        get
+        {
+            if (!_options.Enabled) return AiPrivacyModes.Offline;
+            var explicitMode = _options.Privacy.Mode?.Trim();
+            if (string.Equals(explicitMode, AiPrivacyModes.Offline, StringComparison.OrdinalIgnoreCase))
+                return AiPrivacyModes.Offline;
+            if (string.Equals(explicitMode, AiPrivacyModes.FactoryLocal, StringComparison.OrdinalIgnoreCase))
+                return AiPrivacyModes.FactoryLocal;
+            if (string.Equals(explicitMode, AiPrivacyModes.CloudAssisted, StringComparison.OrdinalIgnoreCase))
+                return AiPrivacyModes.CloudAssisted;
+
+            // 未显式指定 Mode 时：若 DataResidency 为 local-only，严禁开启云端模式（消除配置冲突）
+            if (_remote is null) return AiPrivacyModes.Offline;
+            if (_remote.Descriptor.IsLocal) return AiPrivacyModes.FactoryLocal;
+            var localOnlyResidency = string.Equals(_options.Privacy.DataResidency?.Trim(), "local-only", StringComparison.OrdinalIgnoreCase);
+            if (!localOnlyResidency && _options.Privacy.AllowCloudProviders)
+                return AiPrivacyModes.CloudAssisted;
+            return AiPrivacyModes.Offline;
+        }
+    }
+
+    public IReadOnlyList<string> AllowedDataFields => EffectiveMode switch
+    {
+        AiPrivacyModes.CloudAssisted => ["脱敏结构化统计量", "规则诊断结论", "参数名称与数值（不含图像）"],
+        AiPrivacyModes.FactoryLocal => ["本机/内网结构化统计量", "规则诊断结论", "参数名称与数值（不含图像）"],
+        _ => ["仅本机规则引擎（无外部数据传输）"]
+    };
 
     public IReadOnlyList<IAiModelClient> Providers =>
         _remote is null ? [_localRules] : [_localRules, _remote];
 
     /// <summary>
-    /// 可用于自由文本叙述的模型。远端必须满足隐私策略：
-    /// 本地端点（loopback / 配置声明本地）直接可用；非本地端点要求 AllowCloudProviders=true。
+    /// 可用于自由文本叙述的模型。严格受 EffectiveMode 约束：
+    /// Offline -> 仅本地规则；FactoryLocal -> 仅本地大模型；CloudAssisted -> 允许脱敏文本发往外部文本模型。
     /// </summary>
     public IAiModelClient? NarrativeClient
     {
         get
         {
             if (!_options.Enabled || _remote is null) return null;
-            if (_remote.Descriptor.IsLocal || _options.Privacy.AllowCloudProviders) return _remote;
-            return null;
+            return EffectiveMode switch
+            {
+                AiPrivacyModes.FactoryLocal => _remote.Descriptor.IsLocal ? _remote : null,
+                AiPrivacyModes.CloudAssisted => _remote.Descriptor.IsLocal || _options.Privacy.AllowCloudProviders ? _remote : null,
+                _ => null
+            };
         }
     }
 
@@ -61,6 +96,7 @@ public sealed class AiProviderRegistry
             statuses.Add(new AiProviderStatus(provider.Descriptor, health));
         }
 
+        var activeClient = NarrativeClient ?? _localRules;
         return new AiStatusResult(
             Enabled: _options.Enabled,
             Providers: statuses,
@@ -74,6 +110,10 @@ public sealed class AiProviderRegistry
                 "客户图片默认保留在本地；诊断请求只包含结构化统计量。",
                 "所有 AI 建议保存前后快照，可追溯、可撤销并写入审计链。",
                 "AI 生成的工作流必须通过现有 VisionWorkflowCompiler 编译校验后才能进入设计器。"
-            ]);
+            ],
+            EffectiveMode: EffectiveMode,
+            EffectiveModeLabel: AiPrivacyModes.GetDisplayName(EffectiveMode),
+            ActiveModelName: activeClient.Descriptor.Model,
+            AllowedDataFields: AllowedDataFields);
     }
 }

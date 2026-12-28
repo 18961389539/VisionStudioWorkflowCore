@@ -2,18 +2,18 @@ import type { NodeRunReport, WorkflowPayload } from '../domain/types';
 
 export type DiagnosisForm = {
   caliperCount: number;
-  validCaliperCount: number;
-  fitError: number;
+  validCaliperCount: number | null;
+  fitError: number | null;
   nominalRadius: number;
   fittedRadius: number | null;
   minContrast: number;
-  meanEdgeContrast: number;
+  meanEdgeContrast: number | null;
   radialBand: number;
   sigma: number;
-  overexposedRatio: number;
+  overexposedRatio: number | null;
   coverageDeg: number | null;
   maxAngularGapDeg: number | null;
-  found: boolean;
+  found: boolean | null;
   failureReason: string;
 };
 
@@ -44,36 +44,56 @@ const optionalString = (source: Record<string, unknown>, keys: string[]): string
   return undefined;
 };
 
-/** 从最近一次节点运行报告中提取圆拟合诊断指标，避免工程师手工抄写。 */
+const optionalBoolean = (source: Record<string, unknown>, keys: string[]): boolean | undefined => {
+  for (const key of keys) {
+    const raw = source[key];
+    if (typeof raw === 'boolean') return raw;
+    if (typeof raw === 'number' && Number.isFinite(raw)) return raw > 0.5;
+    if (typeof raw === 'string') {
+      const normalized = raw.trim().toLowerCase();
+      if (normalized === 'true' || normalized === '1' || normalized === 'yes') return true;
+      if (normalized === 'false' || normalized === '0' || normalized === 'no') return false;
+    }
+  }
+  return undefined;
+};
+
+/** 从最近一次节点运行报告中提取圆拟合诊断指标，避免工程师手工抄写；缺失观测值保留为 undefined/null，不默认填 0。 */
 export function extractCircleTelemetry(
   report: NodeRunReport | undefined,
   parameters: Record<string, unknown>
 ): Partial<DiagnosisForm> | undefined {
   if (!report) return undefined;
   const summary = (report.summary ?? {}) as Record<string, unknown>;
+  const explicitFound = optionalBoolean(summary, ['found', 'fitFound']);
   const patch: Partial<DiagnosisForm> = {
-    found: report.success,
+    found: explicitFound ?? report.success,
     caliperCount: optionalNumber(summary, ['caliperCount', 'totalCalipers']) ?? numberValue(parameters.caliperCount, 72),
-    nominalRadius: optionalNumber(summary, ['nominalRadius']) ?? numberValue(parameters.radius, 100),
+    nominalRadius: optionalNumber(summary, ['nominalRadius', 'expectedRadius']) ?? numberValue(parameters.radius, 100),
     minContrast: optionalNumber(summary, ['minContrast']) ?? numberValue(parameters.minContrast, 8),
     radialBand: optionalNumber(summary, ['radialBand']) ?? numberValue(parameters.radialBand, 8),
     sigma: optionalNumber(summary, ['sigma']) ?? numberValue(parameters.sigma, 1),
   };
-  const validCalipers = optionalNumber(summary, ['validCaliperCount', 'validCalipers', 'validCount']);
+  const validCalipers = optionalNumber(summary, [
+    'validCaliperCount', 'validCalipers', 'validCount',
+    'sampleCount', 'inlierCount', 'fittedPointCount', 'edgePoints', 'pointCount'
+  ]);
   if (validCalipers !== undefined) patch.validCaliperCount = validCalipers;
   const fitError = optionalNumber(summary, ['fitError', 'rmsError', 'residual']);
   if (fitError !== undefined) patch.fitError = fitError;
-  const fittedRadius = optionalNumber(summary, ['fittedRadius', 'radius']);
+  const fittedRadius = optionalNumber(summary, ['fittedRadius', 'fittedFreeRadius', 'radius']);
   if (fittedRadius !== undefined) patch.fittedRadius = fittedRadius;
   const meanContrast = optionalNumber(summary, ['meanEdgeContrast', 'meanContrast', 'edgeContrast']);
   if (meanContrast !== undefined) patch.meanEdgeContrast = meanContrast;
   const overexposed = optionalNumber(summary, ['overexposedRatio']);
   if (overexposed !== undefined) patch.overexposedRatio = overexposed;
-  const coverageDeg = optionalNumber(summary, ['coverageDeg', 'angularCoverageDeg']);
+  const coverageDeg = optionalNumber(summary, ['coverageDeg', 'angleCoverageDeg', 'angularCoverageDeg', 'arcCoverageDeg']);
   if (coverageDeg !== undefined) patch.coverageDeg = coverageDeg;
-  const maxGap = optionalNumber(summary, ['maxAngularGapDeg']);
+  // caliperCircle 将实际缺口存在 maxGapDeg，而 summary.maxAngularGapDeg 存的是允许上限参数。
+  const maxGap = optionalNumber(summary, ['maxGapDeg', 'actualMaxAngularGapDeg'])
+    ?? (report.nodeType === 'measure.caliperCircle' ? undefined : optionalNumber(summary, ['maxAngularGapDeg']));
   if (maxGap !== undefined) patch.maxAngularGapDeg = maxGap;
-  const failure = optionalString(summary, ['failureReason', 'reasonCode']) ?? (report.error ? String(report.error) : undefined);
+  const failure = optionalString(summary, ['failureReason', 'reasonCode', 'reason']) ?? (report.error ? String(report.error) : undefined);
   if (failure) patch.failureReason = failure;
   return patch;
 }

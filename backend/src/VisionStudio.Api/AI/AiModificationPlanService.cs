@@ -61,6 +61,9 @@ public sealed class AiModificationPlanService(
         var workflowId = string.IsNullOrWhiteSpace(request.WorkflowId)
             ? request.ProposedWorkflow.Id
             : request.WorkflowId.Trim();
+        var baseRevision = request.ExpectedRevision
+            ?? await workflowStore.GetRevisionAsync(workflowId, ct).ConfigureAwait(false)
+            ?? string.Empty;
 
         var initialStatus = impactScope.RequiresApproval
             ? AiPlanStatuses.PendingApproval
@@ -93,7 +96,8 @@ public sealed class AiModificationPlanService(
             RegressionResult: null,
             AuditTraceId: traceId,
             CreatedBy: actor,
-            CreatedAt: now);
+            CreatedAt: now,
+            BaseRevision: baseRevision);
 
         await store.SaveAsync(plan, ct).ConfigureAwait(false);
         VisionStudio.Engine.Diagnostics.ObservabilitySignals.RecordAiOperation(
@@ -164,7 +168,52 @@ public sealed class AiModificationPlanService(
         var toolCalls = new List<AiToolCallRecord>();
         var workflowId = !string.IsNullOrWhiteSpace(plan.WorkflowId) ? plan.WorkflowId! : plan.ProposedWorkflow.Id;
 
-        // 2. 执行前自动创建工作流版本快照
+        // 2. 先在候选副本上执行编译检查与离线样本验证，验证未通过绝不写入原工作流
+        var swReg = Stopwatch.StartNew();
+        var datasetId = !string.IsNullOrWhiteSpace(request?.DatasetId) ? request.DatasetId.Trim() : plan.DatasetId;
+        var regression = await regressionRunner.RunAsync(plan.ProposedWorkflow, datasetId, ct, plan.BeforeWorkflow).ConfigureAwait(false);
+        swReg.Stop();
+        toolCalls.Add(new AiToolCallRecord(
+            "AiRegressionRunner.Run",
+            $"workflow={workflowId}, dataset={datasetId ?? "none"}",
+            regression.Status,
+            swReg.ElapsedMilliseconds,
+            regression.Message));
+
+        var verificationBlocked = !regression.CompilePassed
+            || regression.Status is AiRegressionStatuses.Failed
+                or AiRegressionStatuses.Timeout
+                or AiRegressionStatuses.Cancelled
+                or AiRegressionStatuses.InsufficientEvidence;
+        if (verificationBlocked)
+        {
+            var blockedPlan = plan with
+            {
+                Status = AiPlanStatuses.Failed,
+                ApprovalId = consumedApprovalId ?? plan.ApprovalId,
+                RegressionResult = regression,
+                ExecutedBy = actor,
+                ExecutedAt = DateTimeOffset.UtcNow,
+                Error = regression.Message
+            };
+            await store.SaveAsync(blockedPlan, ct).ConfigureAwait(false);
+            await UpdateAuditTraceAsync(plan.AuditTraceId, blockedPlan, toolCalls, ct).ConfigureAwait(false);
+            await auditEvents.RecordSystemEventAsync(
+                "ai.plan.verification_failed", "ai-plan", plan.PlanId, actor, ct: ct).ConfigureAwait(false);
+            return blockedPlan;
+        }
+
+        // 3. 校验当前版本，防止在工程师审批/验证期间并发修改被静默覆盖
+        var expectedRevision = request?.ExpectedRevision ?? plan.BaseRevision ?? plan.PreExecutionRevision ?? string.Empty;
+        var currentRevision = await workflowStore.GetRevisionAsync(workflowId, ct).ConfigureAwait(false) ?? string.Empty;
+        if (!string.Equals(expectedRevision, currentRevision, StringComparison.Ordinal))
+        {
+            throw new ApiConflictException(
+                $"工作流 '{workflowId}' 在执行前已被其他修改更新（期望版本 '{expectedRevision}'，当前版本 '{currentRevision}'），"
+                + "请重新加载最新版本并重新生成修改计划。");
+        }
+
+        // 4. 创建执行前版本快照
         var swVersion = Stopwatch.StartNew();
         var snapshot = await workflowStore.CreateVersionSnapshotAsync(
             workflowId,
@@ -181,9 +230,10 @@ public sealed class AiModificationPlanService(
             swVersion.ElapsedMilliseconds,
             $"versionId={snapshot.VersionId}"));
 
-        // 3. 落盘候选工作流
+        // 5. 携带 expectedRevision 原子落盘候选工作流并记录验证证据
         var swSave = Stopwatch.StartNew();
-        var saveOutcome = await workflowStore.SaveAsync(workflowId, plan.ProposedWorkflow, ct, expectedRevision: null).ConfigureAwait(false);
+        var saveOutcome = await workflowStore.SaveAsync(
+            workflowId, plan.ProposedWorkflow, ct, expectedRevision: expectedRevision).ConfigureAwait(false);
         swSave.Stop();
         toolCalls.Add(new AiToolCallRecord(
             "WorkflowStore.Save",
@@ -192,38 +242,9 @@ public sealed class AiModificationPlanService(
             swSave.ElapsedMilliseconds,
             $"revision={saveOutcome.Revision}"));
 
-        // 4. 执行后自动运行回归测试（编译校验 + 可选数据集回归）
-        var swReg = Stopwatch.StartNew();
-        var datasetId = !string.IsNullOrWhiteSpace(request?.DatasetId) ? request.DatasetId.Trim() : plan.DatasetId;
-        var regression = await regressionRunner.RunAsync(plan.ProposedWorkflow, datasetId, ct).ConfigureAwait(false);
-        swReg.Stop();
-        toolCalls.Add(new AiToolCallRecord(
-            "AiRegressionRunner.Run",
-            $"workflow={workflowId}, dataset={datasetId ?? "none"}",
-            regression.Status,
-            swReg.ElapsedMilliseconds,
-            regression.Message));
-
-        var finalStatus = AiPlanStatuses.Executed;
-        string? rolledBackBy = null;
-        DateTimeOffset? rolledBackAt = null;
-        if (request?.AutoRollbackOnRegressionFailure == true && regression.Status == "Failed")
-        {
-            await workflowStore.RestoreVersionAsync(workflowId, snapshot.VersionId, ct).ConfigureAwait(false);
-            finalStatus = AiPlanStatuses.RolledBack;
-            rolledBackBy = actor;
-            rolledBackAt = DateTimeOffset.UtcNow;
-            toolCalls.Add(new AiToolCallRecord(
-                "WorkflowStore.RestoreVersion",
-                $"workflow={workflowId}, versionId={snapshot.VersionId}",
-                "Success",
-                0,
-                "回归测试失败，已自动回滚至执行前版本。"));
-        }
-
         var updated = plan with
         {
-            Status = finalStatus,
+            Status = AiPlanStatuses.Executed,
             ApprovalId = consumedApprovalId ?? plan.ApprovalId,
             PreExecutionVersionId = snapshot.VersionId,
             PreExecutionRevision = snapshot.RevisionSha256,
@@ -231,8 +252,8 @@ public sealed class AiModificationPlanService(
             RegressionResult = regression,
             ExecutedBy = actor,
             ExecutedAt = DateTimeOffset.UtcNow,
-            RolledBackBy = rolledBackBy,
-            RolledBackAt = rolledBackAt
+            RolledBackBy = null,
+            RolledBackAt = null
         };
         await store.SaveAsync(updated, ct).ConfigureAwait(false);
 
@@ -240,7 +261,7 @@ public sealed class AiModificationPlanService(
         await auditEvents.RecordSystemEventAsync(
             "ai.plan.executed", "ai-plan", plan.PlanId, actor, ct: ct).ConfigureAwait(false);
 
-        if (caseMemory is not null && finalStatus == AiPlanStatuses.Executed && regression.CompilePassed && regression.Status != "Failed")
+        if (caseMemory is not null && updated.Status == AiPlanStatuses.Executed && regression.CompilePassed && regression.Status == AiRegressionStatuses.Passed)
         {
             var nodeTypes = plan.Changes.Select(c => c.NodeType).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             var tags = plan.ImpactScope.AffectedDomains
@@ -259,7 +280,10 @@ public sealed class AiModificationPlanService(
                 Tags: tags,
                 ResolutionSummary: regression.Message,
                 CreatedBy: actor,
-                CreatedAt: DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+                CreatedAt: DateTimeOffset.UtcNow,
+                RegressionFalseNegativeRate: regression.FalseOkRate,
+                RegressionFalsePositiveRate: regression.FalseNgRate,
+                SampleCount: regression.TotalSamples), ct).ConfigureAwait(false);
         }
 
         return updated;

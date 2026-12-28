@@ -241,6 +241,12 @@ internal sealed class AiApplicationService(
         return caseMemory.SearchAsync(q, types, take ?? 20, ct);
     }
 
+    public Task<IReadOnlyList<AiCaseParameterRecommendation>> RecommendCasesAsync(string? q, string? nodeType, int? take, CancellationToken ct)
+    {
+        var types = validator.NormalizeNodeTypes(nodeType);
+        return caseMemory.RecommendFromHistoryAsync(q, types, take ?? 5, ct);
+    }
+
     public Task<AiWorkflowRefactorResult> RefactorWorkflowAsync(AiWorkflowRefactorRequest request, ClaimsPrincipal user, CancellationToken ct)
         => workflowRefactor.RefactorAsync(request, user, ct);
 
@@ -264,6 +270,9 @@ internal sealed class AiApplicationService(
 
     public Task<ModelShadowEvaluateResponse> EvaluateModelShadowAsync(ModelShadowEvaluateRequest request, ClaimsPrincipal user, CancellationToken ct)
         => governance.EvaluateModelShadowAsync(request, user, ct);
+
+    public Task<ModelGroundTruthEvaluateResponse> EvaluateModelGroundTruthAsync(ModelGroundTruthEvaluateRequest request, ClaimsPrincipal user, CancellationToken ct)
+        => governance.EvaluateModelsAgainstGroundTruthAsync(request, user, ct);
 
     public Task<SpcAiExplainResponse> ExplainSpcAsync(SpcAiExplainRequest request, string? actor, CancellationToken ct)
         => spcAnalysis.ExplainAsync(request, actor, ct);

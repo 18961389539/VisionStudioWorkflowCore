@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using VisionStudio.AI.Abstractions;
 using VisionStudio.AI.Providers;
 
@@ -9,7 +11,7 @@ namespace VisionStudio.AI.Diagnostics;
 /// 诊断叙述生成器：规则引擎负责“是什么/怎么调”，模型只负责把结构化结论解释成自然语言。
 /// 模型离线、超时或返回空文本时自动回退到本地确定性叙述，保证诊断功能不依赖网络。
 /// </summary>
-public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocationAuditor? auditor = null)
+public sealed partial class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocationAuditor? auditor = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
     private readonly AiProviderRegistry _providers = providers ?? throw new ArgumentNullException(nameof(providers));
@@ -45,10 +47,12 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
             analysis.Severity,
             analysis.Findings,
             analysis.Recommendations,
-            Metrics = new
+            analysis.Metrics,
+            MetricsSummary = new
             {
                 input.NodeId,
                 input.NodeType,
+                input.Found,
                 input.NominalRadius,
                 input.FittedRadius,
                 input.FitError,
@@ -57,6 +61,9 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
                 input.MeanEdgeContrast,
                 input.MinContrast,
                 input.CoverageDeg,
+                input.MinCoverageDegLimit,
+                input.MaxAngularGapDeg,
+                input.MaxAngularGapLimitDeg,
                 input.OverexposedRatio
             }
         }, JsonOptions);
@@ -92,7 +99,12 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
                 CompletedAt: DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
         }
         if (completion.Success && !string.IsNullOrWhiteSpace(completion.Text))
-            return new CircleDiagnosticNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true);
+        {
+            var (valid, validationNote) = ValidateCircleNarrativeEvidence(completion.Text, analysis, input);
+            if (valid)
+                return new CircleDiagnosticNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true, EvidenceValidated: true);
+            return new CircleDiagnosticNarrative(local, "local-rules", AiUsed: false, ModelError: validationNote, EvidenceValidated: false, EvidenceValidationNote: validationNote);
+        }
         return new CircleDiagnosticNarrative(local, "local-rules", AiUsed: false, completion.Error);
     }
 
@@ -102,6 +114,25 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
         builder.AppendLine("## 诊断结论");
         builder.AppendLine(analysis.Summary);
         builder.AppendLine();
+        if (analysis.Metrics is { Count: > 0 })
+        {
+            builder.AppendLine("## 诊断指标");
+            builder.AppendLine("| 参数名称 | 实际值 | 允许值 | 偏差 | 数据来源 | 数据有效性 | 是否超限 |");
+            builder.AppendLine("|---|---|---|---|---|---|---|");
+            foreach (var metric in analysis.Metrics)
+            {
+                builder.AppendFormat(
+                    "| {0} | {1} | {2} | {3} | {4} | {5} | {6} |\n",
+                    metric.Name,
+                    metric.ActualValue ?? "-",
+                    metric.AllowedValue ?? "-",
+                    metric.Deviation ?? "-",
+                    metric.DataSource,
+                    metric.Validity,
+                    metric.IsOutOfLimit);
+            }
+            builder.AppendLine();
+        }
         builder.AppendLine("## 主要原因");
         foreach (var finding in analysis.Findings)
             builder.AppendLine($"- [{finding.Severity}] {finding.Message}");
@@ -208,7 +239,12 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
                 CompletedAt: DateTimeOffset.UtcNow), cancellationToken).ConfigureAwait(false);
         }
         if (completion.Success && !string.IsNullOrWhiteSpace(completion.Text))
-            return new NodeDiagnosisNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true);
+        {
+            var (valid, validationNote) = ValidateNodeNarrativeEvidence(completion.Text, result, context);
+            if (valid)
+                return new NodeDiagnosisNarrative(completion.Text.Trim(), client.Descriptor.Id, AiUsed: true, EvidenceValidated: true);
+            return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false, ModelError: validationNote, EvidenceValidated: false, EvidenceValidationNote: validationNote);
+        }
         return new NodeDiagnosisNarrative(local, "local-rules", AiUsed: false, completion.Error);
     }
 
@@ -243,4 +279,146 @@ public sealed class DiagnosticNarrator(AiProviderRegistry providers, IAiInvocati
         builder.AppendLine("> 本报告由本地规则引擎生成；AI 只负责解释，建议数值不随模型变化。");
         return builder.ToString().TrimEnd();
     }
+
+    public static (bool Valid, string? ValidationNote) ValidateCircleNarrativeEvidence(
+        string narrativeText,
+        CircleDiagnosticAnalysis analysis,
+        CircleDiagnosticInput input)
+    {
+        var allowedNumbers = new HashSet<double>();
+        CollectNumbersFromText(analysis.Summary, allowedNumbers);
+        foreach (var f in analysis.Findings) CollectNumbersFromText(f.Message, allowedNumbers);
+        foreach (var e in analysis.Evidence) CollectNumbersFromText(e, allowedNumbers);
+        foreach (var r in analysis.Recommendations)
+        {
+            CollectNumbersFromText(r.CurrentValue, allowedNumbers);
+            CollectNumbersFromText(r.RecommendedValue, allowedNumbers);
+            CollectNumbersFromText(r.Reason, allowedNumbers);
+        }
+        if (analysis.Metrics is not null)
+        {
+            foreach (var m in analysis.Metrics)
+            {
+                CollectNumbersFromText(m.ActualValue, allowedNumbers);
+                CollectNumbersFromText(m.AllowedValue, allowedNumbers);
+                CollectNumbersFromText(m.Deviation, allowedNumbers);
+            }
+        }
+        allowedNumbers.Add(input.NominalRadius);
+        allowedNumbers.Add(input.CaliperCount);
+        allowedNumbers.Add(input.MinContrast);
+        allowedNumbers.Add(input.RadialBand);
+        allowedNumbers.Add(input.Sigma);
+        if (input.FittedRadius is { } fr) allowedNumbers.Add(fr);
+        if (input.FitError is { } fe) allowedNumbers.Add(fe);
+        if (input.ValidCaliperCount is { } vc) allowedNumbers.Add(vc);
+        if (input.MeanEdgeContrast is { } mec) allowedNumbers.Add(mec);
+        if (input.CoverageDeg is { } cov) allowedNumbers.Add(cov);
+        if (input.MaxAngularGapDeg is { } gap) allowedNumbers.Add(gap);
+        if (input.MaxAngularGapLimitDeg is { } gapLim) allowedNumbers.Add(gapLim);
+        if (input.OverexposedRatio is { } ov)
+        {
+            allowedNumbers.Add(ov);
+            allowedNumbers.Add(Math.Round(ov * 100, 2));
+        }
+
+        var requiredRecommendations = analysis.Recommendations
+            .Select(r => (r.Parameter, r.RecommendedValue))
+            .ToArray();
+
+        return ValidateNarrativeEvidenceCore(narrativeText, allowedNumbers, requiredRecommendations);
+    }
+
+    public static (bool Valid, string? ValidationNote) ValidateNodeNarrativeEvidence(
+        string narrativeText,
+        NodeDiagnosisResult result,
+        NodeDiagnosisContext context)
+    {
+        var allowedNumbers = new HashSet<double>();
+        CollectNumbersFromText(result.Summary, allowedNumbers);
+        foreach (var f in result.Findings) CollectNumbersFromText(f.Message, allowedNumbers);
+        foreach (var e in result.Evidence) CollectNumbersFromText(e, allowedNumbers);
+        foreach (var r in result.Recommendations)
+        {
+            CollectNumbersFromText(r.CurrentValue, allowedNumbers);
+            CollectNumbersFromText(r.RecommendedValue, allowedNumbers);
+            CollectNumbersFromText(r.Reason, allowedNumbers);
+        }
+        if (context.Metrics is not null)
+        {
+            foreach (var m in context.Metrics.Values)
+            {
+                allowedNumbers.Add(m);
+                allowedNumbers.Add(Math.Round(m * 100, 2));
+            }
+        }
+        if (context.Parameters is not null)
+        {
+            foreach (var p in context.Parameters.Values)
+            {
+                if (p.ValueKind == JsonValueKind.Number && p.TryGetDouble(out var n) && double.IsFinite(n))
+                    allowedNumbers.Add(n);
+            }
+        }
+
+        var requiredRecommendations = result.Recommendations
+            .Select(r => (r.Parameter, r.RecommendedValue))
+            .ToArray();
+
+        return ValidateNarrativeEvidenceCore(narrativeText, allowedNumbers, requiredRecommendations);
+    }
+
+    private static (bool Valid, string? ValidationNote) ValidateNarrativeEvidenceCore(
+        string narrativeText,
+        HashSet<double> allowedNumbers,
+        IReadOnlyList<(string Parameter, string RecommendedValue)> requiredRecommendations)
+    {
+        if (string.IsNullOrWhiteSpace(narrativeText))
+            return (false, "模型叙述为空，已回退本地规则叙述。");
+
+        // 1. 允许常见章节序号 (1, 2, 3, 4, 5) 与标准样本验证数 (10, 5)
+        foreach (var common in new[] { 1d, 2d, 3d, 4d, 5d, 10d })
+            allowedNumbers.Add(common);
+
+        // 2. 检查推荐数值是否被篡改：若叙述提到某参数名且给出建议，必须包含规则引擎建议的数值
+        foreach (var (param, recVal) in requiredRecommendations)
+        {
+            if (narrativeText.Contains(param, StringComparison.OrdinalIgnoreCase)
+                && double.TryParse(recVal, NumberStyles.Float, CultureInfo.InvariantCulture, out _))
+            {
+                if (!narrativeText.Contains(recVal, StringComparison.OrdinalIgnoreCase))
+                {
+                    return (false, $"大模型证据校验未通过：提及参数 '{param}' 时未准确引用规则建议值 '{recVal}'，已回退本地规则叙述。");
+                }
+            }
+        }
+
+        // 3. 检查是否出现未在真实运行数据/诊断证据中的测量数值
+        foreach (Match match in NumberTokenRegex().Matches(narrativeText))
+        {
+            if (!double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed))
+                continue;
+            var absVal = Math.Abs(parsed);
+            var matched = allowedNumbers.Any(a => Math.Abs(Math.Abs(a) - absVal) <= Math.Max(0.05, Math.Abs(a) * 0.01));
+            if (!matched)
+            {
+                return (false, $"大模型证据校验未通过：检测到未关联真实运行数据或诊断证据的数值 '{match.Value}'，已回退本地规则叙述。");
+            }
+        }
+
+        return (true, null);
+    }
+
+    private static void CollectNumbersFromText(string? text, HashSet<double> target)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return;
+        foreach (Match match in NumberTokenRegex().Matches(text))
+        {
+            if (double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var num) && double.IsFinite(num))
+                target.Add(num);
+        }
+    }
+
+    [GeneratedRegex(@"(?<![A-Za-z_])-?\d+(?:\.\d+)?")]
+    private static partial Regex NumberTokenRegex();
 }

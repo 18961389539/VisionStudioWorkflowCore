@@ -21,7 +21,19 @@ type Props = {
   onApplied: () => void;
 };
 
-const isScalarApplyable = (parameter: string): boolean => !/roi$/i.test(parameter);
+const canApplyRecommendation = (rec: NodeDiagnosisRecommendation): boolean =>
+  rec.canOneClickApply !== false
+  && rec.actionKind !== 'CanvasManual'
+  && rec.actionKind !== 'FieldReference'
+  && !/roi$/i.test(rec.parameter);
+
+const actionKindTag = (rec: NodeDiagnosisRecommendation, text: (zh: string, en: string) => string) => {
+  if (rec.actionKind === 'CanvasManual' || /roi$/i.test(rec.parameter))
+    return <Tag color="orange">{text('画布手动调整', 'Canvas manual')}</Tag>;
+  if (rec.actionKind === 'FieldReference' || rec.canOneClickApply === false)
+    return <Tag color="default">{text('现场排查参考', 'Field reference')}</Tag>;
+  return <Tag color="green">{text('可直接应用', 'Direct apply')}</Tag>;
+};
 
 /** 通用节点诊断卡片：按 INodeTuningAdvisor 描述动态生成指标输入，规则结果全部由后端确定性引擎给出。 */
 export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor, lastNodeReport, prepareWorkflowChange, onApplied }: Props) {
@@ -56,7 +68,7 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
   useEffect(() => {
     setSelectedParams(
       diagnosis?.result.recommendations
-        .filter((r) => isScalarApplyable(r.parameter))
+        .filter((r) => canApplyRecommendation(r))
         .map((r) => r.parameter) ?? []
     );
   }, [diagnosis]);
@@ -107,7 +119,7 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
     const allowSet = new Set(selectedParams);
     let appliedCount = 0;
     for (const recommendation of diagnosis.result.recommendations) {
-      if (!isScalarApplyable(recommendation.parameter) || !allowSet.has(recommendation.parameter)) continue;
+      if (!canApplyRecommendation(recommendation) || !allowSet.has(recommendation.parameter)) continue;
       parameters[recommendation.parameter] = parseSuggestedValue(recommendation.recommendedValue);
       appliedCount += 1;
     }
@@ -144,14 +156,24 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
   };
 
   const columns: ColumnsType<NodeDiagnosisRecommendation> = [
-    { title: text('参数', 'Parameter'), dataIndex: 'parameter', width: 160 },
-    { title: text('当前值', 'Current'), dataIndex: 'currentValue', width: 110 },
-    { title: text('建议值', 'Suggested'), dataIndex: 'recommendedValue', width: 110 },
+    { title: text('参数', 'Parameter'), dataIndex: 'parameter', width: 150 },
+    {
+      title: text('执行分类', 'Action'), key: 'actionKind', width: 115,
+      render: (_, record) => actionKindTag(record, text),
+    },
+    { title: text('当前值', 'Current'), dataIndex: 'currentValue', width: 100 },
+    { title: text('建议值', 'Suggested'), dataIndex: 'recommendedValue', width: 100 },
     {
       title: text('风险', 'Risk'), dataIndex: 'risk', width: 80,
       render: (value: string) => <Tag color={value === 'High' ? 'red' : value === 'Medium' ? 'orange' : 'green'}>{value}</Tag>,
     },
-    { title: text('原因', 'Reason'), dataIndex: 'reason' },
+    {
+      title: text('原因', 'Reason'), dataIndex: 'reason',
+      render: (value: string, record) => <>
+        <div>{value}</div>
+        {record.validationNote && <Typography.Text type="secondary" style={{ fontSize: 12 }}>{record.validationNote}</Typography.Text>}
+      </>
+    },
     { title: text('置信度', 'Confidence'), dataIndex: 'confidence', width: 90, render: (value: number) => `${Math.round(value * 100)}%` },
   ];
 
@@ -180,7 +202,7 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
           {error && <Alert type="error" showIcon style={{ marginTop: 8 }} title={error} />}
           <Space style={{ marginTop: 10 }}>
             <Button type="primary" loading={diagnosing} onClick={() => void run()}>{text('开始诊断', 'Diagnose')}</Button>
-          {diagnosis && <Button disabled={diagnosis.result.recommendations.some((r) => isScalarApplyable(r.parameter)) && selectedParams.length === 0}
+          {diagnosis && <Button disabled={selectedParams.length === 0}
             onClick={() => void apply()}>
             {text(`应用选中建议 (${selectedParams.length})`, `Apply selected (${selectedParams.length})`)}
           </Button>}
@@ -212,7 +234,7 @@ export default function AiNodeDiagnosisGenericPanel({ workflow, node, descriptor
               rowSelection={{
                 selectedRowKeys: selectedParams,
                 onChange: (keys) => setSelectedParams(keys.map(String)),
-                getCheckboxProps: (record) => ({ disabled: !isScalarApplyable(record.parameter) })
+                getCheckboxProps: (record) => ({ disabled: !canApplyRecommendation(record) })
               }}
               dataSource={diagnosis.result.recommendations} columns={columns} />
             {diagnosis.result.evidence.length > 0 && <>

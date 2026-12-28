@@ -110,6 +110,15 @@ SET base_workflow_hash = COALESCE(base_workflow_hash, workflow_hash),
         await backfill.ExecuteNonQueryAsync(ct);
     }
 
+    private static async Task ApplyValidationDatasetGroupingColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
+    {
+        if (!await TableExistsAsync(connection, tx, "validation_dataset_items", ct)) return;
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "product_serial_number", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "production_batch", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "capture_group_id", "TEXT NULL", ct);
+        await EnsureColumnAsync(connection, tx, "validation_dataset_items", "image_content_hash", "TEXT NULL", ct);
+    }
+
     private static async Task ApplyDefectGovernanceV2ColumnsAsync(SqliteConnection connection, SqliteTransaction tx, CancellationToken ct)
     {
         if (await TableExistsAsync(connection, tx, "defect_threshold_audits", ct))

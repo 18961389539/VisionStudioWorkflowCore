@@ -70,22 +70,13 @@ public sealed class SolutionIterationEngine(
             request.MaxCycleTimeMs,
             ct).ConfigureAwait(false);
 
-        // 2. 分析图像质量
-        var imageInputs = request.ImageInputs
-            ?? request.Samples.Select(s => new SampleImageInput(s.SampleId, s.ExpectedDisposition, FilePath: s.ImageRef)).ToArray();
-        var quality = await _qualityAnalyzer.AnalyzeAsync(imageInputs, ct).ConfigureAwait(false);
-
-        // 3. 推荐定位与检测算法
-        var recommendations = _recommender.Recommend(parsed, quality);
-
-        // 4. 三路隔离数据集：调参集仅用于参数搜索，迭代验证集可用于失败反馈，
-        //    最终盲测集仅在候选冻结后执行一次，绝不参与调参或失败反馈。
+        // 2. 先按产品序列号/采集组/批次进行三路隔离划分，确保盲测集图像绝不提前参与质量分析或算法推荐
         var datasetItems = request.Samples
             .Select(s => new OptimizationDatasetItem(
                 s.SampleId,
                 s.ExpectedDisposition,
                 s.DefectTypes,
-                SourceKind: s.ImageRef is null ? null : "MEDIA",
+                SourceKind: s.SourceKind ?? (s.ImageRef is null ? null : "MEDIA"),
                 SourceRef: s.ImageRef,
                 ProductSerialNumber: s.ProductSerialNumber,
                 CaptureGroupId: s.CaptureGroupId,
@@ -102,6 +93,16 @@ public sealed class SolutionIterationEngine(
         var tuningItems = split.Tuning;
         var validationItems = split.Validation;
         var finalAcceptanceItems = split.FinalAcceptance;
+
+        // 3. 仅在调参集（60%）上执行图像质量分析，严禁盲测集或验证集图像影响算法推荐与初始参数
+        var tuningIds = tuningItems.Select(t => t.ItemId).ToHashSet(StringComparer.Ordinal);
+        var allImageInputs = request.ImageInputs
+            ?? request.Samples.Select(s => new SampleImageInput(s.SampleId, s.ExpectedDisposition, FilePath: s.ImageRef)).ToArray();
+        var tuningImageInputs = allImageInputs.Where(img => tuningIds.Contains(img.SampleId)).ToArray();
+        var quality = await _qualityAnalyzer.AnalyzeAsync(tuningImageInputs, ct).ConfigureAwait(false);
+
+        // 4. 推荐定位与检测算法（仅依赖需求与调参集图像质量）
+        var recommendations = _recommender.Recommend(parsed, quality);
         var reportEvidenceIssues = new List<string>(split.Warnings);
         if (tuningItems.Count == 0)
             reportEvidenceIssues.Add("empty-tuning-set: 调参集为空，无法执行参数搜索。");
@@ -128,8 +129,18 @@ public sealed class SolutionIterationEngine(
         SolutionIterationRecord? adoptedRecord = null;
         var accepted = false;
 
-        var activeCandidate = initialCandidates.FirstOrDefault(c => c.Compiled) ?? initialCandidates[0];
+        var activeCandidate = initialCandidates.FirstOrDefault(c => c.Compiled && c.AllRequirementsCovered)
+            ?? initialCandidates.FirstOrDefault(c => c.Compiled)
+            ?? initialCandidates[0];
         var currentWorkflow = activeCandidate.Workflow;
+        if (!activeCandidate.AllRequirementsCovered)
+        {
+            var missingList = activeCandidate.CoverageWarnings is { Count: > 0 }
+                ? activeCandidate.CoverageWarnings
+                : ["存在未实现的必检要求，不能通过完整验收。"];
+            foreach (var warning in missingList)
+                reportEvidenceIssues.Add($"missing-requirement-coverage: {warning}");
+        }
 
         // 记录初始生成快照
         var (initTopo, initParam) = WorkflowDiffHelper.ComputeDiff(null, currentWorkflow);
@@ -185,9 +196,10 @@ public sealed class SolutionIterationEngine(
                 break;
             }
 
-            // 6. 自动参数搜索（在调参集上搜索最优参数）
+            // 6. 自动参数搜索（在调参集上按可调参数白名单、约束校验与 Pareto 多目标排序搜索最优参数）
+            var searchConstraints = new OptimizationConstraints(MaxP99CycleTimeMs: criteria.MaxP99CycleTimeMs);
             var (tunedWorkflow, tunedParams, tuningAcc) = await SearchParametersAsync(
-                activeCandidate.PlanId, activeCandidate.PrimaryTuneNodeId, currentWorkflow, tuningItems, ct).ConfigureAwait(false);
+                activeCandidate.PlanId, activeCandidate.PrimaryTuneNodeId, currentWorkflow, tuningItems, searchConstraints, ct).ConfigureAwait(false);
 
             if (!string.Equals(WorkflowDiffHelper.ComputeHash(previousWorkflow), WorkflowDiffHelper.ComputeHash(tunedWorkflow), StringComparison.Ordinal))
             {
@@ -309,7 +321,7 @@ public sealed class SolutionIterationEngine(
             var finalMetrics = SolutionAcceptanceEvaluator.Evaluate(finalOutcomes, finalTrial, "final-acceptance");
             var finalPassed = SolutionAcceptanceEvaluator.MeetsAcceptance(finalMetrics, criteria);
 
-            if (finalPassed)
+            if (finalPassed && activeCandidate.AllRequirementsCovered)
             {
                 var acceptedRecord = RunRecord(
                     true,
@@ -319,6 +331,18 @@ public sealed class SolutionIterationEngine(
                 accepted = true;
                 adoptedRecord = acceptedRecord;
                 bestRecord = acceptedRecord;
+                break;
+            }
+
+            if (finalPassed && !activeCandidate.AllRequirementsCovered)
+            {
+                var unimplemented = string.Join("；", activeCandidate.CoverageWarnings ?? ["存在未实现的必检要求"]);
+                var blockedRecord = RunRecord(
+                    false,
+                    $"必检要求未完整实现，阻止通过完整验收：{unimplemented}",
+                    [], "None", finalMetrics);
+                iterations.Add(blockedRecord);
+                bestRecord = blockedRecord;
                 break;
             }
 
@@ -383,11 +407,21 @@ public sealed class SolutionIterationEngine(
         return nextScore is { } score && (currentScore is not { } existing || score > existing) ? next : current;
     }
 
+    public sealed record EvaluatedParameterCandidate(
+        string CandidateId,
+        WorkflowDefinition Workflow,
+        IReadOnlyDictionary<string, double> Parameters,
+        OptimizationTrial Trial,
+        bool ConstraintsPassed,
+        double Sensitivity,
+        double? Accuracy);
+
     private async Task<(WorkflowDefinition TunedWorkflow, IReadOnlyDictionary<string, double> TunedParams, double? TuningAccuracy)> SearchParametersAsync(
         string planId,
         string targetNodeId,
         WorkflowDefinition workflow,
         IReadOnlyList<OptimizationDatasetItem> tuningItems,
+        OptimizationConstraints constraints,
         CancellationToken ct)
     {
         if (tuningItems.Count == 0)
@@ -410,41 +444,78 @@ public sealed class SolutionIterationEngine(
         if (numericParams.Count == 0)
             return (workflow, numericParams, null);
 
-        // 为核心阈值/匹配参数构造轻量搜索网格（最多 6 组候选，保证实时响应）
-        var primaryKey = numericParams.Keys.First();
+        // 仅从节点可调参数白名单中选择允许自动优化的参数，绝不盲目选择第一个数值参数（如 centerX/centerY/radius/min/max）。
+        var primaryRule = TunableParameterCatalog.SelectPrimaryTunableParameter(node.Type, numericParams);
+        if (primaryRule is null)
+            return (workflow, numericParams, null);
+
+        var primaryKey = primaryRule.ParameterName;
         var baseVal = numericParams[primaryKey];
-        var candidateValues = new[]
-        {
-            baseVal,
-            Math.Max(1, Math.Round(baseVal * 0.85, 2)),
-            Math.Round(baseVal * 1.15, 2)
-        }.Distinct().ToArray();
+        var candidateValues = TunableParameterCatalog.BuildCandidateValues(primaryRule, baseVal);
 
-        WorkflowDefinition bestWf = workflow;
-        IReadOnlyDictionary<string, double> bestParams = numericParams;
-        double? bestAcc = null;
-
+        var evaluated = new List<EvaluatedParameterCandidate>(candidateValues.Count);
         foreach (var val in candidateValues)
         {
             ct.ThrowIfCancellationRequested();
+            var candidateId = $"tune-{planId}-{val.ToString(System.Globalization.CultureInfo.InvariantCulture)}";
             var candidateParams = new Dictionary<string, double>(numericParams) { [primaryKey] = val };
             var candidateWf = ApplyParameters(workflow, targetNodeId, candidateParams);
             var adapter = new SampleRunnerAdapter(planId, candidateWf, sampleRunner!);
             var executor = new DatasetTrialExecutor(adapter);
             var trial = await executor.ExecuteAsync(
-                $"tune-{planId}-{val}", planId, targetNodeId, candidateParams, tuningItems, ct,
+                candidateId, planId, targetNodeId, candidateParams, tuningItems, ct,
                 ReviewDispositionPolicy.ExcludeFromJudged).ConfigureAwait(false);
+
+            var constraintCheck = ParameterConstraintValidator.ValidateTrial(trial, constraints);
             var total = trial.TruePositives + trial.TrueNegatives + trial.FalsePositives + trial.FalseNegatives;
             double? acc = total > 0 ? (double)(trial.TruePositives + trial.TrueNegatives) / total : null;
-            if (acc is { } value && (bestAcc is null || value > bestAcc))
-            {
-                bestAcc = value;
-                bestWf = candidateWf;
-                bestParams = candidateParams;
-            }
+            var sensitivity = trial.ParameterSensitivity ?? Math.Abs(val - baseVal) / Math.Max(1e-6, Math.Abs(baseVal));
+
+            evaluated.Add(new EvaluatedParameterCandidate(
+                candidateId, candidateWf, candidateParams, trial, constraintCheck.Passed, sensitivity, acc));
         }
 
-        return (bestWf, bestParams, bestAcc);
+        var best = SelectBestCandidate(evaluated);
+        return best is null
+            ? (workflow, numericParams, null)
+            : (best.Workflow, best.Parameters, best.Accuracy);
+    }
+
+    public static EvaluatedParameterCandidate? SelectBestCandidate(IReadOnlyList<EvaluatedParameterCandidate> candidates)
+    {
+        if (candidates.Count == 0) return null;
+
+        var paretoFront = ParetoFrontSelector.Select(
+            candidates.Select(c => ParetoPoint.FromTrial(c.CandidateId, c.Trial)))
+            .ToHashSet(StringComparer.Ordinal);
+
+        return candidates
+            .OrderByDescending(c => c.ConstraintsPassed)
+            .ThenByDescending(c => paretoFront.Contains(c.CandidateId))
+            .ThenBy(c => CriticalFalseNegatives(c.Trial))
+            .ThenByDescending(c => ComputeCoverage(c.Trial))
+            .ThenBy(c => ComputeFalsePositiveRate(c.Trial))
+            .ThenBy(c => c.Trial.MeasurementStdDevPx ?? double.PositiveInfinity)
+            .ThenBy(c => Math.Abs(c.Trial.MeasurementBiasPx ?? 0.0))
+            .ThenBy(c => c.Trial.P99CycleTimeMs ?? c.Trial.CycleTimeMs ?? double.PositiveInfinity)
+            .ThenBy(c => c.Trial.ParameterSensitivity ?? c.Sensitivity)
+            .First();
+    }
+
+    private static int CriticalFalseNegatives(OptimizationTrial trial)
+        => trial.FalseNegatives;
+
+    private static double ComputeCoverage(OptimizationTrial trial)
+    {
+        var judged = (long)trial.TruePositives + trial.TrueNegatives + trial.FalsePositives + trial.FalseNegatives;
+        var total = judged + trial.ReviewCount + trial.ExecutionErrors + trial.UnknownCount + trial.SkippedCount + trial.CancelledCount;
+        return total > 0 ? (double)judged / total : 0.0;
+    }
+
+    private static double ComputeFalsePositiveRate(OptimizationTrial trial)
+    {
+        var negative = (long)trial.TrueNegatives + trial.FalsePositives;
+        return negative > 0 ? (double)trial.FalsePositives / negative : double.PositiveInfinity;
     }
 
     private static WorkflowDefinition ApplyParameters(

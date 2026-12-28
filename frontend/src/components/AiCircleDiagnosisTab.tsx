@@ -41,10 +41,32 @@ export default function AiCircleDiagnosisTab({
   const [selectedParams, setSelectedParams] = useState<string[]>([]);
 
   useEffect(() => {
-    setSelectedParams(diagnosis?.analysis.recommendations.map((r) => r.parameter) ?? []);
+    setSelectedParams(
+      diagnosis?.analysis.recommendations
+        .filter((r) => r.canOneClickApply !== false && r.actionKind !== 'CanvasManual' && r.actionKind !== 'FieldReference')
+        .map((r) => r.parameter) ?? []
+    );
   }, [diagnosis]);
+  const metricColumns: ColumnsType<NonNullable<CircleDiagnosticResponse['analysis']['metrics']>[number]> = [
+    { title: text('参数名称', 'Metric'), dataIndex: 'name', width: 120 },
+    { title: text('实际值', 'Actual'), dataIndex: 'actualValue', width: 90, render: (value?: string | null) => value ?? '-' },
+    { title: text('允许值', 'Allowed'), dataIndex: 'allowedValue', width: 90, render: (value?: string | null) => value ?? '-' },
+    { title: text('偏差', 'Deviation'), dataIndex: 'deviation', width: 85, render: (value?: string | null) => value ?? '-' },
+    { title: text('数据来源', 'Source'), dataIndex: 'dataSource', width: 105 },
+    { title: text('数据有效性', 'Validity'), dataIndex: 'validity', width: 90, render: (value: string) => <Tag color={value === '有效' ? 'green' : 'default'}>{value}</Tag> },
+    { title: text('是否超限', 'Out of limit'), dataIndex: 'isOutOfLimit', width: 85, render: (value: string) => <Tag color={value === '是' ? 'red' : value === '否' ? 'green' : 'default'}>{value}</Tag> }
+  ];
+
   const recommendationColumns: ColumnsType<CircleDiagnosticResponse['analysis']['recommendations'][number]> = [
     { title: text('参数', 'Parameter'), dataIndex: 'parameter', width: 150 },
+    {
+      title: text('执行分类', 'Action'), key: 'actionKind', width: 115,
+      render: (_, record) => record.actionKind === 'CanvasManual'
+        ? <Tag color="orange">{text('画布手动调整', 'Canvas manual')}</Tag>
+        : record.actionKind === 'FieldReference' || record.canOneClickApply === false
+          ? <Tag color="default">{text('现场排查参考', 'Field reference')}</Tag>
+          : <Tag color="green">{text('可直接应用', 'Direct apply')}</Tag>
+    },
     { title: text('当前值', 'Current'), dataIndex: 'currentValue', width: 100 },
     { title: text('建议值', 'Suggested'), dataIndex: 'recommendedValue', width: 100 },
     { title: text('风险', 'Risk'), dataIndex: 'risk', width: 80, render: (value: string) => <Tag color={value === 'High' ? 'red' : value === 'Medium' ? 'orange' : 'green'}>{value}</Tag> },
@@ -80,16 +102,23 @@ export default function AiCircleDiagnosisTab({
               <Button size="small" onClick={fillFromLastRun}>{text('回填遥测', 'Fill telemetry')}</Button>
             </Space>}>
             <div className="ai-field-grid">
-              <label>{text('有效卡尺', 'Valid calipers')}<InputNumber min={0} max={361} value={diagnoseForm.validCaliperCount} onChange={(value) => updateDiagnosis({ validCaliperCount: value ?? 0 })} /></label>
+              <label>{text('是否找到圆', 'Circle found')}<Select allowClear value={diagnoseForm.found === null ? undefined : diagnoseForm.found}
+                onChange={(value) => updateDiagnosis({ found: value ?? null })}
+                options={[
+                  { value: true, label: text('是', 'Yes') },
+                  { value: false, label: text('否', 'No') }
+                ]} /></label>
+              <label>{text('有效卡尺', 'Valid calipers')}<InputNumber min={0} max={361} value={diagnoseForm.validCaliperCount ?? undefined} onChange={(value) => updateDiagnosis({ validCaliperCount: value ?? null })} /></label>
               <label>{text('卡尺总数', 'Caliper count')}<InputNumber min={3} max={361} value={diagnoseForm.caliperCount} onChange={(value) => updateDiagnosis({ caliperCount: value ?? 72 })} /></label>
-              <label>{text('拟合残差 (px)', 'Fit error (px)')}<InputNumber min={0} step={0.1} value={diagnoseForm.fitError} onChange={(value) => updateDiagnosis({ fitError: value ?? 0 })} /></label>
+              <label>{text('拟合残差 (px)', 'Fit error (px)')}<InputNumber min={0} step={0.1} value={diagnoseForm.fitError ?? undefined} onChange={(value) => updateDiagnosis({ fitError: value ?? null })} /></label>
               <label>{text('名义半径 (px)', 'Nominal radius (px)')}<InputNumber min={1} value={diagnoseForm.nominalRadius} onChange={(value) => updateDiagnosis({ nominalRadius: value ?? 100 })} /></label>
-              <label>{text('平均边缘对比度', 'Mean edge contrast')}<InputNumber min={0} value={diagnoseForm.meanEdgeContrast} onChange={(value) => updateDiagnosis({ meanEdgeContrast: value ?? 0 })} /></label>
+              <label>{text('平均边缘对比度', 'Mean edge contrast')}<InputNumber min={0} value={diagnoseForm.meanEdgeContrast ?? undefined} onChange={(value) => updateDiagnosis({ meanEdgeContrast: value ?? null })} /></label>
               <label>{text('最小对比度', 'Min contrast')}<InputNumber min={0} value={diagnoseForm.minContrast} onChange={(value) => updateDiagnosis({ minContrast: value ?? 8 })} /></label>
               <label>{text('径向带宽 (px)', 'Radial band (px)')}<InputNumber min={1} value={diagnoseForm.radialBand} onChange={(value) => updateDiagnosis({ radialBand: value ?? 8 })} /></label>
               <label>{text('Sigma', 'Sigma')}<InputNumber min={0.4} step={0.1} value={diagnoseForm.sigma} onChange={(value) => updateDiagnosis({ sigma: value ?? 1 })} /></label>
-              <label>{text('过曝比例', 'Overexposed ratio')}<InputNumber min={0} max={1} step={0.01} value={diagnoseForm.overexposedRatio} onChange={(value) => updateDiagnosis({ overexposedRatio: value ?? 0 })} /></label>
-              <label>{text('角度覆盖 (deg)', 'Coverage (deg)')}<InputNumber min={0} max={360} value={diagnoseForm.coverageDeg ?? undefined} onChange={(value) => updateDiagnosis({ coverageDeg: value })} /></label>
+              <label>{text('过曝比例', 'Overexposed ratio')}<InputNumber min={0} max={1} step={0.01} value={diagnoseForm.overexposedRatio ?? undefined} onChange={(value) => updateDiagnosis({ overexposedRatio: value ?? null })} /></label>
+              <label>{text('角度覆盖 (deg)', 'Coverage (deg)')}<InputNumber min={0} max={360} value={diagnoseForm.coverageDeg ?? undefined} onChange={(value) => updateDiagnosis({ coverageDeg: value ?? null })} /></label>
+              <label>{text('最大角度缺口 (deg)', 'Max angular gap (deg)')}<InputNumber min={0} max={360} value={diagnoseForm.maxAngularGapDeg ?? undefined} onChange={(value) => updateDiagnosis({ maxAngularGapDeg: value ?? null })} /></label>
               <label>{text('运行失败原因', 'Failure reason')}<Select allowClear value={diagnoseForm.failureReason || undefined}
                 onChange={(value) => updateDiagnosis({ failureReason: value ?? '' })}
                 options={[
@@ -119,6 +148,12 @@ export default function AiCircleDiagnosisTab({
               <Space wrap><Tag color={severityColor(diagnosis.analysis.severity)}>{diagnosis.analysis.severity}</Tag>
                 <Typography.Text strong>{diagnosis.analysis.summary}</Typography.Text></Space>
               <Divider style={{ margin: '10px 0' }} />
+              {diagnosis.analysis.metrics && diagnosis.analysis.metrics.length > 0 && <>
+                <Typography.Text strong>{text('诊断指标明细', 'Diagnostic metrics')}</Typography.Text>
+                <Table size="small" rowKey="name" pagination={false} style={{ marginTop: 6, marginBottom: 10 }}
+                  scroll={{ x: 'max-content' }}
+                  dataSource={diagnosis.analysis.metrics} columns={metricColumns} />
+              </>}
               <Typography.Text strong>{text('发现的问题', 'Findings')}</Typography.Text>
               <ul className="ai-findings">
                 {diagnosis.analysis.findings.map((finding) => <li key={finding.reasonCode}>
@@ -129,7 +164,10 @@ export default function AiCircleDiagnosisTab({
               <Table size="small" rowKey="parameter" pagination={false} style={{ marginTop: 6 }}
                 rowSelection={{
                   selectedRowKeys: selectedParams,
-                  onChange: (keys) => setSelectedParams(keys.map(String))
+                  onChange: (keys) => setSelectedParams(keys.map(String)),
+                  getCheckboxProps: (record) => ({
+                    disabled: record.canOneClickApply === false || record.actionKind === 'CanvasManual' || record.actionKind === 'FieldReference'
+                  })
                 }}
                 dataSource={diagnosis.analysis.recommendations} columns={recommendationColumns} />
               <Divider style={{ margin: '10px 0' }} />

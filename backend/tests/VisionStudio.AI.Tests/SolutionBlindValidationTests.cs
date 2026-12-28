@@ -1,4 +1,5 @@
 using VisionStudio.Abstractions;
+using VisionStudio.AI.Abstractions;
 using VisionStudio.AI.Workflow;
 using VisionStudio.Optimization;
 
@@ -224,7 +225,7 @@ public sealed class SolutionBlindValidationTests
                 }
                 return "OK";
             }),
-            qualityAnalyzer: new NullSampleImageQualityAnalyzer());
+            qualityAnalyzer: new DepthReadyQualityAnalyzer());
 
         var report = await engine.RunAsync(Request(samples, Criteria(), maxIterations: 3));
 
@@ -250,7 +251,7 @@ public sealed class SolutionBlindValidationTests
         Assert.Equal(round2.WorkflowHash, recommendedHash);
         Assert.NotEqual(round1.WorkflowHash, recommendedHash);
         Assert.Equal(85.0, ReadThreshold(round1.Workflow!), 3);
-        Assert.Equal(59.5, ReadThreshold(report.RecommendedWorkflow!), 3);
+        Assert.Equal(55.0, ReadThreshold(report.RecommendedWorkflow!), 3);
         Assert.Contains("第 2 轮", report.Summary);
         Assert.DoesNotContain("95.0%", report.Summary);
 
@@ -262,6 +263,193 @@ public sealed class SolutionBlindValidationTests
         Assert.All(
             calls.Where(call => finalIds.Contains(call.ItemId)),
             call => Assert.True(call.Threshold <= 65 + 1e-6));
+    }
+
+    [Fact]
+    public async Task RunAsync_PreservesTraceSourceKind_KeepsProductGroupsTogether_AndIsolatesBlindImagesFromQualityAnalysis()
+    {
+        // 每件产品 2 张图像（同一 ProductSerialNumber + CaptureGroupId），确保同件产品不会跨集合。
+        var samples = new List<SolutionSampleInput>();
+        for (var p = 0; p < 24; p++)
+        {
+            var disposition = p < 12 ? "OK" : "NG";
+            var sn = $"SN-PROD-{p}";
+            var group = $"GRP-{p}";
+            var defects = disposition == "NG" ? new[] { "missing-pin" } : null;
+            samples.Add(new SolutionSampleInput(
+                $"{sn}-a", disposition, ImageRef: $"trace-run-{p}-a", DefectTypes: defects,
+                ProductSerialNumber: sn, ProductionBatch: $"B-{p / 2}", CaptureGroupId: group, SourceKind: "TRACE"));
+            samples.Add(new SolutionSampleInput(
+                $"{sn}-b", disposition, ImageRef: $"trace-run-{p}-b", DefectTypes: defects,
+                ProductSerialNumber: sn, ProductionBatch: $"B-{p / 2}", CaptureGroupId: group, SourceKind: "TRACE"));
+        }
+
+        var datasetItems = samples.Select(s => new OptimizationDatasetItem(
+            s.SampleId, s.ExpectedDisposition, s.DefectTypes,
+            SourceKind: s.SourceKind, SourceRef: s.ImageRef,
+            ProductSerialNumber: s.ProductSerialNumber, CaptureGroupId: s.CaptureGroupId, ProductionBatch: s.ProductionBatch)).ToArray();
+        var split = HoldoutValidationService.SplitThreeWay(
+            datasetItems, 0.6, 0.2, 0.2, DatasetSplitStrategy.ByProductSerialNumber, SolutionIterationEngine.SplitSeed);
+
+        // 验证同件产品的多张图像不会跨集合
+        var tuningSns = split.Tuning.Select(i => i.ProductSerialNumber).ToHashSet();
+        var valSns = split.Validation.Select(i => i.ProductSerialNumber).ToHashSet();
+        var finalSns = split.FinalAcceptance.Select(i => i.ProductSerialNumber).ToHashSet();
+        Assert.NotEmpty(split.Tuning);
+        Assert.NotEmpty(split.Validation);
+        Assert.NotEmpty(split.FinalAcceptance);
+        Assert.Empty(tuningSns.Intersect(valSns));
+        Assert.Empty(tuningSns.Intersect(finalSns));
+        Assert.Empty(valSns.Intersect(finalSns));
+
+        var blindIds = split.FinalAcceptance.Select(i => i.ItemId).ToHashSet(StringComparer.Ordinal);
+        var observedSourceKinds = new List<string?>();
+        var qualitySpy1 = new SpyQualityAnalyzer(blindIds, blindPoisonContrast: 18);
+        var engine1 = new SolutionIterationEngine(
+            sampleRunner: new SourceKindSpyRunner(observedSourceKinds),
+            qualityAnalyzer: qualitySpy1);
+
+        var imageInputs1 = samples.Select(s => new SampleImageInput(s.SampleId, s.ExpectedDisposition, FilePath: s.ImageRef)).ToArray();
+        var report1 = await engine1.RunAsync(new SolutionIterationRequest(
+            Requirement: "检测连接器缺针。",
+            Samples: samples,
+            ImageInputs: imageInputs1,
+            CameraId: "cam-1",
+            AcceptanceCriteria: Criteria(),
+            MaxIterations: 1));
+
+        // 1. TRACE 来源类型完整保留，未被覆写为 MEDIA
+        Assert.NotEmpty(observedSourceKinds);
+        Assert.All(observedSourceKinds, kind => Assert.Equal("TRACE", kind));
+
+        // 2. 图像质量分析仅接收调参集样本，绝不包含盲测集样本
+        Assert.DoesNotContain(qualitySpy1.AnalyzedSampleIds, id => blindIds.Contains(id));
+
+        // 3. 修改盲测集图像特征后，调参集质量分析、算法推荐与候选参数完全不变
+        var qualitySpy2 = new SpyQualityAnalyzer(blindIds, blindPoisonContrast: 2);
+        var engine2 = new SolutionIterationEngine(
+            sampleRunner: new SourceKindSpyRunner([]),
+            qualityAnalyzer: qualitySpy2);
+        var report2 = await engine2.RunAsync(new SolutionIterationRequest(
+            Requirement: "检测连接器缺针。",
+            Samples: samples,
+            ImageInputs: imageInputs1,
+            CameraId: "cam-1",
+            AcceptanceCriteria: Criteria(),
+            MaxIterations: 1));
+
+        Assert.Equal(report1.ImageQuality.AverageContrast, report2.ImageQuality.AverageContrast);
+        Assert.Equal(report1.AlgorithmRecommendations.Count, report2.AlgorithmRecommendations.Count);
+        Assert.Equal(report1.Iterations[0].ParameterValues, report2.Iterations[0].ParameterValues);
+        Assert.Equal(
+            report1.Iterations[0].Workflow.Nodes.Select(n => $"{n.Id}:{n.Type}"),
+            report2.Iterations[0].Workflow.Nodes.Select(n => $"{n.Id}:{n.Type}"));
+    }
+
+    [Fact]
+    public void EvaluateRegression_AllReviewSamples_ReturnsInsufficientEvidence_NotPassed()
+    {
+        var outcomes = Enumerable.Range(0, 100)
+            .Select(i => new OptimizationSampleOutcome($"s-{i}", i < 50 ? "OK" : "NG", "REVIEW", Success: true, DurationMs: 10))
+            .ToArray();
+        var trial = new OptimizationTrial("reg-1", P99CycleTimeMs: 15);
+
+        var (status, metrics, _, _) = SolutionAcceptanceEvaluator.EvaluateRegression("Completed", outcomes, trial);
+
+        Assert.Equal(AiRegressionStatuses.InsufficientEvidence, status);
+        Assert.Equal(0, metrics.JudgedCount);
+        Assert.Equal(100, metrics.ReviewCount);
+    }
+
+    [Fact]
+    public void EvaluateRegression_CoversPendingReviewTimeoutCancelledAndPassed()
+    {
+        var trial = new OptimizationTrial("reg-2", P99CycleTimeMs: 15);
+        var pendingOutcomes = new[]
+        {
+            new OptimizationSampleOutcome("ok-1", "OK", "OK", true, 10),
+            new OptimizationSampleOutcome("ng-1", "NG", "NG", true, 10),
+            new OptimizationSampleOutcome("rev-1", "NG", "REVIEW", true, 10)
+        };
+        Assert.Equal(AiRegressionStatuses.PendingReview,
+            SolutionAcceptanceEvaluator.EvaluateRegression("Completed", pendingOutcomes, trial).Status);
+
+        var passOutcomes = new[]
+        {
+            new OptimizationSampleOutcome("ok-1", "OK", "OK", true, 10),
+            new OptimizationSampleOutcome("ng-1", "NG", "NG", true, 10)
+        };
+        Assert.Equal(AiRegressionStatuses.Passed,
+            SolutionAcceptanceEvaluator.EvaluateRegression("Completed", passOutcomes, trial).Status);
+        Assert.Equal(AiRegressionStatuses.Timeout,
+            SolutionAcceptanceEvaluator.EvaluateRegression("Running", passOutcomes, trial).Status);
+        Assert.Equal(AiRegressionStatuses.Cancelled,
+            SolutionAcceptanceEvaluator.EvaluateRegression("Cancelled", passOutcomes, trial).Status);
+    }
+
+    [Fact]
+    public void EvaluateRegression_BaselineMissedA_CandidateCaughtAButMissedB_FailsWithNewFalseNegative()
+    {
+        var baseline = new[]
+        {
+            new OptimizationSampleOutcome("OK-1", "OK", "OK", true, 10),
+            new OptimizationSampleOutcome("A", "NG", "OK", true, 10), // 基线漏检 A
+            new OptimizationSampleOutcome("B", "NG", "NG", true, 10)  // 基线检出 B
+        };
+        var candidate = new[]
+        {
+            new OptimizationSampleOutcome("OK-1", "OK", "OK", true, 10),
+            new OptimizationSampleOutcome("A", "NG", "NG", true, 10), // 候选检出 A
+            new OptimizationSampleOutcome("B", "NG", "OK", true, 10)  // 候选新增漏检 B（总漏检数仍为 1）
+        };
+        var trial = new OptimizationTrial("reg-diff", P99CycleTimeMs: 12);
+        var criteria = new SolutionAcceptanceCriteria(MinAccuracy: 0.5, MaxFalseNegativeRate: 0.5, MaxFalsePositiveRate: 0.1);
+
+        var (status, _, diff, message) = SolutionAcceptanceEvaluator.EvaluateRegression(
+            "Completed", candidate, trial, criteria, baselineOutcomes: baseline);
+
+        Assert.Equal(AiRegressionStatuses.Failed, status);
+        Assert.NotNull(diff);
+        Assert.Equal(["B"], diff!.NewFalseNegatives);
+        Assert.Equal(["A"], diff.ResolvedFalseNegatives);
+        Assert.Contains("B", message, StringComparison.Ordinal);
+    }
+
+    private sealed class SourceKindSpyRunner(List<string?> observedKinds) : ISolutionCandidateSampleRunner
+    {
+        public Task<OptimizationSampleOutcome> RunAsync(
+            string planId, WorkflowDefinition workflow, OptimizationDatasetItem item, CancellationToken ct)
+        {
+            observedKinds.Add(item.SourceKind);
+            return Task.FromResult(new OptimizationSampleOutcome(
+                item.ItemId, item.ExpectedDisposition, item.ExpectedDisposition, Success: true, DurationMs: 10));
+        }
+    }
+
+    private sealed class SpyQualityAnalyzer(HashSet<string> blindIds, double blindPoisonContrast) : ISampleImageQualityAnalyzer
+    {
+        public List<string> AnalyzedSampleIds { get; } = [];
+
+        public Task<ImageQualityReport> AnalyzeAsync(IReadOnlyList<SampleImageInput> samples, CancellationToken ct = default)
+        {
+            AnalyzedSampleIds.Clear();
+            AnalyzedSampleIds.AddRange(samples.Select(s => s.SampleId));
+            // 如果盲测样本泄漏进来，会返回异常低对比度；正常仅调参集时返回 28。
+            var avgContrast = samples.Any(s => blindIds.Contains(s.SampleId))
+                ? blindPoisonContrast
+                : 28.0;
+            return Task.FromResult(new ImageQualityReport(
+                AnalyzedCount: samples.Count,
+                AverageBrightness: 120,
+                AverageContrast: avgContrast,
+                AverageSharpness: 85,
+                MaxOverexposedRatio: 0.01,
+                MaxUnderexposedRatio: 0.01,
+                QualityGrade: avgContrast < 22 ? "Fair" : "Good",
+                Issues: avgContrast < 22 ? ["整体对比度偏低"] : [],
+                PreprocessingRecommendations: [],
+                SampleMetrics: []));
+        }
     }
 
     [Fact]
@@ -301,6 +489,22 @@ public sealed class SolutionBlindValidationTests
         foreach (var id in finalIds)
             Assert.Single(calls, call => call == id);
         Assert.Contains("最终盲测", withFinalMetrics[0].Rationale);
+    }
+
+    private sealed class DepthReadyQualityAnalyzer : ISampleImageQualityAnalyzer
+    {
+        public Task<ImageQualityReport> AnalyzeAsync(IReadOnlyList<SampleImageInput> samples, CancellationToken ct = default)
+            => Task.FromResult(new ImageQualityReport(
+                AnalyzedCount: samples.Count,
+                AverageBrightness: 120,
+                AverageContrast: 30,
+                AverageSharpness: 85,
+                MaxOverexposedRatio: 0.01,
+                MaxUnderexposedRatio: 0.01,
+                QualityGrade: "Good",
+                Issues: [],
+                PreprocessingRecommendations: [],
+                SampleMetrics: [new SampleImageQualityMetrics("depth-sample", 640, 480, 120, 30, 85, 0.01, 0.01, 1.0, HasDepthChannel: true)]));
     }
 
     private static SolutionAcceptanceCriteria Criteria()

@@ -15,7 +15,8 @@ public sealed record SolutionSampleInput(
     string? ProductSerialNumber = null,
     string? ProductionBatch = null,
     string? CaptureGroupId = null,
-    string? ImageContentHash = null);
+    string? ImageContentHash = null,
+    string? SourceKind = null);
 
 public sealed record SolutionProposalRequest(
     string Requirement,
@@ -110,7 +111,7 @@ public sealed partial class SolutionProposalPipeline(
                 s.SampleId,
                 s.ExpectedDisposition,
                 s.DefectTypes,
-                SourceKind: s.ImageRef is null ? null : "MEDIA",
+                SourceKind: s.SourceKind ?? (s.ImageRef is null ? null : "MEDIA"),
                 SourceRef: s.ImageRef,
                 ProductSerialNumber: s.ProductSerialNumber,
                 CaptureGroupId: s.CaptureGroupId,

@@ -186,6 +186,10 @@ public static class TraceabilityEndpoints
             Results.Ok(service.GetFailureAnalysis(analysisId)))
             .Produces<FailureAnalysisRecord>();
 
+        api.MapPost("/analyze-ng/{runId}", async (string runId, TraceabilityApplicationService service, CancellationToken ct) =>
+            Results.Ok(await service.AnalyzeNgRunAsync(runId, ct)))
+            .Produces<FailureAnalysisRecord>().RequireEngineer(TraceabilityAudit.AnalyzeFailure);
+
         api.MapPost("/analyze-trace/{runId}", async (string runId, AnalyzeTraceFailureRequest? request, TraceabilityApplicationService service, CancellationToken ct) =>
             Results.Ok(await service.AnalyzeTraceFailureAsync(runId, request, ct)))
             .Produces<FailureAnalysisRecord>().RequireEngineer(TraceabilityAudit.AnalyzeFailure);

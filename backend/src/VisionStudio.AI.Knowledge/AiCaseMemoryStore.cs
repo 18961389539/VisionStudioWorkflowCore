@@ -127,6 +127,96 @@ public sealed class AiCaseMemoryStore
         finally { _gate.Release(); }
     }
 
+    /// <summary>
+    /// 基于历史调参后的真实效果（回归准确率提升、漏检率/误检率下降）聚合推荐参数。
+    /// </summary>
+    public async Task<IReadOnlyList<AiCaseParameterRecommendation>> RecommendFromHistoryAsync(
+        string? query,
+        IReadOnlyList<string>? nodeTypes = null,
+        int take = 5,
+        CancellationToken ct = default)
+    {
+        var matches = await SearchAsync(query, nodeTypes, take: 50, ct).ConfigureAwait(false);
+        if (matches.Count == 0) return [];
+
+        var requestedTypes = (nodeTypes ?? [])
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .Select(t => t.Trim())
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var groups = new Dictionary<(string NodeType, string Parameter, string Value), List<(AiCaseMatchResult Match, double EffectScore, double? AccGain, double? FnDrop)>>();
+
+        foreach (var match in matches)
+        {
+            var entry = match.Case;
+            var accGain = entry.RegressionAccuracy is { } regAcc && entry.BaselineAccuracy is { } baseAcc
+                ? regAcc - baseAcc
+                : (double?)null;
+            var fnDrop = entry.BaselineFalseNegativeRate is { } baseFn && entry.RegressionFalseNegativeRate is { } regFn
+                ? baseFn - regFn
+                : (double?)null;
+            var fpDrop = entry.BaselineFalsePositiveRate is { } baseFp && entry.RegressionFalsePositiveRate is { } regFp
+                ? baseFp - regFp
+                : (double?)null;
+
+            // 真实效果得分：回归准确率基线 + 准确率增益 + 漏检下降权重 + 误检下降权重 + 相似度
+            var effectScore = (entry.RegressionAccuracy ?? 0.5) * 0.45
+                + Math.Max(0, accGain ?? 0) * 0.25
+                + Math.Max(0, fnDrop ?? 0) * 0.20
+                + Math.Max(0, fpDrop ?? 0) * 0.05
+                + match.SimilarityScore * 0.25;
+
+            foreach (var change in entry.Changes)
+            {
+                if (requestedTypes.Count > 0 && !requestedTypes.Contains(change.NodeType))
+                    continue;
+                var afterStr = change.AfterValue is { ValueKind: not JsonValueKind.Null and not JsonValueKind.Undefined } av
+                    ? (av.ValueKind == JsonValueKind.String ? av.GetString() : av.GetRawText())
+                    : null;
+                if (string.IsNullOrWhiteSpace(afterStr))
+                    continue;
+                var key = (change.NodeType, change.Parameter, afterStr.Trim());
+                if (!groups.TryGetValue(key, out var list))
+                {
+                    list = [];
+                    groups[key] = list;
+                }
+                list.Add((match, effectScore, accGain, fnDrop));
+            }
+        }
+
+        return groups
+            .Select(pair =>
+            {
+                var items = pair.Value;
+                var avgScore = Math.Round(items.Average(i => i.EffectScore), 3);
+                var accGains = items.Where(i => i.AccGain.HasValue).Select(i => i.AccGain!.Value).ToArray();
+                var fnDrops = items.Where(i => i.FnDrop.HasValue).Select(i => i.FnDrop!.Value).ToArray();
+                var avgAccGain = accGains.Length > 0 ? Math.Round(accGains.Average(), 4) : (double?)null;
+                var avgFnDrop = fnDrops.Length > 0 ? Math.Round(fnDrops.Average(), 4) : (double?)null;
+                var caseIds = items.Select(i => i.Match.Case.CaseId).Distinct(StringComparer.Ordinal).ToArray();
+
+                var rationaleParts = new List<string> { $"基于 {caseIds.Length} 个历史验证案例" };
+                if (avgAccGain is not null) rationaleParts.Add($"平均准确率变化 {avgAccGain:+0.0%;-0.0%;0.0%}");
+                if (avgFnDrop is not null) rationaleParts.Add($"平均漏检率下降 {avgFnDrop:P1}");
+
+                return new AiCaseParameterRecommendation(
+                    NodeType: pair.Key.NodeType,
+                    Parameter: pair.Key.Parameter,
+                    RecommendedValue: pair.Key.Value,
+                    SupportingCaseCount: caseIds.Length,
+                    AverageEffectivenessScore: avgScore,
+                    AverageAccuracyGain: avgAccGain,
+                    AverageFalseNegativeReduction: avgFnDrop,
+                    SourceCaseIds: caseIds,
+                    Rationale: string.Join("，", rationaleParts));
+            })
+            .OrderByDescending(r => r.AverageEffectivenessScore)
+            .ThenByDescending(r => r.SupportingCaseCount)
+            .Take(Math.Clamp(take, 1, 20))
+            .ToArray();
+    }
+
     private static HashSet<string> Tokenize(string? text)
     {
         var set = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

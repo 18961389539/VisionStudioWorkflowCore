@@ -126,4 +126,61 @@ public sealed class DetectionFailureAnalyzerTests
 
         Assert.True(newNormal.NewNormalAppearance.LikelyNewNormalAppearance);
     }
+
+    [Fact]
+    public void AutoFailureLocalization_NgCircleGlare_LocatesFirstAbnormalNode_ComparesHistoricalOk_AndProvidesFiveActions()
+    {
+        var workflow = new WorkflowDefinition(
+            Id: "wf-circle",
+            Name: "Hole Inspection",
+            Nodes:
+            [
+                new NodeDefinition("acq", "image.acquire", "采集图像", null, new Dictionary<string, JsonElement>()),
+                new NodeDefinition("hole-03", "measure.caliperCircle", "圆孔定位 03", null, new Dictionary<string, JsonElement>
+                {
+                    ["caliperCount"] = JsonSerializer.SerializeToElement(72),
+                    ["minContrast"] = JsonSerializer.SerializeToElement(12.0)
+                })
+            ],
+            Edges: [new EdgeDefinition("e1", "acq", "image", "hole-03", "image")]);
+
+        var reports = new NodeRunReport[]
+        {
+            new("acq", "image.acquire", true, 8, new Dictionary<string, object?> { ["meanGray"] = 128.0 }, ExecutionSequence: 1),
+            new("hole-03", "measure.caliperCircle", true, 14, new Dictionary<string, object?>
+            {
+                ["found"] = false,
+                ["validCaliperCount"] = 32,
+                ["meanEdgeContrast"] = 8.2,
+                ["overexposedRatio"] = 0.08
+            }, ExecutionSequence: 2)
+        };
+
+        var result = DetectionFailureAnalyzer.Analyze(new FailureAnalysisInput(
+            RunId: "run-ng-03",
+            OriginalDisposition: "NG",
+            UpdatedDisposition: "NG",
+            Workflow: workflow,
+            NodeReports: reports,
+            HistoricalOkValidCalipers: 68,
+            HistoricalOkMeanContrast: 24.6,
+            HistoricalOkRunId: "run-ok-99"));
+
+        Assert.Equal("AUTO_NG_DIAGNOSIS", result.Direction);
+        Assert.NotNull(result.AutoDiagnosis);
+        var auto = result.AutoDiagnosis!;
+        Assert.Equal("hole-03", auto.AbnormalNodeId);
+        Assert.Equal("圆孔定位 03", auto.AbnormalNodeName);
+        Assert.Contains("局部反光", auto.PrimarySuspectCause);
+        Assert.Equal("68/72", auto.HistoricalOkValidCalipersText);
+        Assert.Equal("32/72", auto.CurrentValidCalipersText);
+        Assert.Equal(24.6, auto.HistoricalOkContrast);
+        Assert.Equal(8.2, auto.CurrentContrast);
+        Assert.Equal(12.0, auto.CurrentMinContrast);
+        Assert.Equal("run-ok-99", auto.HistoricalOkRunId);
+        Assert.Equal(5, auto.QuickActions.Count);
+        Assert.Equal(
+            ["view-anomaly-region", "compare-historical-ok", "generate-candidate-params", "batch-replay-verify", "save-verified-case"],
+            auto.QuickActions.Select(a => a.ActionId).ToArray());
+    }
 }

@@ -476,6 +476,16 @@ public static class AiEndpoints
             .Produces<IReadOnlyList<AiCaseMatchResult>>()
             .RequireAuthorization(AiAuthorization.EngineerPolicy);
 
+        app.MapGet("/api/ai/cases/recommend", async (
+                string? q,
+                string? nodeType,
+                int? take,
+                AiApplicationService service,
+                CancellationToken ct) =>
+                Results.Ok(await service.RecommendCasesAsync(q, nodeType, take, ct)))
+            .Produces<IReadOnlyList<AiCaseParameterRecommendation>>()
+            .RequireAuthorization(AiAuthorization.EngineerPolicy);
+
         // LLM 约束工作流生成与重构（强制通过编译器校验，不直接修改现场工作流）
         app.MapPost("/api/ai/workflows/refactor", async (
                 AiWorkflowRefactorRequest request,
@@ -582,6 +592,19 @@ public static class AiEndpoints
                 return Results.Ok(result);
             })
             .Produces<ModelShadowEvaluateResponse>()
+            .RequireEngineer(AiAudit.ModelsShadowEvaluate);
+
+        app.MapPost("/api/ai/models/ground-truth-evaluate", async (
+                ModelGroundTruthEvaluateRequest request,
+                HttpContext context,
+                AiApplicationService service,
+                CancellationToken ct) =>
+            {
+                var result = await service.EvaluateModelGroundTruthAsync(request, context.User, ct);
+                AuditContext.SetTarget(context, result.EvaluationId);
+                return Results.Ok(result);
+            })
+            .Produces<ModelGroundTruthEvaluateResponse>()
             .RequireEngineer(AiAudit.ModelsShadowEvaluate);
 
         // SPC 趋势异常归因与根因排查联动（只读分析）

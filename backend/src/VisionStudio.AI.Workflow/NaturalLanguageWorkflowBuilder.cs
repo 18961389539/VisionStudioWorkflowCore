@@ -23,17 +23,43 @@ public sealed partial class NaturalLanguageWorkflowBuilder
         ['五'] = 5, ['六'] = 6, ['七'] = 7, ['八'] = 8, ['九'] = 9
     };
 
-    public WorkflowDraftResult Build(WorkflowDraftRequest request)
+    public WorkflowRequirementSpec ParseRequirement(WorkflowDraftRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);
         var requirement = request.Requirement?.Trim() ?? string.Empty;
         if (requirement.Length == 0)
             throw new ArgumentException("需求描述不能为空。", nameof(request));
 
-        var holeCount = Math.Clamp(request.HoleCount ?? ParseHoleCount(requirement), 1, 8);
-        var inspectDiameter = !requirement.Contains("不测孔径", StringComparison.OrdinalIgnoreCase);
-        var inspectSpacing = ContainsAny(requirement, "孔间距", "间距", "中心距");
-        var writeToPlc = requirement.Contains("plc", StringComparison.OrdinalIgnoreCase);
+        var holeCount = Math.Clamp(request.HoleCount ?? ParseHoleCount(requirement), 1, 64);
+        var checkSize = !ContainsAny(requirement, "不测孔径", "不测尺寸", "仅定位", "只定位");
+        var isRadius = ContainsAny(requirement, "半径", "radius") && !ContainsAny(requirement, "直径", "孔径", "diameter");
+        var measurement = isRadius ? "radius" : "diameter";
+        var checkSpacing = ContainsAny(requirement, "孔间距", "间距", "中心距");
+        var writeToPlc = ShouldWritePlc(requirement);
+        var (nominal, tolerance, parsedUnit) = ParseNominalAndTolerance(requirement);
+        var unit = parsedUnit ?? ParseUnit(requirement) ?? "px";
+        var requireCalibration = unit is "mm" or "um" || ContainsAny(requirement, "标定", "calibration");
+
+        return new WorkflowRequirementSpec(
+            Feature: "circle",
+            Count: holeCount,
+            Measurement: measurement,
+            Nominal: nominal,
+            Tolerance: tolerance,
+            Unit: unit,
+            CheckSpacing: checkSpacing,
+            WritePLC: writeToPlc,
+            RequireCalibration: requireCalibration,
+            CheckSize: checkSize);
+    }
+
+    public WorkflowDraftResult Build(WorkflowDraftRequest request)
+    {
+        var spec = ParseRequirement(request);
+        var holeCount = spec.Count;
+        var inspectSize = spec.CheckSize;
+        var inspectSpacing = spec.CheckSpacing;
+        var writeToPlc = spec.WritePLC;
         var workflowId = string.IsNullOrWhiteSpace(request.WorkflowId)
             ? $"ai-draft-{Guid.NewGuid():N}"[..20]
             : request.WorkflowId.Trim();
@@ -46,6 +72,7 @@ public sealed partial class NaturalLanguageWorkflowBuilder
         var steps = new List<string>();
         var assumptions = new List<WorkflowDraftAssumption>();
         var confirmations = new List<string>();
+        var warnings = new List<string>();
 
         // 1) 采集。
         var acquireId = "acquire";
@@ -93,36 +120,84 @@ public sealed partial class NaturalLanguageWorkflowBuilder
                 }));
             edges.Add(Data($"e-image-{index + 1}", acquireId, "image", holeId, "image"));
         }
-        assumptions.Add(new WorkflowDraftAssumption(
-            "pixel-units",
-            "圆拟合中心/半径目前是像素坐标占位值；批量投产前必须接入标定或坐标变换，改用实际工件坐标。"));
-        assumptions.Add(new WorkflowDraftAssumption(
-            "nominal-size",
-            "名义半径 100px 与孔径公差 9.8~10.2（示例值）需替换为图纸尺寸；示例数值不代表真实产品。"));
-        confirmations.Add("确认四个圆孔的 ROI/中心坐标与实际工件一致。");
-
-        // 3) 孔径检查。
-        var checkOutputs = new List<(string NodeId, string Port)>();
-        if (inspectDiameter)
+        if (spec.RequireCalibration)
         {
-            steps.Add("value.range 检查每个孔的孔径是否在公差内");
+            const string calibrationNotice = "缺少标定：当前需求包含物理尺寸单位，但草案尚未接入标定节点，请补充相机标定（Transform2D）并连接到圆拟合节点的 calibration 端口。";
+            assumptions.Add(new WorkflowDraftAssumption("missing-calibration", calibrationNotice));
+            confirmations.Add("缺少标定：请补充相机标定后再执行实际毫米尺寸判定。");
+            warnings.Add(calibrationNotice);
+        }
+        else
+        {
+            assumptions.Add(new WorkflowDraftAssumption(
+                "pixel-units",
+                "圆拟合中心/半径目前是像素坐标占位值；批量投产前必须接入标定或坐标变换，改用实际工件坐标。"));
+        }
+        if (spec.Nominal is null || spec.Tolerance is null)
+        {
+            assumptions.Add(new WorkflowDraftAssumption(
+                "nominal-size",
+                "名义半径 100px 与尺寸公差 9.8~10.2（示例值）需替换为图纸尺寸；示例数值不代表真实产品。"));
+        }
+        confirmations.Add($"确认 {holeCount} 个圆孔的 ROI/中心坐标与实际工件一致。");
+
+        // 3) 尺寸检查（直径需先将 radius * 2 换算为直径，再接入 value.range）。
+        var checkOutputs = new List<(string NodeId, string Port)>();
+        if (inspectSize)
+        {
+            var hasExplicitTolerance = spec.Nominal is not null && spec.Tolerance is not null;
+            var nominal = spec.Nominal ?? 10.0;
+            var tolerance = spec.Tolerance ?? 0.2;
+            var minLimit = Math.Round(nominal - tolerance, 6);
+            var maxLimit = Math.Round(nominal + tolerance, 6);
+            var isDiameter = string.Equals(spec.Measurement, "diameter", StringComparison.OrdinalIgnoreCase);
+
+            if (isDiameter)
+            {
+                steps.Add("value.arithmetic 将圆拟合半径乘以 2 换算为直径，再用 value.range 检查孔径是否在公差内");
+                nodes.Add(Node("diameter-multiplier", "value.number", "直径换算系数 (×2)", 420, 40,
+                    new Dictionary<string, object?> { ["value"] = 2.0 }));
+            }
+            else
+            {
+                steps.Add("value.range 检查每个孔的半径是否在公差内");
+            }
+
             for (var index = 0; index < holeIds.Count; index++)
             {
-                var checkId = $"diameter-check-{index + 1}";
-                nodes.Add(Node(checkId, "value.range", $"孔径判定 {index + 1}", 520, 80 + index * 150,
+                var sourceNodeId = holeIds[index];
+                var sourcePort = "radius";
+                if (isDiameter)
+                {
+                    var diameterId = $"diameter-{index + 1}";
+                    nodes.Add(Node(diameterId, "value.arithmetic", $"孔径换算 {index + 1}", 440, 120 + index * 150,
+                        new Dictionary<string, object?> { ["op"] = "multiply" }));
+                    edges.Add(Data($"e-diameter-radius-{index + 1}", holeIds[index], "radius", diameterId, "a"));
+                    edges.Add(Data($"e-diameter-factor-{index + 1}", "diameter-multiplier", "value", diameterId, "b"));
+                    sourceNodeId = diameterId;
+                    sourcePort = "result";
+                }
+
+                var checkId = isDiameter ? $"diameter-check-{index + 1}" : $"radius-check-{index + 1}";
+                var checkName = isDiameter ? $"孔径判定 {index + 1}" : $"半径判定 {index + 1}";
+                nodes.Add(Node(checkId, "value.range", checkName, 620, 120 + index * 150,
                     new Dictionary<string, object?>
                     {
-                        ["min"] = 9.8,
-                        ["max"] = 10.2,
+                        ["min"] = minLimit,
+                        ["max"] = maxLimit,
                         ["boundPolicy"] = "inclusive"
                     }));
-                edges.Add(Data($"e-radius-{index + 1}", holeIds[index], "radius", checkId, "value"));
+                edges.Add(Data($"e-size-{index + 1}", sourceNodeId, sourcePort, checkId, "value"));
                 checkOutputs.Add((checkId, "pass"));
             }
-            assumptions.Add(new WorkflowDraftAssumption(
-                "diameter-tolerance",
-                "孔径公差使用示例 9.8~10.2（单位随测量值）；现场需替换为图纸公差并确认像素/毫米换算。"));
-            confirmations.Add("确认孔径公差与测量单位（px / mm）。");
+
+            if (!hasExplicitTolerance)
+            {
+                assumptions.Add(new WorkflowDraftAssumption(
+                    "diameter-tolerance",
+                    $"尺寸公差使用示例 {minLimit}~{maxLimit}（单位 {spec.Unit}）；现场需替换为图纸公差。"));
+                confirmations.Add($"确认尺寸公差与测量单位（{spec.Unit}）。");
+            }
         }
 
         // 4) 孔间距检查（相邻孔两两测量）。
@@ -157,9 +232,11 @@ public sealed partial class NaturalLanguageWorkflowBuilder
             confirmations.Add("确认孔间距公差与基准孔顺序。");
         }
 
-        // 5) 合并所有布尔结论。
-        var combined = CombineBooleans(nodes, edges, checkOutputs);
-        steps.Add("logic.boolean 合并全部判定结果");
+        // 5) 合并所有布尔结论（无尺寸/间距判定时，合并全部圆孔的 found 结果）。
+        var combined = CombineBooleans(nodes, edges, checkOutputs, holeIds);
+        steps.Add(checkOutputs.Count > 0
+            ? "logic.boolean 合并全部判定结果"
+            : "logic.boolean 合并全部圆孔的 found 定位结果");
 
         // 6) 结果与可选 PLC 输出。
         nodes.Add(Node("result", "flow.result", "OK/NG 判定", 980, 120, new Dictionary<string, object?>
@@ -200,28 +277,33 @@ public sealed partial class NaturalLanguageWorkflowBuilder
             Steps: steps,
             Assumptions: assumptions,
             RequiredConfirmations: confirmations,
-            Validation: new WorkflowDraftValidation("PendingCompile", [], []),
-            Rationale: "按“采集 → 多孔圆拟合 → 孔径/孔间距判定 → 布尔合并 → OK/NG → PLC”生成确定性骨架；"
-                + "所有测量节点均使用现有内置节点类型，参数可在设计器中继续调整。");
+            Validation: new WorkflowDraftValidation("PendingCompile", [], warnings),
+            Rationale: "按“采集 → 多孔圆拟合 → 孔径/孔间距判定 → 布尔合并 → OK/NG → 可选 PLC”生成确定性骨架；"
+                + "所有测量节点均使用现有内置节点类型，参数可在设计器中继续调整。",
+            RequirementSpec: spec);
     }
 
     private static (string NodeId, string Port) CombineBooleans(
         List<NodeDefinition> nodes,
         List<EdgeDefinition> edges,
-        List<(string NodeId, string Port)> outputs)
+        List<(string NodeId, string Port)> outputs,
+        IReadOnlyList<string> holeIds)
     {
-        if (outputs.Count == 0)
+        var usingFoundFallback = outputs.Count == 0;
+        var current = usingFoundFallback
+            ? holeIds.Select(id => (NodeId: id, Port: "found")).ToList()
+            : outputs.ToList();
+
+        if (current.Count == 1)
         {
-            // 没有尺寸判定时至少给出一个恒真结果，避免生成无法编译的悬空流程。
-            var source = nodes[^1].Id;
-            nodes.Add(Node("result-pass", "logic.boolean", "结果占位", 760, 600,
+            if (!usingFoundFallback) return current[0];
+            nodes.Add(Node("result-pass", "logic.boolean", "定位结果", 760, 600,
                 new Dictionary<string, object?> { ["op"] = "and" }));
-            edges.Add(Data("e-pass-a", source, "found", "result-pass", "a"));
-            edges.Add(Data("e-pass-b", source, "found", "result-pass", "b"));
+            edges.Add(Data("e-pass-a", current[0].NodeId, current[0].Port, "result-pass", "a"));
+            edges.Add(Data("e-pass-b", current[0].NodeId, current[0].Port, "result-pass", "b"));
             return ("result-pass", "result");
         }
 
-        var current = outputs.ToList();
         var round = 0;
         while (current.Count > 1)
         {
@@ -233,7 +315,8 @@ public sealed partial class NaturalLanguageWorkflowBuilder
                     next.Add(current[index]);
                     continue;
                 }
-                var combineId = $"combine-{round + 1}-{index / 2 + 1}";
+                var isFinalSinglePair = current.Count == 2 && usingFoundFallback;
+                var combineId = isFinalSinglePair ? "result-pass" : $"combine-{round + 1}-{index / 2 + 1}";
                 nodes.Add(Node(combineId, "logic.boolean", $"判定合并 {round + 1}-{index / 2 + 1}",
                     980 + round * 180, 360 + index * 80, new Dictionary<string, object?> { ["op"] = "and" }));
                 edges.Add(Data($"e-combine-a-{round}-{index}", current[index].NodeId, current[index].Port, combineId, "a"));
@@ -308,6 +391,51 @@ public sealed partial class NaturalLanguageWorkflowBuilder
     private static bool ContainsAny(string text, params string[] values)
         => values.Any(value => text.Contains(value, StringComparison.OrdinalIgnoreCase));
 
+    private static bool ShouldWritePlc(string requirement)
+    {
+        if (!requirement.Contains("plc", StringComparison.OrdinalIgnoreCase))
+            return false;
+        return !PlcNegationPattern().IsMatch(requirement);
+    }
+
+    private static (double? Nominal, double? Tolerance, string? Unit) ParseNominalAndTolerance(string requirement)
+    {
+        var plusMinus = NominalPlusMinusPattern().Match(requirement);
+        if (plusMinus.Success
+            && double.TryParse(plusMinus.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var nominal)
+            && double.TryParse(plusMinus.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var tolerance))
+        {
+            return (nominal, Math.Abs(tolerance), NormalizeUnit(plusMinus.Groups[3].Value));
+        }
+
+        var range = NominalRangePattern().Match(requirement);
+        if (range.Success
+            && double.TryParse(range.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var min)
+            && double.TryParse(range.Groups[2].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var max)
+            && max >= min)
+        {
+            return (Math.Round((min + max) / 2.0, 6), Math.Round((max - min) / 2.0, 6), NormalizeUnit(range.Groups[3].Value));
+        }
+
+        return (null, null, null);
+    }
+
+    private static string? ParseUnit(string requirement)
+    {
+        if (ContainsAny(requirement, "mm", "毫米")) return "mm";
+        if (ContainsAny(requirement, "um", "μm", "微米")) return "um";
+        if (ContainsAny(requirement, "px", "像素")) return "px";
+        return null;
+    }
+
+    private static string? NormalizeUnit(string raw) => raw.Trim().ToLowerInvariant() switch
+    {
+        "mm" or "毫米" => "mm",
+        "um" or "μm" or "微米" => "um",
+        "px" or "像素" => "px",
+        _ => null
+    };
+
     private static int ParseHoleCount(string requirement)
     {
         var match = HoleCountPattern().Match(requirement);
@@ -332,4 +460,13 @@ public sealed partial class NaturalLanguageWorkflowBuilder
 
     [GeneratedRegex(@"(?:检测|测量|识别|定位)?\s*([0-9]+|[一二两三四五六七八九十]+)\s*个?\s*(?:圆孔|孔|圆)")]
     private static partial Regex HoleCountPattern();
+
+    [GeneratedRegex(@"(?:不需要|不用|不写入|不要写入|不发送|禁止写入|无需|不输出|without|no|do\s+not\s+write|don't\s+write)[^。；;\n]{0,16}plc", RegexOptions.IgnoreCase)]
+    private static partial Regex PlcNegationPattern();
+
+    [GeneratedRegex(@"([0-9]+(?:\.[0-9]+)?)\s*(?:±|\+/-|\+-)\s*([0-9]+(?:\.[0-9]+)?)\s*(mm|毫米|um|μm|微米|px|像素)?", RegexOptions.IgnoreCase)]
+    private static partial Regex NominalPlusMinusPattern();
+
+    [GeneratedRegex(@"([0-9]+(?:\.[0-9]+)?)\s*[~～-]\s*([0-9]+(?:\.[0-9]+)?)\s*(mm|毫米|um|μm|微米|px|像素)?", RegexOptions.IgnoreCase)]
+    private static partial Regex NominalRangePattern();
 }

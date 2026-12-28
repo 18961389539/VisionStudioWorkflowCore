@@ -1,4 +1,5 @@
 using VisionStudio.Abstractions;
+using VisionStudio.AI.Abstractions;
 using VisionStudio.Optimization;
 using System.Globalization;
 
@@ -155,5 +156,130 @@ public static class SolutionAcceptanceEvaluator
         var coverage = metrics.Coverage is { } c ? Percent(c) : "-";
         return $"样本 {metrics.SampleCount}，已判定 {metrics.JudgedCount}，覆盖率 {coverage}，"
             + $"准确率 {accuracy}，漏放率 {fnRate}，误检率 {fpRate}";
+    }
+
+    public static AiRegressionSampleDiff CompareSampleOutcomes(
+        IReadOnlyList<OptimizationSampleOutcome> baseline,
+        IReadOnlyList<OptimizationSampleOutcome> candidate)
+    {
+        ArgumentNullException.ThrowIfNull(baseline);
+        ArgumentNullException.ThrowIfNull(candidate);
+
+        var baselineById = baseline
+            .GroupBy(o => o.ItemId, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
+
+        var newFn = new List<string>();
+        var newFp = new List<string>();
+        var resolvedFn = new List<string>();
+        var newErrors = new List<string>();
+
+        foreach (var item in candidate)
+        {
+            if (!baselineById.TryGetValue(item.ItemId, out var baseItem))
+                continue;
+
+            var expected = (item.ExpectedDisposition ?? string.Empty).Trim().ToUpperInvariant();
+            var baseActual = QualityDispositions.Resolve(baseItem.Success, baseItem.ActualDisposition);
+            var candActual = QualityDispositions.Resolve(item.Success, item.ActualDisposition);
+
+            if (expected == "NG")
+            {
+                var baseMissed = baseActual == QualityDisposition.Ok;
+                var candMissed = candActual == QualityDisposition.Ok;
+                if (!baseMissed && candMissed)
+                    newFn.Add(item.ItemId);
+                else if (baseMissed && candActual == QualityDisposition.Ng)
+                    resolvedFn.Add(item.ItemId);
+            }
+            else if (expected == "OK")
+            {
+                if (baseActual != QualityDisposition.Ng && candActual == QualityDisposition.Ng)
+                    newFp.Add(item.ItemId);
+            }
+
+            if (baseActual != QualityDisposition.Error && candActual == QualityDisposition.Error)
+                newErrors.Add(item.ItemId);
+        }
+
+        return new AiRegressionSampleDiff(newFn, newFp, resolvedFn, newErrors);
+    }
+
+    public static (string Status, SolutionSetMetrics Metrics, AiRegressionSampleDiff? SampleDiff, string Message) EvaluateRegression(
+        string runStatus,
+        IReadOnlyList<OptimizationSampleOutcome> outcomes,
+        OptimizationTrial trial,
+        SolutionAcceptanceCriteria? criteria = null,
+        IReadOnlyList<OptimizationSampleOutcome>? baselineOutcomes = null,
+        string? runError = null)
+    {
+        var effectiveCriteria = criteria ?? new SolutionAcceptanceCriteria(
+            MinAccuracy: 0.95,
+            MaxFalseNegativeRate: 0.0,
+            MaxFalsePositiveRate: 0.05);
+        var metrics = Evaluate(outcomes, trial, "regression");
+        var diff = baselineOutcomes is not null ? CompareSampleOutcomes(baselineOutcomes, outcomes) : null;
+
+        if (string.Equals(runStatus, "Cancelled", StringComparison.OrdinalIgnoreCase))
+        {
+            return (AiRegressionStatuses.Cancelled, metrics, diff, "回归测试已取消。");
+        }
+
+        if (string.Equals(runStatus, "Running", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(runStatus, "Pending", StringComparison.OrdinalIgnoreCase))
+        {
+            return (AiRegressionStatuses.Timeout, metrics, diff, $"回归测试等待超时（当前状态：{runStatus}）。");
+        }
+
+        if (!string.Equals(runStatus, "Completed", StringComparison.OrdinalIgnoreCase))
+        {
+            return (AiRegressionStatuses.Failed, metrics, diff,
+                $"回归测试执行失败（状态：{runStatus}，错误：{runError ?? "无"}）。");
+        }
+
+        var missingCoreEvidence = metrics.JudgedCount == 0
+            || metrics.EvidenceIssues.Any(issue =>
+                issue.Contains("empty-set", StringComparison.Ordinal)
+                || issue.Contains("missing-ng-samples", StringComparison.Ordinal)
+                || issue.Contains("missing-ok-samples", StringComparison.Ordinal)
+                || issue.Contains("no-judged-samples", StringComparison.Ordinal));
+        if (missingCoreEvidence)
+        {
+            if (metrics.ReviewCount > 0 && metrics.JudgedCount == 0)
+            {
+                return (AiRegressionStatuses.InsufficientEvidence, metrics, diff,
+                    $"证据不足：全部 {metrics.ReviewCount} 条样本处于待复核(REVIEW)状态，已判定样本为 0，不能通过回归验收。");
+            }
+            return (AiRegressionStatuses.InsufficientEvidence, metrics, diff,
+                $"证据不足：{string.Join("；", metrics.EvidenceIssues)}");
+        }
+
+        if (metrics.ReviewCount > 0 && metrics.FalseNegatives == 0 && metrics.FalsePositives == 0 && metrics.ErrorCount == 0)
+        {
+            return (AiRegressionStatuses.PendingReview, metrics, diff,
+                $"等待人工复核：存在 {metrics.ReviewCount} 条待复核(REVIEW)样本，自动判定覆盖率 {metrics.Coverage:P1}。");
+        }
+
+        if (diff is { NewFalseNegatives.Count: > 0 })
+        {
+            return (AiRegressionStatuses.Failed, metrics, diff,
+                $"逐样本对比不通过：相对基线新增漏检样本 {string.Join(", ", diff.NewFalseNegatives)}（{Describe(metrics)}）。");
+        }
+
+        if (diff is { NewErrors.Count: > 0 })
+        {
+            return (AiRegressionStatuses.Failed, metrics, diff,
+                $"逐样本对比不通过：相对基线新增执行异常样本 {string.Join(", ", diff.NewErrors)}（{Describe(metrics)}）。");
+        }
+
+        if (!MeetsAcceptance(metrics, effectiveCriteria))
+        {
+            var reason = metrics.EvidenceIssues.Count > 0
+                ? string.Join("；", metrics.EvidenceIssues)
+                : Describe(metrics);
+            return (AiRegressionStatuses.Failed, metrics, diff, $"指标未达标：{reason}");
+        }
+
+        return (AiRegressionStatuses.Passed, metrics, diff, $"回归验收通过：{Describe(metrics)}。");
     }
 }

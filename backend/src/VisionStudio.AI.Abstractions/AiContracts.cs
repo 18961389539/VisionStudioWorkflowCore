@@ -55,11 +55,28 @@ public interface IAiModelClient
     Task<AiCompletionResponse> CompleteAsync(AiCompletionRequest request, CancellationToken cancellationToken = default);
 }
 
+/// <summary>AI 运行隐私模式。</summary>
+public static class AiPrivacyModes
+{
+    public const string Offline = "Offline";
+    public const string FactoryLocal = "FactoryLocal";
+    public const string CloudAssisted = "CloudAssisted";
+
+    public static string GetDisplayName(string mode) => mode switch
+    {
+        Offline => "完全离线模式",
+        FactoryLocal => "工厂本地模式",
+        CloudAssisted => "云端辅助模式",
+        _ => "完全离线模式"
+    };
+}
+
 /// <summary>AI 隐私策略。默认只允许本地处理，不上传客户图像。</summary>
 public sealed record AiPrivacyPolicy(
     bool AllowCloudProviders = false,
     bool AllowImageUpload = false,
-    string DataResidency = "local-only");
+    string DataResidency = "local-only",
+    string Mode = AiPrivacyModes.Offline);
 
 public sealed record AiProviderStatus(AiProviderDescriptor Descriptor, AiProviderHealth Health);
 
@@ -70,4 +87,8 @@ public sealed record AiStatusResult(
     AiPrivacyPolicy Privacy,
     bool ImageLeavesHost,
     int SuggestionCount,
-    IReadOnlyList<string> Guardrails);
+    IReadOnlyList<string> Guardrails,
+    string EffectiveMode = AiPrivacyModes.Offline,
+    string EffectiveModeLabel = "完全离线模式",
+    string ActiveModelName = "local-rules",
+    IReadOnlyList<string>? AllowedDataFields = null);
